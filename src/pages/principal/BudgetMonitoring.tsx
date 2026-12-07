@@ -107,7 +107,7 @@ export default function BudgetMonitoring() {
         <Button variant="soft" className="!bg-white" icon={<Download />} onClick={exportCsv}>Export CSV</Button>
       </PageHeader>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <div className="five-up">
         <Stat tone="brand" solid icon={<BadgeCheck />} label="Approved budget" value={inr(m.approved)} sub={`${m.budgets} ${m.budgets === 1 ? 'budget' : 'budgets'} approved`} />
         <Stat tone="leaf" icon={<BadgeIndianRupee />} label="Paid" value={inr(m.paid)} sub="Bills paid and posted" />
         <Stat tone="amber" icon={<Hourglass />} label="Committed" value={inr(m.committed)} sub="Bills submitted, not yet paid" />

@@ -79,7 +79,7 @@ export default function Students() {
         <Button icon={<UserPlus />} onClick={openNew}>Add student</Button>
       </PageHeader>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <div className="five-up">
         <Stat tone="brand" label="Students on the register" value={rows.length} sub={`${active} active · ${rows.length - active} inactive`} icon={<Users />} />
         {HOSTELS.map(h => {
           const inHostel = rows.filter(r => r.hostel === h);

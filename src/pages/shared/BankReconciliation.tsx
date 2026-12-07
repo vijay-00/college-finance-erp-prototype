@@ -254,7 +254,7 @@ export default function BankReconciliation() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 min-[1380px]:grid-cols-5">
+      <div className="five-up">
         <Stat tone="sky" label="Bank statement balance" value={inr(rec.bankBalance)} sub={`${lines.length} statement lines imported`} icon={<Landmark />} />
         <Stat tone={fund === 'HOSTEL' ? 'leaf' : 'brand'} label="Book balance" value={inr(rec.bookBalance)} sub="From the ledger" icon={<BookOpen />} />
         <Stat tone="leaf" label="Matched" value={rec.matched} sub={`of ${lines.length} statement lines`} icon={<Link2 />} />

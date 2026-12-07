@@ -91,12 +91,12 @@ export default function Dashboard() {
         <Button icon={<PieChart />} onClick={() => nav('/superintendent/budgets')}>Prepare budget</Button>
       </PageHeader>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <Stat tone="brand" solid icon={<Landmark />} label="Government sanctioned" value={inr(m.sanctioned)} sub={`${m.sanctions} ${m.sanctions === 1 ? 'sanction' : 'sanctions'} posted this year`} />
-        <Stat tone="brand" icon={<NotebookPen />} label="Budget prepared" value={inr(m.prepared)} sub={`${m.preparedCount} ${m.preparedCount === 1 ? 'budget' : 'budgets'}, drafts included`} />
-        <Stat tone="amber" icon={<Hourglass />} label="Awaiting Principal approval" value={inr(m.awaiting)} sub={m.awaitingCount ? `${m.awaitingCount} submitted` : 'Nothing with the Principal'} />
-        <Stat tone="sky" icon={<BadgeCheck />} label="Approved budget" value={inr(m.approved)} sub={`${m.approvedCount} approved`} />
-        <Stat tone={m.available < 0 ? 'rose' : 'leaf'} icon={<Wallet />} label="Available budget" value={inr(m.available)} sub="Approved less paid and committed" />
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-6 xl:grid-cols-5">
+        <Stat className="md:col-span-3 xl:col-span-1" tone="brand" solid icon={<Landmark />} label="Government sanctioned" value={inr(m.sanctioned)} sub={`${m.sanctions} ${m.sanctions === 1 ? 'sanction' : 'sanctions'} posted this year`} />
+        <Stat className="md:col-span-3 xl:col-span-1" tone="brand" icon={<NotebookPen />} label="Budget prepared" value={inr(m.prepared)} sub={`${m.preparedCount} ${m.preparedCount === 1 ? 'budget' : 'budgets'}, drafts included`} />
+        <Stat className="md:col-span-2 xl:col-span-1" tone="amber" icon={<Hourglass />} label="Awaiting Principal approval" value={inr(m.awaiting)} sub={m.awaitingCount ? `${m.awaitingCount} submitted` : 'Nothing with the Principal'} />
+        <Stat className="md:col-span-2 xl:col-span-1" tone="sky" icon={<BadgeCheck />} label="Approved budget" value={inr(m.approved)} sub={`${m.approvedCount} approved`} />
+        <Stat className="col-span-2 md:col-span-2 xl:col-span-1" tone={m.available < 0 ? 'rose' : 'leaf'} icon={<Wallet />} label="Available budget" value={inr(m.available)} sub="Approved less paid and committed" />
       </div>
 
       <SectionTitle title="Waiting at your desk" note={waitingTotal ? `${waitingTotal} ${waitingTotal === 1 ? 'item needs' : 'items need'} your attention` : 'Your desk is clear'} />

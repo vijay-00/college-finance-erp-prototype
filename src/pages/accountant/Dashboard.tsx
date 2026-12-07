@@ -124,7 +124,7 @@ export default function AccountantDashboard() {
             <FileText className="h-4 w-4 text-brand" />Bills created<b className="num font-display text-[14.5px] font-semibold text-ink">{s.bills.length}</b>
           </Link>
         </div>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+        <div className="five-up">
           <Stage to="/accountant/bills?tab=draft" label="Drafts" where="With you, not yet submitted" count={pipe.draft.count} amount={pipe.draft.amount} tone="brand" />
           <Stage to="/accountant/bills?tab=verification" label="Awaiting verification" where="With the Superintendent" count={pipe.verify.count} amount={pipe.verify.amount} tone="amber" />
           <Stage to="/accountant/bills?tab=principal" label="Awaiting Principal" where="Verified, final approval due" count={pipe.principal.count} amount={pipe.principal.amount} tone="amber" />

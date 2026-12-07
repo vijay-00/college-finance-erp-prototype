@@ -91,7 +91,7 @@ export default function AuditTrail() {
         <Button icon={<Download />} disabled={shown.length === 0} onClick={exportCsv}>Export CSV</Button>
       </PageHeader>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <div className="five-up">
         <Stat tone="brand" solid label="Events recorded" value={all.length} sub={all.length ? `Latest on ${fmtDate(all[0].at)}` : 'Nothing has been recorded yet'} icon={<ShieldCheck />} />
         {ROLES.map(r => (
           <Stat key={r} tone={ROLE_TONE[r]} label={ROLE_LABEL[r]} value={countBy(r)} sub={ROLE_PERSON[r]} icon={ROLE_ICON[r]} />

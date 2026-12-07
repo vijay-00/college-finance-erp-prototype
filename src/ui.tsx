@@ -44,9 +44,9 @@ export function CardTitle({ title, note, children }: { title: string; note?: str
 }
 
 /** Summary figure: tinted block, label, big Outfit number, small note, solid icon square. */
-export function Stat({ label, value, sub, tone = 'brand', icon, solid }: { label: string; value: ReactNode; sub?: ReactNode; tone?: Tone; icon?: ReactNode; solid?: boolean }) {
+export function Stat({ label, value, sub, tone = 'brand', icon, solid, className }: { label: string; value: ReactNode; sub?: ReactNode; tone?: Tone; icon?: ReactNode; solid?: boolean; className?: string }) {
   return (
-    <div className={cx('relative flex min-h-[132px] flex-col rounded-[26px] p-[18px]', solid ? `${SOLID[tone]} text-white` : TINT[tone])}>
+    <div className={cx('relative flex min-h-[132px] flex-col rounded-[26px] p-[18px]', solid ? `${SOLID[tone]} text-white` : TINT[tone], className)}>
       <div className={cx('max-w-[70%] text-[13.5px] font-semibold leading-tight', solid ? 'text-white' : 'text-body')}>{label}</div>
       {icon && <div className={cx('absolute right-3.5 top-3.5 grid h-9 w-9 place-items-center rounded-xl text-white [&>svg]:h-[17px] [&>svg]:w-[17px]', solid ? 'bg-white/20' : SOLID[tone])}>{icon}</div>}
       <div className="num mt-auto whitespace-nowrap pt-3.5 font-display text-2xl font-semibold tracking-tight">{value}</div>

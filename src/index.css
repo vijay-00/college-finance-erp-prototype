@@ -15,6 +15,18 @@
 }
 @layer components {
   .field { @apply w-full rounded-2xl bg-ground px-4 py-3 text-[14.5px] text-ink placeholder:text-mute outline-none transition focus:bg-white focus:ring-2 focus:ring-brand; }
+  /* A row of five summary tiles that never leaves a hole: 2 + 2 + 1 wide on phones, 2 + 3 on tablets, 5 across on desktops. */
+  .five-up { display: grid; gap: 0.75rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .five-up > :nth-child(5) { grid-column: span 2; }
+  @media (min-width: 768px) {
+    .five-up { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .five-up > :nth-child(-n + 2) { grid-column: span 3; }
+    .five-up > :nth-child(n + 3) { grid-column: span 2; }
+  }
+  @media (min-width: 1280px) {
+    .five-up { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .five-up > :nth-child(n) { grid-column: span 1; }
+  }
   .scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
   .scroll-thin::-webkit-scrollbar-thumb { background: #DCD9EA; border-radius: 8px; }
 }
