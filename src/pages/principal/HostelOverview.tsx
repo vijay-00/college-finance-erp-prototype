@@ -1,0 +1,343 @@
+import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { ArrowRight, CircleCheck, CornerUpLeft, Eye, HandCoins, Hourglass, Paperclip, PiggyBank, ReceiptIndianRupee, TrendingDown, Users, Wallet, X } from 'lucide-react';
+import { useStore } from '../../lib/store';
+import { fundSummary, hostelByCategory, monthlyFlow, studentPaid } from '../../lib/selectors';
+import { BANK_LABEL } from '../../lib/seed';
+import { fmtDate, inr, inrShort, pct } from '../../lib/format';
+import { ROLE_PERSON, type ExpenseStatus, type HostelExpense, type Student } from '../../lib/types';
+import { PageHeader } from '../../layout/PageHeader';
+import { Button, Card, CardTitle, DataTable, Empty, HEX, KeyValue, Modal, Pill, Select, Stat, StatusPill, Tabs, Timeline, type Column } from '../../ui';
+
+type View = 'expenses' | 'students';
+type StudentRow = Student & { paid: number; receipts: number; last: string };
+const STATUSES: ExpenseStatus[] = ['Pending Principal Approval', 'Approved', 'Returned', 'Rejected'];
+
+const yourRemarks = (e: HostelExpense) => [...e.history].reverse().find(h => h.by === 'PRINCIPAL' && h.remarks)?.remarks ?? '';
+
+function ChartTip({ active, payload, label }: { active?: boolean; label?: string; payload?: { name?: string; value?: number; color?: string }[] }) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="rounded-2xl bg-ink px-3.5 py-3 text-[13px] text-white">
+      <div className="mb-1 text-[12.5px] text-[#C9C6E0]">{label}</div>
+      {payload.map(p => (
+        <div key={p.name} className="flex items-center gap-2 py-0.5">
+          <span className="h-2 w-2 rounded-full" style={{ background: p.color }} />
+          <span>{p.name}</span>
+          <span className="num ml-auto pl-5 font-semibold">{inr(p.value ?? 0)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function HostelOverview() {
+  const s = useStore();
+  const nav = useNavigate();
+
+  const [view, setView] = useState<View>('expenses');
+  const [status, setStatus] = useState<'All' | ExpenseStatus>('All');
+  const [expenseId, setExpenseId] = useState<string | null>(null);
+  const [studentId, setStudentId] = useState<string | null>(null);
+
+  const f = useMemo(() => fundSummary(s, 'HOSTEL'), [s]);
+  const flow = useMemo(() => monthlyFlow(s, 'HOSTEL', s.today), [s]);
+  const byCategory = useMemo(() => hostelByCategory(s), [s]);
+  const categoryTotal = byCategory.reduce((a, c) => a + c.amount, 0);
+  const categoryMax = byCategory[0]?.amount ?? 0;
+  const hasFlow = flow.some(m => m.inMonth > 0 || m.outMonth > 0);
+
+  const expenses = useMemo(() => s.expenses.slice().reverse(), [s.expenses]);
+  const shownExpenses = useMemo(() => (status === 'All' ? expenses : expenses.filter(e => e.status === status)), [expenses, status]);
+  const waiting = expenses.filter(e => e.status === 'Pending Principal Approval');
+  const oldestWaiting = waiting[waiting.length - 1];
+
+  const students: StudentRow[] = useMemo(() => s.students.map(st => {
+    const mine = s.collections.filter(c => c.studentId === st.id);
+    return { ...st, paid: studentPaid(s, st.id), receipts: mine.length, last: mine.reduce((a, c) => (c.date > a ? c.date : a), '') };
+  }), [s]);
+  const active = students.filter(x => x.active).length;
+  const notPaid = students.filter(x => x.active && x.receipts === 0).length;
+
+  const expense = expenseId ? s.expenses.find(e => e.id === expenseId) : undefined;
+  const expenseVoucher = expense ? s.journals.find(j => j.refType === 'Expense' && j.refId === expense.id) : undefined;
+  const student = studentId ? students.find(x => x.id === studentId) : undefined;
+  const studentReceipts = useMemo(() => (studentId ? s.collections.filter(c => c.studentId === studentId).slice().reverse() : []), [s.collections, studentId]);
+
+  const expenseColumns: Column<HostelExpense>[] = [
+    { key: 'expNo', header: 'Expense no', sort: e => e.expNo, render: e => <span className="num whitespace-nowrap font-semibold">{e.expNo}</span> },
+    { key: 'date', header: 'Date', sort: e => e.date, render: e => <span className="whitespace-nowrap text-body">{fmtDate(e.date)}</span> },
+    { key: 'category', header: 'Category', sort: e => e.category, render: e => e.category },
+    { key: 'description', header: 'Description', render: e => <span className="block min-w-[150px] font-medium">{e.description}</span> },
+    { key: 'vendor', header: 'Vendor', sort: e => e.vendor, render: e => <span className="whitespace-nowrap text-body">{e.vendor || '—'}</span> },
+    { key: 'amount', header: 'Amount', align: 'right', sort: e => e.amount, render: e => <span className="font-semibold">{inr(e.amount)}</span> },
+    { key: 'status', header: 'Status', sort: e => e.status, render: e => <StatusPill status={e.status} /> },
+  ];
+  const studentColumns: Column<StudentRow>[] = [
+    { key: 'roll', header: 'Student ID', sort: r => r.roll, render: r => <span className="num font-semibold">{r.roll}</span> },
+    { key: 'name', header: 'Name', sort: r => r.name, render: r => <span className="whitespace-nowrap font-medium">{r.name}</span> },
+    { key: 'dept', header: 'Department', sort: r => r.dept, render: r => r.dept },
+    { key: 'hostel', header: 'Hostel', sort: r => r.hostel, render: r => <span className="whitespace-nowrap">{r.hostel}</span> },
+    { key: 'room', header: 'Room', sort: r => r.room, render: r => <span className="num">{r.room}</span> },
+    { key: 'status', header: 'Status', sort: r => (r.active ? 0 : 1), render: r => <StatusPill status={r.active ? 'Active' : 'Inactive'} /> },
+    { key: 'receipts', header: 'Receipts', align: 'right', sort: r => r.receipts, render: r => r.receipts },
+    { key: 'last', header: 'Last payment', sort: r => r.last, render: r => <span className="whitespace-nowrap text-body">{r.last ? fmtDate(r.last) : 'Not paid yet'}</span> },
+    { key: 'paid', header: 'Total paid', align: 'right', sort: r => r.paid, render: r => <span className="font-semibold">{inr(r.paid)}</span> },
+  ];
+
+  return (
+    <div>
+      <PageHeader title="Hostel management" subtitle={`Hostel account kept by the Warden, ${ROLE_PERSON.WARDEN} · ${BANK_LABEL.HOSTEL}`}>
+        <span className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-3 text-sm font-medium text-body"><Eye className="h-4 w-4" />Read-only view</span>
+      </PageHeader>
+
+      {/* the four hostel figures */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat tone="sky" label="Opening balance" value={inr(f.opening)} sub="Brought forward on 1 April" icon={<PiggyBank />} />
+        <Stat tone="leaf" label="Collection" value={inr(f.moneyIn)} sub={`${s.collections.length} receipts from students`} icon={<HandCoins />} />
+        <Stat tone="amber" label="Spent" value={inr(f.spent)} sub={`${Math.round(f.spentPct)}% of opening balance + collection`} icon={<TrendingDown />} />
+        <Stat tone="leaf" solid label="Balance" value={inr(f.balance)} sub="Opening balance + collection − spent" icon={<Wallet />} />
+      </div>
+
+      {/* your desk, free balance, strength */}
+      <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-12">
+        <div className="flex flex-col rounded-[26px] bg-sun p-[18px] lg:col-span-6">
+          <div className="flex items-start gap-3">
+            <div>
+              <div className="text-[13.5px] font-semibold text-[#5B4A1E]">Waiting for your approval</div>
+              <div className="mt-1 flex items-baseline gap-2.5">
+                <span className="num font-display text-[30px] font-semibold leading-none tracking-tight">{inr(f.pending)}</span>
+                <span className="text-[13.5px] font-semibold text-[#5B4A1E]">{waiting.length === 0 ? 'nothing pending' : `in ${waiting.length} ${waiting.length === 1 ? 'expense' : 'expenses'}`}</span>
+              </div>
+            </div>
+            <span className="ml-auto grid h-9 w-9 flex-none place-items-center rounded-full bg-white/80 text-ink"><Hourglass className="h-[17px] w-[17px]" /></span>
+          </div>
+          <div className="mt-auto flex flex-wrap items-center gap-3 pt-4">
+            <p className="min-w-0 flex-1 basis-[220px] text-[13px] leading-snug text-[#5B4A1E]">
+              {waiting.length === 0
+                ? 'No hostel expense is waiting. New submissions from the Warden appear here.'
+                : `Submitted by the Warden${oldestWaiting ? `, the oldest on ${fmtDate(oldestWaiting.date)}` : ''}. Nothing is posted to the hostel account until you decide.`}
+            </p>
+            <Button variant="ink" onClick={() => nav('/principal/approvals?tab=hostel')}>Open hostel approvals<ArrowRight /></Button>
+          </div>
+        </div>
+        <div className="grid lg:col-span-3">
+          <Stat tone="leaf" label="Free to spend" value={inr(f.available)} sub="Balance − waiting for your approval" icon={<Wallet />} />
+        </div>
+        <div className="grid lg:col-span-3">
+          <Stat tone="sky" label="Hostel students" value={active} sub={notPaid === 0 ? 'Every active student has paid' : `${notPaid} active ${notPaid === 1 ? 'student has' : 'students have'} not paid yet`} icon={<Users />} />
+        </div>
+      </div>
+
+      {/* charts */}
+      <div className="mt-4 grid grid-cols-12 gap-4">
+        <Card className="col-span-12 xl:col-span-7">
+          <CardTitle title="Collection and expenditure by month" note="Money into and out of the hostel account">
+            <div className="flex items-center gap-4 text-[12.5px] text-body">
+              <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-leaf" />Collection</span>
+              <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-coral" />Expenditure</span>
+            </div>
+          </CardTitle>
+          {hasFlow ? (
+            <div className="h-[280px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={flow} barGap={4} margin={{ top: 6, right: 4, left: 0, bottom: 0 }}>
+                  <CartesianGrid stroke={HEX.grid} vertical={false} />
+                  <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: HEX.body }} />
+                  <YAxis axisLine={false} tickLine={false} width={68} tick={{ fontSize: 12, fill: HEX.body }} tickFormatter={(v: number) => inrShort(v)} />
+                  <Tooltip cursor={{ fill: '#F4F3F8' }} content={<ChartTip />} />
+                  <Bar name="Collection" dataKey="inMonth" fill={HEX.leaf} radius={[8, 8, 0, 0]} maxBarSize={26} />
+                  <Bar name="Expenditure" dataKey="outMonth" fill={HEX.coral} radius={[8, 8, 0, 0]} maxBarSize={26} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <Empty icon={<HandCoins />} title="No money has moved yet" body="The chart starts when the Warden records the first hostel collection." />
+          )}
+        </Card>
+
+        <Card className="col-span-12 xl:col-span-5">
+          <CardTitle title="Expenditure by category" note={categoryTotal > 0 ? `${inr(categoryTotal)} approved by you and posted` : 'Approved expenses only'} />
+          {byCategory.length === 0 ? (
+            <Empty icon={<ReceiptIndianRupee />} title="No approved expenses yet" body="Categories appear here once you approve a hostel expense." />
+          ) : (
+            <ul className="space-y-3">
+              {byCategory.slice(0, 7).map(c => (
+                <li key={c.category}>
+                  <div className="mb-1.5 flex items-baseline gap-2 text-[13.5px]">
+                    <span className="font-medium text-ink">{c.category}</span>
+                    <span className="text-xs text-mute">{pct(c.amount, categoryTotal)}%</span>
+                    <span className="num ml-auto font-semibold text-ink">{inr(c.amount)}</span>
+                  </div>
+                  <div className="h-2.5 overflow-hidden rounded-full bg-[#EFEDF8]">
+                    <div className="h-full rounded-full bg-coral" style={{ width: `${categoryMax > 0 ? Math.max(2, (c.amount / categoryMax) * 100) : 0}%` }} />
+                  </div>
+                </li>
+              ))}
+              {byCategory.length > 7 && <li className="text-xs text-mute">and {byCategory.length - 7} smaller {byCategory.length - 7 === 1 ? 'category' : 'categories'}</li>}
+            </ul>
+          )}
+        </Card>
+      </div>
+
+      {/* history */}
+      <div className="mt-5">
+        <Tabs<View> value={view} onChange={setView} tabs={[{ id: 'expenses', label: 'Warden expense history', count: waiting.length }, { id: 'students', label: 'Student-wise collections' }]} />
+      </div>
+
+      {view === 'expenses' && (
+        <Card className="mt-3">
+          <CardTitle title="Hostel expenses" note="Everything the Warden has submitted, newest first. Select a row for the bill details and history." />
+          <DataTable
+            key={status}
+            rows={shownExpenses}
+            columns={expenseColumns}
+            rowKey={e => e.id}
+            pageSize={8}
+            placeholder="Search expense, category or vendor"
+            search={e => `${e.expNo} ${e.category} ${e.description} ${e.vendor} ${e.status}`}
+            onRowClick={e => setExpenseId(e.id)}
+            toolbar={
+              <Select aria-label="Filter by status" className="!w-auto !py-2.5 text-sm" value={status} onChange={e => setStatus(e.target.value as 'All' | ExpenseStatus)}>
+                <option value="All">Every status</option>
+                {STATUSES.map(x => <option key={x}>{x}</option>)}
+              </Select>
+            }
+            empty={expenses.length === 0
+              ? <Empty icon={<ReceiptIndianRupee />} title="No hostel expenses yet" body="Expenses the Warden submits appear here and in your approval centre." />
+              : <Empty icon={<ReceiptIndianRupee />} title="No expense matches" body="Try a different search or status." />}
+          />
+        </Card>
+      )}
+
+      {view === 'students' && (
+        <Card className="mt-3">
+          <CardTitle title="Hostel students" note="Total paid by each student. Select a student to see every receipt." />
+          <DataTable
+            rows={students}
+            columns={studentColumns}
+            rowKey={r => r.id}
+            pageSize={8}
+            placeholder="Search by ID, name, hostel or room"
+            search={r => `${r.roll} ${r.name} ${r.dept} ${r.hostel} ${r.room}`}
+            onRowClick={r => setStudentId(r.id)}
+            empty={<Empty icon={<Users />} title="No student matches" body="The hostel register is kept by the Warden." />}
+          />
+        </Card>
+      )}
+
+      {/* expense detail, read-only */}
+      <Modal wide open={!!expense} onClose={() => setExpenseId(null)} title={expense?.description ?? ''} note={expense ? `${expense.expNo} · ${expense.category} · submitted by the Warden` : undefined}
+        footer={expense && <>
+          {expense.status === 'Pending Principal Approval' && <Button variant="ghost" onClick={() => nav('/principal/approvals?tab=hostel')}>Decide in hostel approvals<ArrowRight /></Button>}
+          <Button variant="soft" onClick={() => setExpenseId(null)}>Close</Button>
+        </>}>
+        {expense && (
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <div className="space-y-4 lg:col-span-7">
+              {expense.status === 'Pending Principal Approval' && (
+                <div className="flex gap-3 rounded-2xl bg-amber-tint px-4 py-3.5 text-[13.5px]">
+                  <Hourglass className="mt-0.5 h-4 w-4 flex-none text-amber-deep" />
+                  <span><span className="block font-semibold text-amber-deep">Waiting for your approval</span>Not posted yet. {inr(expense.amount)} is set aside from the hostel balance until you decide.</span>
+                </div>
+              )}
+              {expense.status === 'Approved' && (
+                <div className="flex gap-3 rounded-2xl bg-leaf-tint px-4 py-3.5 text-[13.5px]">
+                  <CircleCheck className="mt-0.5 h-4 w-4 flex-none text-leaf" />
+                  <span><span className="block font-semibold text-leaf">Approved and posted to the hostel account</span>{expenseVoucher && <>Voucher <span className="num font-semibold">{expenseVoucher.voucherNo}</span> on {fmtDate(expenseVoucher.date)}.</>}</span>
+                </div>
+              )}
+              {expense.status === 'Returned' && (
+                <div className="flex gap-3 rounded-2xl bg-rose-tint px-4 py-3.5 text-[13.5px]">
+                  <CornerUpLeft className="mt-0.5 h-4 w-4 flex-none text-rose-deep" />
+                  <span><span className="block font-semibold text-rose-deep">Returned to the Warden for correction · not posted</span>{yourRemarks(expense) || 'No remarks were recorded.'}</span>
+                </div>
+              )}
+              {expense.status === 'Rejected' && (
+                <div className="flex gap-3 rounded-2xl bg-rose-tint px-4 py-3.5 text-[13.5px]">
+                  <X className="mt-0.5 h-4 w-4 flex-none text-rose-deep" />
+                  <span><span className="block font-semibold text-rose-deep">Rejected · never posted</span>{yourRemarks(expense) || 'No remarks were recorded.'}</span>
+                </div>
+              )}
+              <div className="rounded-tile bg-ground p-5">
+                <div className="mb-4 flex items-center gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-mute">Amount</div>
+                    <div className="num font-display text-[26px] font-semibold leading-tight tracking-tight">{inr(expense.amount)}</div>
+                  </div>
+                  <span className="ml-auto"><StatusPill status={expense.status} /></span>
+                </div>
+                <KeyValue items={[
+                  ['Expense no', <span className="num">{expense.expNo}</span>],
+                  ['Expense date', fmtDate(expense.date)],
+                  ['Category', expense.category],
+                  ['Vendor', expense.vendor || '—'],
+                  ['Supporting bill', expense.document ? <span className="inline-flex items-center gap-1.5"><Paperclip className="h-3.5 w-3.5 text-body" />{expense.document}</span> : 'Not attached'],
+                  ["Warden's remarks", expense.remarks || '—'],
+                ]} />
+              </div>
+            </div>
+            <div className="lg:col-span-5">
+              <div className="mb-3 font-display text-[15.5px] font-semibold">History</div>
+              <Timeline events={expense.history} />
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* student collections, read-only */}
+      <Modal wide open={!!student} onClose={() => setStudentId(null)} title={student?.name ?? ''} note={student ? `${student.roll} · ${student.dept} · ${student.hostel} · Room ${student.room}` : undefined}
+        footer={<Button variant="soft" onClick={() => setStudentId(null)}>Close</Button>}>
+        {student && (
+          <div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-tile bg-leaf px-5 py-4 text-white">
+                <div className="text-[12.5px] font-semibold text-white/90">Total paid</div>
+                <div className="num mt-1 font-display text-[24px] font-semibold leading-tight tracking-tight">{inr(student.paid)}</div>
+              </div>
+              <div className="rounded-tile bg-leaf-tint px-5 py-4">
+                <div className="text-[12.5px] font-semibold text-body">Receipts</div>
+                <div className="num mt-1 font-display text-[24px] font-semibold leading-tight tracking-tight">{student.receipts}</div>
+              </div>
+              <div className="rounded-tile bg-ground px-5 py-4">
+                <div className="flex items-center gap-2 text-[12.5px] font-semibold text-body">Last payment <span className="ml-auto"><Pill tone={student.active ? 'leaf' : 'neutral'}>{student.active ? 'Active' : 'Inactive'}</Pill></span></div>
+                <div className="num mt-1 font-display text-[24px] font-semibold leading-tight tracking-tight">{student.last ? fmtDate(student.last) : '—'}</div>
+              </div>
+            </div>
+            <div className="mb-2.5 mt-5 font-display text-[15.5px] font-semibold">Collections from this student</div>
+            {studentReceipts.length === 0 ? (
+              <div className="rounded-tile bg-ground"><Empty icon={<HandCoins />} title="Nothing collected yet" body="Receipts appear here when the Warden records a collection from this student." /></div>
+            ) : (
+              <div className="scroll-thin overflow-x-auto">
+                <table className="w-full border-separate border-spacing-0 text-[13.5px]">
+                  <thead>
+                    <tr>
+                      {['Receipt no', 'Date', 'Description', 'Mode'].map(h => <th key={h} className="whitespace-nowrap bg-ground px-3.5 py-2.5 text-left text-[11.5px] font-bold uppercase tracking-wider text-mute first:rounded-l-xl">{h}</th>)}
+                      <th className="rounded-r-xl bg-ground px-3.5 py-2.5 text-right text-[11.5px] font-bold uppercase tracking-wider text-mute">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {studentReceipts.map(c => (
+                      <tr key={c.id}>
+                        <td className="num whitespace-nowrap px-3.5 py-2.5 font-semibold">{c.receiptNo}</td>
+                        <td className="whitespace-nowrap px-3.5 py-2.5 text-body">{fmtDate(c.date)}</td>
+                        <td className="px-3.5 py-2.5">{c.description}</td>
+                        <td className="whitespace-nowrap px-3.5 py-2.5 text-body">{c.mode}</td>
+                        <td className="num whitespace-nowrap px-3.5 py-2.5 text-right font-semibold">{inr(c.amount)}</td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <td colSpan={4} className="rounded-l-xl bg-leaf-tint px-3.5 py-2.5 font-semibold">Total paid</td>
+                      <td className="num rounded-r-xl bg-leaf-tint px-3.5 py-2.5 text-right font-display text-[15px] font-semibold">{inr(student.paid)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

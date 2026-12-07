@@ -1,0 +1,317 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { CircleCheck, CornerUpLeft, Hourglass, Paperclip, PiggyBank, Plus, ReceiptIndianRupee, Send, ShieldCheck, Wallet, X } from 'lucide-react';
+import { useStore, type ExpenseInput } from '../../lib/store';
+import { fundSummary } from '../../lib/selectors';
+import { fmtDate, fyOf, inr } from '../../lib/format';
+import { EXPENSE_CATEGORIES, type ExpenseStatus, type HostelExpense } from '../../lib/types';
+import { PageHeader } from '../../layout/PageHeader';
+import { Button, Card, CardTitle, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, MoneyInput, Pill, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
+
+type Tab = 'all' | 'pending' | 'approved' | 'returned' | 'rejected';
+const TAB_STATUS: Record<Exclude<Tab, 'all'>, ExpenseStatus> = { pending: 'Pending Principal Approval', approved: 'Approved', returned: 'Returned', rejected: 'Rejected' };
+const isTab = (x: string | null): x is Tab => x === 'all' || x === 'pending' || x === 'approved' || x === 'returned' || x === 'rejected';
+
+const blank = (): ExpenseInput => ({ category: EXPENSE_CATEGORIES[0], description: '', amount: 0, vendor: '', document: undefined, remarks: '' });
+/** What the Principal wrote when returning or rejecting. */
+const principalRemarks = (e: HostelExpense) => [...e.history].reverse().find(h => h.by === 'PRINCIPAL' && h.remarks)?.remarks ?? '';
+const decidedOn = (e: HostelExpense) => [...e.history].reverse().find(h => h.by === 'PRINCIPAL')?.at;
+
+function PanelRow({ label, value, tone, big }: { label: string; value: string; tone?: 'amber' | 'rose'; big?: boolean }) {
+  return (
+    <div className="flex items-baseline gap-3 py-2">
+      <span className={cx('text-[13.5px]', big ? 'font-semibold text-ink' : 'text-body')}>{label}</span>
+      <span className={cx('num ml-auto whitespace-nowrap font-semibold', tone === 'amber' && 'text-amber-deep', tone === 'rose' && 'text-rose-deep', big ? 'font-display text-xl tracking-tight' : 'text-[15px]')}>{value}</span>
+    </div>
+  );
+}
+
+export default function Expenses() {
+  const s = useStore();
+  const [params, setParams] = useSearchParams();
+
+  const [tab, setTab] = useState<Tab>('all');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editId, setEditId] = useState<string | undefined>();
+  const [form, setForm] = useState<ExpenseInput>(blank);
+  const [detailId, setDetailId] = useState<string | null>(null);
+
+  const f = useMemo(() => fundSummary(s, 'HOSTEL'), [s]);
+  const all = useMemo(() => s.expenses.slice().reverse(), [s.expenses]);
+  const count = (st: ExpenseStatus) => all.filter(e => e.status === st).length;
+  const shown = useMemo(() => (tab === 'all' ? all : all.filter(e => e.status === TAB_STATUS[tab])), [all, tab]);
+  const returned = all.filter(e => e.status === 'Returned');
+  const approvedThisFy = all.filter(e => e.status === 'Approved' && fyOf(e.date) === s.fy);
+  const approvedTotal = approvedThisFy.reduce((a, e) => a + e.amount, 0);
+
+  const detail = detailId ? s.expenses.find(e => e.id === detailId) : undefined;
+  const detailVoucher = detail ? s.journals.find(j => j.refType === 'Expense' && j.refId === detail.id) : undefined;
+  const editing = editId ? s.expenses.find(e => e.id === editId) : undefined;
+
+  const set = <K extends keyof ExpenseInput>(k: K, v: ExpenseInput[K]) => setForm(x => ({ ...x, [k]: v }));
+  const openNew = () => { setEditId(undefined); setForm(blank()); setFormOpen(true); };
+  const openCorrect = (e: HostelExpense) => {
+    setDetailId(null);
+    setEditId(e.id);
+    setForm({ category: e.category, description: e.description, amount: e.amount, vendor: e.vendor, document: e.document, remarks: e.remarks });
+    setFormOpen(true);
+  };
+
+  // deep links: ?new=1 opens the form, ?tab=returned opens that tab
+  useEffect(() => {
+    const t = params.get('tab');
+    const wantsNew = params.get('new') === '1';
+    if (!wantsNew && !t) return;
+    if (isTab(t)) setTab(t);
+    if (wantsNew) openNew();
+    setParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
+
+  const free = f.available;
+  const after = free - form.amount;
+  const over = form.amount > 0 && after < 0;
+
+  const save = () => {
+    if (!Number.isInteger(form.amount)) { toast('Enter the amount in whole rupees.', 'error'); return; }
+    if (!form.vendor.trim()) { toast('Enter the vendor or shop the bill is from.', 'error'); return; }
+    const input: ExpenseInput = { ...form, description: form.description.trim(), vendor: form.vendor.trim(), remarks: form.remarks.trim() };
+    const res = useStore.getState().submitExpense(input, editId);
+    if (report(res, editId ? 'Expense corrected and sent to the Principal again' : 'Expense sent to the Principal for approval')) { setFormOpen(false); setTab(t => (t === 'all' ? t : 'pending')); }
+  };
+
+  const columns: Column<HostelExpense>[] = [
+    { key: 'expNo', header: 'Expense no', sort: e => e.expNo, render: e => <span className="num whitespace-nowrap font-semibold">{e.expNo}</span> },
+    { key: 'date', header: 'Date', sort: e => e.date, render: e => <span className="whitespace-nowrap text-body">{fmtDate(e.date)}</span> },
+    { key: 'category', header: 'Category', sort: e => e.category, render: e => e.category },
+    { key: 'description', header: 'Description', render: e => (
+      <span className="block min-w-[150px]">
+        <span className="block font-medium">{e.description}</span>
+        {(e.status === 'Returned' || e.status === 'Rejected') && principalRemarks(e) && <span className="block text-[12.5px] text-rose-deep">Principal: {principalRemarks(e)}</span>}
+      </span>
+    ) },
+    { key: 'vendor', header: 'Vendor', sort: e => e.vendor, render: e => <span className="whitespace-nowrap text-body">{e.vendor || '—'}</span> },
+    { key: 'amount', header: 'Amount', align: 'right', sort: e => e.amount, render: e => <span className="font-semibold">{inr(e.amount)}</span> },
+    { key: 'status', header: 'Status', sort: e => e.status, render: e => <StatusPill status={e.status} /> },
+  ];
+
+  return (
+    <div>
+      <PageHeader title="Hostel expenses" subtitle="Submit hostel expenses to the Principal. An expense is posted to the hostel account only after it is approved.">
+        <Button icon={<Plus />} onClick={openNew}>Submit expense</Button>
+      </PageHeader>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat tone="leaf" solid label="Balance" value={inr(f.balance)} sub="In the hostel account today" icon={<Wallet />} />
+        <Stat tone="amber" label="Waiting for approval" value={inr(f.pending)} sub={count('Pending Principal Approval') === 0 ? 'Nothing is with the Principal' : `${count('Pending Principal Approval')} with the Principal`} icon={<Hourglass />} />
+        <Stat tone="leaf" label="Free to spend" value={inr(f.available)} sub="Balance − waiting for approval" icon={<PiggyBank />} />
+        <Stat tone="sky" label="Approved this year" value={inr(approvedTotal)} sub={`${approvedThisFy.length} ${approvedThisFy.length === 1 ? 'expense' : 'expenses'} posted · FY ${s.fy}`} icon={<CircleCheck />} />
+      </div>
+
+      {/* the rule, always in view */}
+      <div className="mt-3 flex items-start gap-3 rounded-[26px] bg-sky-tint px-5 py-4">
+        <span className="grid h-9 w-9 flex-none place-items-center rounded-xl bg-sky text-white"><ShieldCheck className="h-[17px] w-[17px]" /></span>
+        <p className="min-w-0 self-center text-[14px] leading-snug text-ink">
+          <span className="font-semibold">An expense is posted to the hostel account only after the Principal approves it.</span>{' '}
+          While it waits, the amount is set aside from the free balance. Returned and rejected expenses free the amount again, and rejected expenses are never posted.
+        </p>
+      </div>
+
+      {returned.length > 0 && (
+        <div className="mt-3 rounded-panel bg-rose-tint p-6">
+          <div className="mb-3 flex items-center gap-2.5">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-rose text-white"><CornerUpLeft className="h-[17px] w-[17px]" /></span>
+            <div>
+              <h3 className="text-[19px] font-semibold tracking-tight">Returned to you</h3>
+              <div className="text-[13.5px] text-body">Correct what the Principal asked for and send it again</div>
+            </div>
+            <span className="ml-auto"><Pill tone="rose">{returned.length}</Pill></span>
+          </div>
+          <ul className={cx('grid grid-cols-1 gap-3', returned.length > 1 && 'lg:grid-cols-2', returned.length > 2 && '2xl:grid-cols-3')}>
+            {returned.map(e => (
+              <li key={e.id} className="flex flex-col rounded-tile bg-white p-4">
+                <div className="flex items-baseline gap-3">
+                  <span className="min-w-0 flex-1 text-[14.5px] font-semibold">{e.description}</span>
+                  <span className="num text-[14.5px] font-semibold">{inr(e.amount)}</span>
+                </div>
+                <div className="mt-0.5 text-[12.5px] text-body">{e.expNo} · {e.category} · {e.vendor || 'no vendor'}</div>
+                <div className="mt-2.5 rounded-xl bg-rose-tint px-3 py-2 text-[13px]">
+                  <span className="block text-[11.5px] font-bold uppercase tracking-wider text-rose-deep">Principal's remarks</span>
+                  {principalRemarks(e) || 'No remarks were recorded.'}
+                </div>
+                <div className="mt-auto flex flex-wrap gap-2 pt-3">
+                  <Button size="sm" icon={<Send />} onClick={() => openCorrect(e)}>Correct and resubmit</Button>
+                  <Button size="sm" variant="soft" onClick={() => setDetailId(e.id)}>See history</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="mt-5">
+        <Tabs<Tab> value={tab} onChange={setTab} tabs={[
+          { id: 'all', label: 'All', count: all.length },
+          { id: 'pending', label: 'Pending', count: count('Pending Principal Approval') },
+          { id: 'approved', label: 'Approved', count: count('Approved') },
+          { id: 'returned', label: 'Returned', count: count('Returned') },
+          { id: 'rejected', label: 'Rejected', count: count('Rejected') },
+        ]} />
+      </div>
+      <Card className="mt-3">
+        <DataTable
+          key={tab}
+          rows={shown}
+          columns={columns}
+          rowKey={e => e.id}
+          pageSize={8}
+          placeholder="Search expense, category or vendor"
+          search={e => `${e.expNo} ${e.category} ${e.description} ${e.vendor} ${e.status}`}
+          onRowClick={e => setDetailId(e.id)}
+          empty={all.length === 0
+            ? <Empty icon={<ReceiptIndianRupee />} title="No expenses submitted yet" body="Submit the first hostel expense with its bill. The Principal decides before anything is posted."><Button icon={<Plus />} onClick={openNew}>Submit expense</Button></Empty>
+            : shown.length > 0
+              ? <Empty icon={<ReceiptIndianRupee />} title="No expense matches" body="Try a different expense number, category or vendor." />
+              : <Empty icon={<ReceiptIndianRupee />} title={`No ${tab} expenses`} body={tab === 'returned' ? 'Nothing has been sent back for correction.' : tab === 'pending' ? 'Nothing is waiting for the Principal.' : tab === 'rejected' ? 'The Principal has not rejected any expense.' : 'Expenses appear here once the Principal approves them.'} />}
+        />
+      </Card>
+
+      {/* how it works */}
+      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {([
+          ['You submit', 'The amount is set aside from the free balance. Nothing is posted yet.', 'bg-white'],
+          ['The Principal decides', 'Approve, return for correction, or reject, with remarks.', 'bg-amber-tint'],
+          ['Approved', 'Only now is the expense posted to the hostel account and the balance reduced.', 'bg-leaf-tint'],
+          ['Returned or rejected', 'The amount is free again. Rejected expenses are never posted.', 'bg-rose-tint'],
+        ] as const).map(([head, body, tint], i) => (
+          <div key={head} className={cx('flex gap-3 rounded-[26px] p-[18px]', tint)}>
+            <span className="num grid h-7 w-7 flex-none place-items-center rounded-full bg-ink text-[12.5px] font-bold text-white">{i + 1}</span>
+            <span className="text-[13.5px] leading-snug text-body"><span className="block font-display text-[15px] font-semibold text-ink">{head}</span>{body}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* submit or correct */}
+      <Modal wide open={formOpen} onClose={() => setFormOpen(false)}
+        title={editId ? 'Correct and resubmit expense' : 'Submit expense'}
+        note={editId ? `${editing?.expNo ?? ''} · goes back to the Principal for approval` : 'Goes to the Principal for approval. It is posted to the hostel account only after approval.'}
+        footer={<>
+          <Button variant="soft" onClick={() => setFormOpen(false)}>Cancel</Button>
+          <Button icon={<Send />} disabled={over || !(form.amount > 0) || !form.description.trim()} onClick={save}>{editId ? 'Resubmit for approval' : 'Submit for approval'}</Button>
+        </>}>
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div className="space-y-4 lg:col-span-7">
+            {editing && principalRemarks(editing) && (
+              <div className="rounded-2xl bg-rose-tint px-4 py-3 text-[13.5px]">
+                <span className="block text-[11.5px] font-bold uppercase tracking-wider text-rose-deep">Principal's remarks</span>
+                {principalRemarks(editing)}
+              </div>
+            )}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Expense date" hint={editing ? 'The original date is kept.' : 'Expenses are always dated today.'}>
+                <Input readOnly tabIndex={-1} value={fmtDate(editing?.date ?? s.today)} className="cursor-default !text-body focus:!bg-ground focus:!ring-0" />
+              </Field>
+              <Field label="Category">
+                <Select value={form.category} onChange={e => set('category', e.target.value)}>
+                  {((EXPENSE_CATEGORIES as readonly string[]).includes(form.category) ? [...EXPENSE_CATEGORIES] : [form.category, ...EXPENSE_CATEGORIES]).map(c => <option key={c}>{c}</option>)}
+                </Select>
+              </Field>
+            </div>
+            <Field label="Description"><Input value={form.description} onChange={e => set('description', e.target.value)} placeholder="What was bought or paid for" /></Field>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Amount"><MoneyInput value={form.amount} onChange={n => set('amount', n)} /></Field>
+              <Field label="Vendor"><Input value={form.vendor} onChange={e => set('vendor', e.target.value)} placeholder="Shop or supplier name" /></Field>
+            </div>
+            <div>
+              <span className="mb-1.5 block text-[13px] font-semibold text-body">Supporting bill or receipt</span>
+              <FilePick value={form.document} onChange={name => set('document', name)} label="Attach the bill or receipt" />
+            </div>
+            <Field label="Remarks" hint="Anything the Principal should know before deciding.">
+              <Textarea value={form.remarks} onChange={e => set('remarks', e.target.value)} placeholder="Optional" />
+            </Field>
+          </div>
+
+          <div className="lg:col-span-5">
+            <div className={cx('rounded-tile p-5 transition-colors', over ? 'bg-rose-tint' : 'bg-leaf-tint')}>
+              <div className="font-display text-[15.5px] font-semibold">Hostel account right now</div>
+              <div className="mt-2">
+                <PanelRow label="Hostel balance" value={inr(f.balance)} />
+                <PanelRow label="Already waiting for approval" value={`− ${inr(f.pending)}`} tone="amber" />
+                <div className="my-1 h-0.5 rounded-full bg-white" />
+                <PanelRow label="Free to spend" value={inr(free)} />
+                <PanelRow label="This expense" value={`− ${inr(form.amount)}`} />
+              </div>
+              <div className="mt-2 rounded-2xl bg-white px-4 py-3">
+                <PanelRow big label="Free after this expense" value={inr(after)} tone={over ? 'rose' : undefined} />
+              </div>
+              <p className={cx('mt-3 text-[13px] leading-snug', over ? 'font-medium text-rose-deep' : 'text-body')}>
+                {over
+                  ? `This is ${inr(-after)} more than the hostel balance that is free. Reduce the amount, or wait for the expenses already with the Principal to be decided.`
+                  : 'Money already waiting for approval cannot be spent again. This amount is set aside as soon as you submit and leaves the account only when the Principal approves.'}
+              </p>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* detail */}
+      <Modal wide open={!!detail} onClose={() => setDetailId(null)} title={detail?.description ?? ''} note={detail ? `${detail.expNo} · ${detail.category}` : undefined}
+        footer={detail && <>
+          <Button variant="soft" onClick={() => setDetailId(null)}>Close</Button>
+          {detail.status === 'Returned' && <Button icon={<Send />} onClick={() => openCorrect(detail)}>Correct and resubmit</Button>}
+        </>}>
+        {detail && (
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <div className="space-y-4 lg:col-span-7">
+              {detail.status === 'Pending Principal Approval' && (
+                <div className="flex gap-3 rounded-2xl bg-amber-tint px-4 py-3.5 text-[13.5px]">
+                  <Hourglass className="mt-0.5 h-4 w-4 flex-none text-amber-deep" />
+                  <span><span className="block font-semibold text-amber-deep">Waiting for the Principal</span>Not posted yet. {inr(detail.amount)} is set aside from the free balance until the decision.</span>
+                </div>
+              )}
+              {detail.status === 'Approved' && (
+                <div className="flex gap-3 rounded-2xl bg-leaf-tint px-4 py-3.5 text-[13.5px]">
+                  <CircleCheck className="mt-0.5 h-4 w-4 flex-none text-leaf" />
+                  <span><span className="block font-semibold text-leaf">Approved and posted to the hostel account</span>{detailVoucher ? <>Voucher <span className="num font-semibold">{detailVoucher.voucherNo}</span> on {fmtDate(detailVoucher.date)}.</> : decidedOn(detail) ? `Approved on ${fmtDate(decidedOn(detail)!)}.` : null}</span>
+                </div>
+              )}
+              {detail.status === 'Returned' && (
+                <div className="flex gap-3 rounded-2xl bg-rose-tint px-4 py-3.5 text-[13.5px]">
+                  <CornerUpLeft className="mt-0.5 h-4 w-4 flex-none text-rose-deep" />
+                  <span><span className="block font-semibold text-rose-deep">Returned for correction · not posted</span>{principalRemarks(detail) || 'No remarks were recorded.'}</span>
+                </div>
+              )}
+              {detail.status === 'Rejected' && (
+                <div className="flex gap-3 rounded-2xl bg-rose-tint px-4 py-3.5 text-[13.5px]">
+                  <X className="mt-0.5 h-4 w-4 flex-none text-rose-deep" />
+                  <span><span className="block font-semibold text-rose-deep">Rejected by the Principal · never posted</span>{principalRemarks(detail) || 'No remarks were recorded.'}</span>
+                </div>
+              )}
+              <div className="rounded-tile bg-ground p-5">
+                <div className="mb-4 flex items-center gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-mute">Amount</div>
+                    <div className="num font-display text-[26px] font-semibold leading-tight tracking-tight">{inr(detail.amount)}</div>
+                  </div>
+                  <span className="ml-auto"><StatusPill status={detail.status} /></span>
+                </div>
+                <KeyValue items={[
+                  ['Expense no', <span className="num">{detail.expNo}</span>],
+                  ['Expense date', fmtDate(detail.date)],
+                  ['Category', detail.category],
+                  ['Vendor', detail.vendor || '—'],
+                  ['Supporting bill', detail.document ? <span className="inline-flex items-center gap-1.5"><Paperclip className="h-3.5 w-3.5 text-body" />{detail.document}</span> : 'Not attached'],
+                  ['Your remarks', detail.remarks || '—'],
+                ]} />
+              </div>
+            </div>
+            <div className="lg:col-span-5">
+              <div className="mb-3 font-display text-[15.5px] font-semibold">History</div>
+              <Timeline events={detail.history} />
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

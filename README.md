@@ -1,0 +1,27 @@
+# College finance ERP · proof of concept
+
+A clickable, frontend-only demo of a college finance and accounts system with four desks:
+Accountant, Superintendent, Principal and Warden.
+
+**Demo only.** Every person, vendor, reference number and amount is invented. Nothing is sent to a server;
+the demo state lives in the browser and can be reset from the demo bar.
+
+## What it shows
+
+- Government sanction → budget (Superintendent) → approval (Principal) → bill → verification → approval → payment
+- Hostel collections and expenses with Principal approval
+- Double-entry ledger, day book, trial balance and bank reconciliation
+- Purchases, tenders, documents, reports, notifications and an audit trail
+- A demo bar to switch desk, move the date and reset the data, with live checks on the books
+
+## Run it
+
+```
+npm install
+npm run dev
+```
+
+`npm run build` type-checks and builds the static site into `dist/`.
+`npx tsx src/lib/engine.test.mjs` runs the accounting engine through its workflows.
+
+Built with Vite, React, TypeScript, Tailwind CSS, Zustand, Framer Motion, Recharts and Three.js.

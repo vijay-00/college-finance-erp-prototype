@@ -1,0 +1,184 @@
+import { useMemo, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { ArrowRight, BadgeCheck, CornerUpLeft, FileCheck2, Gavel, Hourglass, Landmark, NotebookPen, PieChart, ShoppingCart, Undo2, Wallet } from 'lucide-react';
+import { useStore } from '../../lib/store';
+import { approvedBudgetTotal, budgetTotal, headRows, purchaseQuote, sanctionTotal } from '../../lib/selectors';
+import { fmtDate, inr, inrShort } from '../../lib/format';
+import { ROLE_PERSON } from '../../lib/types';
+import { Button, Card, CardTitle, Empty, HEX, SectionTitle, Stat, StatusPill, cx } from '../../ui';
+import { PageHeader } from '../../layout/PageHeader';
+
+const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+
+function ChartTip({ active, payload, label }: { active?: boolean; payload?: { name?: string; value?: number; color?: string }[]; label?: string }) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="rounded-2xl bg-ink px-3.5 py-2.5 text-[12.5px] text-white">
+      <div className="mb-1 font-display text-[13.5px] font-semibold text-[#C9C6E0]">{label}</div>
+      {payload.map(p => (
+        <div key={p.name} className="flex items-center gap-2 text-white/85">
+          <span className="h-2 w-2 rounded-full" style={{ background: p.color }} />
+          <span>{p.name}</span>
+          <span className="num ml-auto pl-5 font-semibold text-white">{inr(Number(p.value) || 0)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** One desk queue: a count, its value and a way in. Amber while something is waiting. */
+function QueueCard({ to, icon, label, count, detail, idle }: { to: string; icon: ReactNode; label: string; count: number; detail: string; idle: string }) {
+  const waiting = count > 0;
+  return (
+    <Link to={to} className={cx('group flex min-h-[158px] flex-col rounded-[26px] p-[18px] transition', waiting ? 'bg-amber-tint hover:bg-[#F8E6BF]' : 'bg-white hover:bg-[#FAF9FD]')}>
+      <div className="flex items-start gap-3">
+        <span className={cx('grid h-9 w-9 flex-none place-items-center rounded-xl [&>svg]:h-[17px] [&>svg]:w-[17px]', waiting ? 'bg-amber text-white' : 'bg-ground text-body')}>{icon}</span>
+        <span className="pt-2 text-[13.5px] font-semibold leading-tight text-body">{label}</span>
+      </div>
+      <div className="mt-auto flex items-end gap-3 pt-4">
+        <div className="min-w-0">
+          <div className="num font-display text-[34px] font-semibold leading-none tracking-tight">{count}</div>
+          <div className={cx('num mt-1.5 text-xs', waiting ? 'font-semibold text-amber-deep' : 'text-body')}>{waiting ? detail : idle}</div>
+        </div>
+        <span className={cx('ml-auto grid h-9 w-9 flex-none place-items-center rounded-full text-ink transition group-hover:bg-brand group-hover:text-white', waiting ? 'bg-white' : 'bg-ground')}><ArrowRight className="h-4 w-4" /></span>
+      </div>
+    </Link>
+  );
+}
+
+export default function Dashboard() {
+  const s = useStore();
+  const nav = useNavigate();
+
+  const m = useMemo(() => {
+    const rows = headRows(s);
+    const approved = approvedBudgetTotal(s);
+    const paid = sum(rows.map(r => r.paid));
+    const committed = sum(rows.map(r => r.committed));
+    const submitted = s.budgets.filter(b => b.status === 'Submitted');
+    const returned = s.budgets.filter(b => b.status === 'Returned');
+    const bills = s.bills.filter(b => b.status === 'Pending Verification');
+    const purchases = s.purchases.filter(p => p.status === 'Pending Verification');
+    const tenders = s.tenders.filter(t => t.status === 'Pending Verification');
+    const mine = s.audit.filter(a => a.by === 'SUPERINTENDENT');
+    return {
+      rows, approved, paid, committed,
+      sanctioned: sanctionTotal(s),
+      sanctions: s.sanctions.filter(x => x.status === 'Posted').length,
+      prepared: sum(s.budgets.filter(b => b.status !== 'Rejected').map(budgetTotal)),
+      preparedCount: s.budgets.filter(b => b.status !== 'Rejected').length,
+      awaiting: sum(submitted.map(budgetTotal)), awaitingCount: submitted.length,
+      approvedCount: s.budgets.filter(b => b.status === 'Approved').length,
+      available: approved - paid - committed,
+      bills, billAmount: sum(bills.map(b => b.amount)),
+      purchases, purchaseAmount: sum(purchases.map(purchaseQuote)),
+      tenders, tenderAmount: sum(tenders.map(t => t.estimate)),
+      returned, returnedAmount: sum(returned.map(budgetTotal)),
+      billsVerified: mine.filter(a => a.entity === 'Bill' && a.action.startsWith('Verified')).length,
+      billsReturned: mine.filter(a => a.entity === 'Bill' && a.action.startsWith('Returned')).length,
+      billsRejected: mine.filter(a => a.entity === 'Bill' && a.action.startsWith('Rejected')).length,
+      chart: rows.filter(r => r.allocated > 0 || r.paid > 0).map(r => ({ name: r.name, Budget: r.allocated, Paid: r.paid })),
+      budgets: [...s.budgets].reverse(),
+    };
+  }, [s]);
+
+  const waitingTotal = m.bills.length + m.purchases.length + m.tenders.length + m.returned.length;
+
+  return (
+    <div>
+      <PageHeader title="Dashboard" subtitle={`${ROLE_PERSON.SUPERINTENDENT} · budget position and the work waiting at your desk`}>
+        <Button icon={<PieChart />} onClick={() => nav('/superintendent/budgets')}>Prepare budget</Button>
+      </PageHeader>
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+        <Stat tone="brand" solid icon={<Landmark />} label="Government sanctioned" value={inr(m.sanctioned)} sub={`${m.sanctions} ${m.sanctions === 1 ? 'sanction' : 'sanctions'} posted this year`} />
+        <Stat tone="brand" icon={<NotebookPen />} label="Budget prepared" value={inr(m.prepared)} sub={`${m.preparedCount} ${m.preparedCount === 1 ? 'budget' : 'budgets'}, drafts included`} />
+        <Stat tone="amber" icon={<Hourglass />} label="Awaiting Principal approval" value={inr(m.awaiting)} sub={m.awaitingCount ? `${m.awaitingCount} submitted` : 'Nothing with the Principal'} />
+        <Stat tone="sky" icon={<BadgeCheck />} label="Approved budget" value={inr(m.approved)} sub={`${m.approvedCount} approved`} />
+        <Stat tone={m.available < 0 ? 'rose' : 'leaf'} icon={<Wallet />} label="Available budget" value={inr(m.available)} sub="Approved less paid and committed" />
+      </div>
+
+      <SectionTitle title="Waiting at your desk" note={waitingTotal ? `${waitingTotal} ${waitingTotal === 1 ? 'item needs' : 'items need'} your attention` : 'Your desk is clear'} />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <QueueCard to="/superintendent/bills" icon={<FileCheck2 />} label="Bills awaiting verification" count={m.bills.length} detail={inr(m.billAmount)} idle="No bills to verify" />
+        <QueueCard to="/superintendent/purchases" icon={<ShoppingCart />} label="Purchases awaiting verification" count={m.purchases.length} detail={inr(m.purchaseAmount)} idle="No purchase requests waiting" />
+        <QueueCard to="/superintendent/tenders" icon={<Gavel />} label="Tenders awaiting review" count={m.tenders.length} detail={`Estimate ${inr(m.tenderAmount)}`} idle="No tenders to review" />
+        <QueueCard to="/superintendent/budgets" icon={<Undo2 />} label="Budgets returned to you" count={m.returned.length} detail={inr(m.returnedAmount)} idle="No budget needs correction" />
+      </div>
+
+      <div className="mt-4 grid grid-cols-12 gap-4">
+        <Card className="col-span-12 xl:col-span-8">
+          <CardTitle title="Budget and paid, by head" note="Approved allocation against bills paid so far">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><span className="h-2.5 w-2.5 rounded-full bg-brand" />Budget</span>
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><span className="h-2.5 w-2.5 rounded-full bg-coral" />Paid</span>
+          </CardTitle>
+          {m.chart.length === 0 ? (
+            <Empty icon={<PieChart />} title="No approved budget yet" body="Once the Principal approves a budget, each head's allocation and spending appears here.">
+              <Button size="sm" onClick={() => nav('/superintendent/budgets')}>Prepare budget</Button>
+            </Empty>
+          ) : (
+            <div className="h-[340px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={m.chart} margin={{ top: 8, right: 4, left: 4, bottom: 0 }} barGap={3} barCategoryGap="22%">
+                  <CartesianGrid stroke={HEX.grid} vertical={false} />
+                  <XAxis dataKey="name" axisLine={false} tickLine={false} interval={0} angle={-28} textAnchor="end" height={78} tick={{ fontSize: 11.5, fill: HEX.body }} />
+                  <YAxis axisLine={false} tickLine={false} width={74} tick={{ fontSize: 12, fill: HEX.body }} tickFormatter={(v: number) => inrShort(v)} />
+                  <Tooltip content={<ChartTip />} cursor={{ fill: '#F4F3F8' }} />
+                  <Bar dataKey="Budget" fill={HEX.brand} radius={[8, 8, 0, 0]} maxBarSize={22} />
+                  <Bar dataKey="Paid" fill={HEX.coral} radius={[8, 8, 0, 0]} maxBarSize={22} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </Card>
+
+        <div className="col-span-12 flex flex-col gap-4 xl:col-span-4">
+          <Card>
+            <CardTitle title="Your bill verification" note="From the audit trail of this desk">
+              <Link to="/superintendent/history" className="rounded-full px-3 py-1.5 text-[13px] font-semibold text-brand hover:bg-brand-tint">History</Link>
+            </CardTitle>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-tile bg-leaf-tint p-4">
+                <div className="flex items-center gap-2 text-[13px] font-semibold text-body"><BadgeCheck className="h-4 w-4 text-leaf" />Verified</div>
+                <div className="num mt-2 font-display text-[28px] font-semibold leading-none tracking-tight">{m.billsVerified}</div>
+                <div className="mt-1 text-xs text-body">forwarded to Principal</div>
+              </div>
+              <div className="rounded-tile bg-rose-tint p-4">
+                <div className="flex items-center gap-2 text-[13px] font-semibold text-body"><CornerUpLeft className="h-4 w-4 text-rose-deep" />Returned</div>
+                <div className="num mt-2 font-display text-[28px] font-semibold leading-none tracking-tight">{m.billsReturned}</div>
+                <div className="mt-1 text-xs text-body">{m.billsRejected ? `and ${m.billsRejected} rejected` : 'sent back for correction'}</div>
+              </div>
+            </div>
+          </Card>
+
+          <Card className="flex-1">
+            <CardTitle title="Budgets and their status" />
+            {m.budgets.length === 0 ? (
+              <Empty title="No budget prepared yet" body="Start with the original budget for the year once the first sanction is posted.">
+                <Button size="sm" onClick={() => nav('/superintendent/budgets')}>Prepare budget</Button>
+              </Empty>
+            ) : (
+              <ul className="-mx-2 space-y-0.5">
+                {m.budgets.slice(0, 6).map(b => (
+                  <li key={b.id}>
+                    <button type="button" onClick={() => nav('/superintendent/budgets')} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition hover:bg-ground">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14.5px] font-semibold">{b.title}</span>
+                        <span className="block truncate text-[12.5px] text-body">Q{b.quarter} · {b.kind} · {fmtDate(b.history[b.history.length - 1]?.at ?? s.today)}</span>
+                      </span>
+                      <span className="flex flex-none flex-col items-end gap-1">
+                        <span className="num text-[14px] font-semibold">{inr(budgetTotal(b))}</span>
+                        <StatusPill status={b.status} />
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}

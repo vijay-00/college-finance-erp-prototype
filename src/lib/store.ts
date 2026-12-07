@@ -1,0 +1,655 @@
+// The single source of truth. Every action checks who is acting, validates, then changes data,
+// writes history + audit trail, posts to the ledger where money moves, and notifies the next desk.
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import { immer } from 'zustand/middleware/immer';
+import type {
+  Bid, BudgetLine, Data, Fund, HistoryEvent, JournalKind, JournalLine, PurchaseItem, Quotation, Res, Role, ScenarioId,
+} from './types';
+import { ROLE_LABEL } from './types';
+import { ACC, BANK_OF, SCENARIOS, buildScenario, expenseAccount } from './seed';
+import { accountBalance, budgetTotal, fundSummary, headRow, lowestBid, purchaseQuote } from './selectors';
+import { addDays, inr, nextQuarterStart, quarterOf } from './format';
+
+export type Decision = 'approve' | 'return' | 'reject';
+
+export interface SanctionInput { quarter: 1 | 2 | 3 | 4; refNo: string; date: string; department: string; amount: number; document?: string; remarks: string }
+export interface BudgetInput { title: string; quarter: 1 | 2 | 3 | 4; kind: 'Original' | 'Revised'; sanctionRef: string; lines: BudgetLine[]; remarks: string }
+export interface BillInput { date: string; headId: string; subhead: string; vendor: string; invoiceNo: string; description: string; amount: number; tax: number; document?: string; remarks: string }
+export interface PurchaseInput { headId: string; title: string; justification: string; items: PurchaseItem[]; quotations: Quotation[]; selectedVendorId?: string }
+export interface TenderInput { title: string; description: string; headId: string; estimate: number; deadline: string; eligibility: string }
+export interface StudentInput { roll: string; name: string; dept: string; year: 1 | 2 | 3 | 4; hostel: string; room: string; phone: string; joined: string; active: boolean }
+export interface CollectionInput { studentId: string; amount: number; mode: string; description: string }
+export interface ExpenseInput { category: string; description: string; amount: number; vendor: string; document?: string; remarks: string }
+
+interface Session { role: Role | null; today: string; scenario: ScenarioId }
+export interface Actions {
+  // session and demo controls
+  login(role: Role): void;
+  logout(): void;
+  switchRole(role: Role): void;
+  advanceDays(n: number): void;
+  nextQuarter(): void;
+  loadScenario(id: ScenarioId): void;
+  markRead(id: string): void;
+  markAllRead(): void;
+  uploadDocument(name: string, category: string, linkedTo: string): Res;
+  // Accountant
+  saveSanction(input: SanctionInput, id?: string): Res;
+  postSanction(id: string): Res;
+  saveBill(input: BillInput, id?: string): Res;
+  submitBill(id: string): Res;
+  payBill(id: string, payment: { mode: string; ref: string }): Res;
+  savePurchase(input: PurchaseInput, id?: string): Res;
+  submitPurchase(id: string): Res;
+  issuePurchaseOrder(id: string): Res;
+  receiveGoods(id: string): Res;
+  saveTender(input: TenderInput, id?: string): Res;
+  publishTender(id: string): Res;
+  addBid(id: string, bid: Bid): Res;
+  sendTenderForReview(id: string, recommendedVendorId: string): Res;
+  importBankLines(fund: Fund, lines: { date: string; description: string; amount: number }[]): Res;
+  matchBankLine(lineId: string, journalId: string): Res;
+  unmatchBankLine(lineId: string): Res;
+  /** Books a bank-only line (interest or charges) into the ledger and matches it. */
+  postBankLine(lineId: string): Res;
+  // Superintendent
+  addHead(name: string, subheads?: string[]): Res;
+  updateHead(id: string, name: string, subheads: string[]): Res;
+  saveBudget(input: BudgetInput, id?: string): Res;
+  submitBudget(id: string): Res;
+  verifyBill(id: string, decision: Decision, remarks: string): Res;
+  verifyPurchase(id: string, decision: Decision, remarks: string): Res;
+  verifyTender(id: string, decision: Decision, remarks: string): Res;
+  // Principal
+  decideBudget(id: string, decision: Decision, remarks: string): Res;
+  decideBill(id: string, decision: Decision, remarks: string): Res;
+  decidePurchase(id: string, decision: Decision, remarks: string): Res;
+  decideTender(id: string, decision: Decision, remarks: string): Res;
+  decideExpense(id: string, decision: Decision, remarks: string): Res;
+  // Warden
+  saveStudent(input: StudentInput, id?: string): Res;
+  recordCollection(input: CollectionInput): Res;
+  submitExpense(input: ExpenseInput, id?: string): Res;
+}
+export type State = Data & Session & Actions;
+
+const ok = (id?: string): Res => ({ ok: true, id });
+const fail = (error: string): Res => ({ ok: false, error });
+const DEFAULT: ScenarioId = 'fresh';
+
+function nextNo(prefix: string, used: string[], width = 4) {
+  let max = 0;
+  for (const u of used) if (u.startsWith(prefix)) { const n = parseInt(u.slice(prefix.length), 10); if (n > max) max = n; }
+  return prefix + String(max + 1).padStart(width, '0');
+}
+
+export const useStore = create<State>()(persist(immer((set) => {
+  /** Runs `fn` on a draft. `role` is the only role allowed to act; null means any signed-in role. */
+  const act = (role: Role | null, fn: (s: State) => Res): Res => {
+    let res: Res = ok();
+    set(s => {
+      const st = s as State;
+      if (!st.role) { res = fail('Sign in first.'); return; }
+      if (role && st.role !== role) { res = fail(`Only the ${ROLE_LABEL[role]} can do this.`); return; }
+      res = fn(st);
+    });
+    return res;
+  };
+  const uid = (s: State, p: string) => `${p}-${++s.seq}`;
+  const ev = (s: State, entity: string, entityId: string, list: HistoryEvent[], action: string, remarks?: string) => {
+    list.push({ at: s.today, by: s.role!, action, remarks: remarks || undefined });
+    s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action, entity, entityId, detail: remarks ?? '' });
+  };
+  const notify = (s: State, to: Role, title: string, body: string, link: string) => {
+    s.notifications.push({ id: uid(s, 'N'), at: s.today, to, title, body, link, read: false });
+  };
+  const post = (s: State, kind: JournalKind, fund: Fund, narration: string, refType: string, refId: string, lines: JournalLine[]) => {
+    const prefix = kind === 'Receipt' ? (fund === 'HOSTEL' ? 'HR-' : 'RV-') : kind === 'Payment' ? (fund === 'HOSTEL' ? 'HPV-' : 'PV-') : 'JV-';
+    const j = { id: uid(s, 'J'), voucherNo: nextNo(prefix, s.journals.map(x => x.voucherNo)), date: s.today, narration, kind, fund, refType, refId, lines };
+    s.journals.push(j);
+    return j;
+  };
+  /** Trimmed, non-empty, unique subheads; or an error sentence. */
+  const cleanSubheads = (list?: string[]): string[] | string => {
+    const out: string[] = [];
+    for (const raw of list ?? []) {
+      const v = raw.trim();
+      if (!v) continue;
+      if (out.some(x => x.toLowerCase() === v.toLowerCase())) return `"${v}" is listed twice under subheads.`;
+      out.push(v);
+    }
+    return out;
+  };
+  const needRemarks = (decision: Decision, remarks: string) => decision !== 'approve' && !remarks.trim() ? 'Add remarks so the other desk knows what to correct.' : null;
+
+  return {
+    ...buildScenario(DEFAULT),
+    role: null,
+    today: SCENARIOS.find(x => x.id === DEFAULT)!.today,
+    scenario: DEFAULT,
+
+    // ───────── session and demo controls ─────────
+    login: role => set(s => { s.role = role; }),
+    logout: () => set(s => { s.role = null; }),
+    switchRole: role => set(s => { s.role = role; }),
+    advanceDays: n => set(s => { s.today = addDays(s.today, n); }),
+    nextQuarter: () => set(s => { s.today = nextQuarterStart(s.today); }),
+    loadScenario: id => set(s => {
+      Object.assign(s, buildScenario(id));
+      s.scenario = id;
+      s.today = SCENARIOS.find(x => x.id === id)!.today;
+    }),
+    markRead: id => set(s => { const n = s.notifications.find(x => x.id === id); if (n) n.read = true; }),
+    markAllRead: () => set(s => { s.notifications.forEach(n => { if (n.to === s.role) n.read = true; }); }),
+    uploadDocument: (name, category, linkedTo) => act(null, s => {
+      if (!name.trim()) return fail('Choose a file first.');
+      const everyone: Role[] = ['ACCOUNTANT', 'SUPERINTENDENT', 'PRINCIPAL'];
+      const id = uid(s, 'D');
+      s.documents.push({ id, name: name.trim(), category, fy: s.fy, date: s.today, linkedTo, uploadedBy: s.role!, roles: s.role === 'WARDEN' ? ['WARDEN', 'PRINCIPAL'] : everyone });
+      s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Document uploaded', entity: 'Document', entityId: id, detail: name.trim() });
+      return ok(id);
+    }),
+
+    // ───────── Accountant: government sanctions ─────────
+    saveSanction: (input, id) => act('ACCOUNTANT', s => {
+      if (!input.refNo.trim()) return fail('Enter the sanction reference number.');
+      if (!(input.amount > 0)) return fail('Sanctioned amount must be more than zero.');
+      if (s.sanctions.some(x => x.id !== id && x.refNo.trim().toLowerCase() === input.refNo.trim().toLowerCase())) return fail('A sanction with this reference number is already recorded.');
+      if (id) {
+        const x = s.sanctions.find(y => y.id === id);
+        if (!x) return fail('Sanction not found.');
+        if (x.status !== 'Draft') return fail('A posted sanction cannot be edited.');
+        Object.assign(x, input);
+        ev(s, 'Sanction', id, x.history, 'Draft updated');
+        return ok(id);
+      }
+      const nid = uid(s, 'S');
+      const history: HistoryEvent[] = [];
+      s.sanctions.push({ id: nid, fy: s.fy, bankAccount: 'College account', status: 'Draft', history, ...input });
+      ev(s, 'Sanction', nid, s.sanctions[s.sanctions.length - 1].history, 'Draft saved');
+      return ok(nid);
+    }),
+    postSanction: id => act('ACCOUNTANT', s => {
+      const x = s.sanctions.find(y => y.id === id);
+      if (!x) return fail('Sanction not found.');
+      if (x.status !== 'Draft') return fail('This sanction is already posted.');
+      x.status = 'Posted';
+      post(s, 'Receipt', 'COLLEGE', `Government sanction Q${x.quarter} · ${x.refNo}`, 'Sanction', id, [
+        { account: ACC.COLLEGE_BANK, debit: x.amount, credit: 0 }, { account: ACC.SANCTION, debit: 0, credit: x.amount },
+      ]);
+      ev(s, 'Sanction', id, x.history, 'Sanction recorded and posted', inr(x.amount));
+      notify(s, 'PRINCIPAL', 'New government sanction recorded', `Q${x.quarter} sanction of ${inr(x.amount)} was posted to the college account.`, '/principal/sanctions');
+      notify(s, 'ACCOUNTANT', 'Government sanction recorded', `${x.refNo} · ${inr(x.amount)} is in the college account ledger.`, '/accountant/sanctions');
+      return ok(id);
+    }),
+
+    // ───────── Accountant: bills and payments ─────────
+    saveBill: (input, id) => act('ACCOUNTANT', s => {
+      if (!input.headId) return fail('Choose a budget head.');
+      if (!input.vendor.trim()) return fail('Enter the vendor name.');
+      if (!input.description.trim()) return fail('Describe what the bill is for.');
+      if (!(input.amount > 0)) return fail('Bill amount must be more than zero.');
+      const row = headRow(s, input.headId, id);
+      if (row.allocated <= 0) return fail(`${row.name} has no approved budget yet. The Principal must approve a budget for this head first.`);
+      if (input.amount > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}. This bill is for ${inr(input.amount)}.`);
+      if (input.invoiceNo.trim() && s.bills.some(b => b.id !== id && b.status !== 'Rejected' && b.vendor.trim().toLowerCase() === input.vendor.trim().toLowerCase() && b.invoiceNo.trim().toLowerCase() === input.invoiceNo.trim().toLowerCase())) return fail('This vendor invoice number is already on another bill.');
+      if (id) {
+        const b = s.bills.find(y => y.id === id);
+        if (!b) return fail('Bill not found.');
+        if (b.status !== 'Draft' && b.status !== 'Returned') return fail('Only a draft or returned bill can be edited.');
+        Object.assign(b, input);
+        ev(s, 'Bill', id, b.history, 'Bill updated');
+        return ok(id);
+      }
+      const nid = uid(s, 'B');
+      s.bills.push({ id: nid, billNo: nextNo('TPG/B/26-27/', s.bills.map(b => b.billNo)), fy: s.fy, status: 'Draft', history: [], ...input });
+      ev(s, 'Bill', nid, s.bills[s.bills.length - 1].history, 'Draft saved');
+      return ok(nid);
+    }),
+    submitBill: id => act('ACCOUNTANT', s => {
+      const b = s.bills.find(y => y.id === id);
+      if (!b) return fail('Bill not found.');
+      if (b.status !== 'Draft' && b.status !== 'Returned') return fail('This bill has already been submitted.');
+      const row = headRow(s, b.headId, id);
+      if (row.allocated <= 0) return fail(`${row.name} has no approved budget.`);
+      if (b.amount > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}.`);
+      const again = b.status === 'Returned';
+      b.status = 'Pending Verification';
+      ev(s, 'Bill', id, b.history, again ? 'Corrected and resubmitted for verification' : 'Submitted for verification');
+      notify(s, 'SUPERINTENDENT', 'New bill awaiting verification', `${b.billNo} · ${b.vendor} · ${inr(b.amount)}`, '/superintendent/bills');
+      return ok(id);
+    }),
+    payBill: (id, payment) => act('ACCOUNTANT', s => {
+      const b = s.bills.find(y => y.id === id);
+      if (!b) return fail('Bill not found.');
+      if (b.status !== 'Approved') return fail('Only a bill approved by the Principal can be paid.');
+      if (!payment.ref.trim()) return fail('Enter the bank transaction reference.');
+      if (accountBalance(s, ACC.COLLEGE_BANK) < b.amount) return fail('The college account does not have enough balance for this payment.');
+      const head = s.heads.find(h => h.id === b.headId)!;
+      const j = post(s, 'Payment', 'COLLEGE', `${b.billNo} · ${b.vendor} · ${b.description}`, 'Bill', id, [
+        { account: expenseAccount(head.code), debit: b.amount, credit: 0 }, { account: ACC.COLLEGE_BANK, debit: 0, credit: b.amount },
+      ]);
+      b.status = 'Paid';
+      b.payment = { date: s.today, mode: payment.mode, ref: payment.ref.trim(), voucherNo: j.voucherNo };
+      ev(s, 'Bill', id, b.history, 'Payment processed and posted', `Voucher ${j.voucherNo} · ${payment.mode} · ${payment.ref.trim()}`);
+      notify(s, 'ACCOUNTANT', 'Payment completed', `${b.billNo} · ${inr(b.amount)} paid to ${b.vendor}. Voucher ${j.voucherNo}.`, '/accountant/payments');
+      notify(s, 'PRINCIPAL', 'Payment completed', `${b.billNo} · ${inr(b.amount)} was paid and posted to the ledger.`, '/principal/ledger');
+      return ok(id);
+    }),
+
+    // ───────── Accountant: purchases ─────────
+    savePurchase: (input, id) => act('ACCOUNTANT', s => {
+      if (!input.title.trim()) return fail('Give the requisition a title.');
+      if (!input.headId) return fail('Choose a budget head.');
+      if (!input.items.length || input.items.some(i => !i.name.trim() || !(i.qty > 0) || !(i.rate > 0))) return fail('Add at least one item with a quantity and an estimated rate.');
+      if (id) {
+        const p = s.purchases.find(y => y.id === id);
+        if (!p) return fail('Requisition not found.');
+        if (p.status !== 'Draft' && p.status !== 'Returned') return fail('Only a draft or returned requisition can be edited.');
+        Object.assign(p, input);
+        ev(s, 'Purchase', id, p.history, 'Requisition updated');
+        return ok(id);
+      }
+      const nid = uid(s, 'PR');
+      s.purchases.push({ id: nid, reqNo: nextNo('PR-', s.purchases.map(p => p.reqNo)), date: s.today, status: 'Draft', history: [], ...input });
+      ev(s, 'Purchase', nid, s.purchases[s.purchases.length - 1].history, 'Requisition drafted');
+      return ok(nid);
+    }),
+    submitPurchase: id => act('ACCOUNTANT', s => {
+      const p = s.purchases.find(y => y.id === id);
+      if (!p) return fail('Requisition not found.');
+      if (p.status !== 'Draft' && p.status !== 'Returned') return fail('This requisition has already been submitted.');
+      if (p.quotations.length < 2) return fail('Add at least two vendor quotations before submitting.');
+      if (!p.selectedVendorId || !p.quotations.some(q => q.vendorId === p.selectedVendorId)) return fail('Choose the recommended vendor from the quotations.');
+      p.status = 'Pending Verification';
+      ev(s, 'Purchase', id, p.history, 'Requisition submitted for verification');
+      notify(s, 'SUPERINTENDENT', 'Purchase request submitted', `${p.reqNo} · ${p.title} · ${inr(purchaseQuote(p))}`, '/superintendent/purchases');
+      return ok(id);
+    }),
+    issuePurchaseOrder: id => act('ACCOUNTANT', s => {
+      const p = s.purchases.find(y => y.id === id);
+      if (!p) return fail('Requisition not found.');
+      if (p.status !== 'Approved') return fail('A purchase order can be issued only after the Principal approves.');
+      p.poNo = nextNo('PO-', [...s.purchases.map(x => x.poNo ?? ''), ...s.tenders.map(x => x.poNo ?? '')]);
+      p.status = 'Ordered';
+      ev(s, 'Purchase', id, p.history, `Purchase order ${p.poNo} issued`);
+      return ok(id);
+    }),
+    receiveGoods: id => act('ACCOUNTANT', s => {
+      const p = s.purchases.find(y => y.id === id);
+      if (!p) return fail('Requisition not found.');
+      if (p.status !== 'Ordered') return fail('Goods can be received only against an issued purchase order.');
+      p.status = 'Received';
+      p.grnDate = s.today;
+      ev(s, 'Purchase', id, p.history, 'Goods received and recorded');
+      return ok(id);
+    }),
+
+    // ───────── Accountant: tenders ─────────
+    saveTender: (input, id) => act('ACCOUNTANT', s => {
+      if (!input.title.trim()) return fail('Give the tender a title.');
+      if (!input.headId) return fail('Choose a budget head.');
+      if (!(input.estimate > 0)) return fail('Estimated amount must be more than zero.');
+      if (input.deadline <= s.today) return fail('The submission deadline must be after today.');
+      if (id) {
+        const t = s.tenders.find(y => y.id === id);
+        if (!t) return fail('Tender not found.');
+        if (t.status !== 'Draft') return fail('Only a draft tender can be edited.');
+        Object.assign(t, input);
+        ev(s, 'Tender', id, t.history, 'Tender updated');
+        return ok(id);
+      }
+      const nid = uid(s, 'T');
+      s.tenders.push({ id: nid, refNo: nextNo('TPG/TN/26-27/', s.tenders.map(t => t.refNo), 2), published: '', bids: [], status: 'Draft', history: [], ...input });
+      ev(s, 'Tender', nid, s.tenders[s.tenders.length - 1].history, 'Tender drafted');
+      return ok(nid);
+    }),
+    publishTender: id => act('ACCOUNTANT', s => {
+      const t = s.tenders.find(y => y.id === id);
+      if (!t) return fail('Tender not found.');
+      if (t.status !== 'Draft') return fail('This tender is already published.');
+      t.status = 'Published';
+      t.published = s.today;
+      ev(s, 'Tender', id, t.history, 'Tender published');
+      return ok(id);
+    }),
+    addBid: (id, bid) => act('ACCOUNTANT', s => {
+      const t = s.tenders.find(y => y.id === id);
+      if (!t) return fail('Tender not found.');
+      if (t.status !== 'Published' && t.status !== 'Under Evaluation' && t.status !== 'Returned') return fail('Bids can be recorded only while the tender is open or under evaluation.');
+      if (!bid.vendorId) return fail('Choose the bidder.');
+      if (!(bid.amount > 0)) return fail('Bid amount must be more than zero.');
+      if (t.bids.some(b => b.vendorId === bid.vendorId)) return fail('This vendor has already submitted a bid.');
+      t.bids.push(bid);
+      t.status = 'Under Evaluation';
+      ev(s, 'Tender', id, t.history, 'Bid recorded', `${s.vendors.find(v => v.id === bid.vendorId)?.name ?? ''} · ${inr(bid.amount)}`);
+      return ok(id);
+    }),
+    sendTenderForReview: (id, recommendedVendorId) => act('ACCOUNTANT', s => {
+      const t = s.tenders.find(y => y.id === id);
+      if (!t) return fail('Tender not found.');
+      if (t.status !== 'Published' && t.status !== 'Under Evaluation' && t.status !== 'Returned') return fail('This tender has already been sent for review.');
+      if (t.bids.filter(b => b.qualified).length < 2) return fail('At least two technically qualified bids are needed for a comparative statement.');
+      const rec = t.bids.find(b => b.vendorId === recommendedVendorId);
+      if (!rec || !rec.qualified) return fail('Recommend one of the technically qualified bidders.');
+      t.recommendedVendorId = recommendedVendorId;
+      t.status = 'Pending Verification';
+      ev(s, 'Tender', id, t.history, 'Evaluation completed and sent for review');
+      notify(s, 'SUPERINTENDENT', 'Tender awaiting review', `${t.refNo} · ${t.title}`, '/superintendent/tenders');
+      return ok(id);
+    }),
+
+    // ───────── Accountant: bank reconciliation ─────────
+    importBankLines: (fund, lines) => act('ACCOUNTANT', s => {
+      const fresh = lines.filter(l => l.date && l.amount && !s.bankLines.some(b => b.fund === fund && b.date === l.date && b.amount === l.amount && b.description === l.description));
+      if (!fresh.length) return fail('No new statement lines found. Lines already imported are skipped.');
+      fresh.forEach(l => s.bankLines.push({ id: uid(s, 'BL'), fund, date: l.date, description: l.description, amount: l.amount }));
+      s.bankLines.sort((a, b) => a.date.localeCompare(b.date));
+      s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Bank statement imported', entity: 'Bank statement', entityId: fund, detail: `${fresh.length} lines` });
+      return ok();
+    }),
+    matchBankLine: (lineId, journalId) => act('ACCOUNTANT', s => {
+      const line = s.bankLines.find(l => l.id === lineId);
+      const j = s.journals.find(x => x.id === journalId);
+      if (!line || !j) return fail('Line or entry not found.');
+      if (line.matchedJournalId) return fail('This statement line is already matched.');
+      if (s.bankLines.some(l => l.matchedJournalId === journalId)) return fail('That book entry is already matched to another statement line.');
+      const amount = j.lines.filter(l => l.account === BANK_OF[line.fund]).reduce((a, l) => a + l.debit - l.credit, 0);
+      if (j.fund !== line.fund || amount !== line.amount) return fail('The amounts do not agree, so these cannot be matched.');
+      line.matchedJournalId = journalId;
+      s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Bank line matched', entity: 'Bank statement', entityId: lineId, detail: `${j.voucherNo} · ${inr(line.amount)}` });
+      return ok();
+    }),
+    unmatchBankLine: lineId => act('ACCOUNTANT', s => {
+      const line = s.bankLines.find(l => l.id === lineId);
+      if (!line || !line.matchedJournalId) return fail('This line is not matched.');
+      // A line booked from the statement (interest or charges) created its own ledger entry, so the two stay together.
+      if (s.journals.some(j => j.id === line.matchedJournalId && j.refType === 'BankLine')) return fail('This line was booked into the ledger from the statement, so it stays matched.');
+      line.matchedJournalId = undefined;
+      line.note = undefined;
+      return ok();
+    }),
+    postBankLine: lineId => act('ACCOUNTANT', s => {
+      const line = s.bankLines.find(l => l.id === lineId);
+      if (!line) return fail('Statement line not found.');
+      if (line.matchedJournalId) return fail('This statement line is already matched.');
+      const bank = BANK_OF[line.fund];
+      const amt = Math.abs(line.amount);
+      const j = line.amount > 0
+        ? post(s, 'Receipt', line.fund, `Bank interest · ${line.description}`, 'BankLine', lineId, [{ account: bank, debit: amt, credit: 0 }, { account: ACC.BANK_INTEREST, debit: 0, credit: amt }])
+        : post(s, 'Payment', line.fund, `Bank charges · ${line.description}`, 'BankLine', lineId, [{ account: ACC.BANK_CHARGES, debit: amt, credit: 0 }, { account: bank, debit: 0, credit: amt }]);
+      line.matchedJournalId = j.id;
+      line.note = line.amount > 0 ? 'Booked as bank interest' : 'Booked as bank charges';
+      s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: line.note, entity: 'Bank statement', entityId: lineId, detail: `${j.voucherNo} · ${inr(amt)}` });
+      return ok();
+    }),
+
+    // ───────── Superintendent: budget and verification ─────────
+    addHead: (name, subheads) => act('SUPERINTENDENT', s => {
+      const n = name.trim();
+      if (!n) return fail('Enter a name for the financial head.');
+      if (s.heads.some(h => h.name.toLowerCase() === n.toLowerCase())) return fail('A financial head with this name already exists.');
+      const subs = cleanSubheads(subheads);
+      if (typeof subs === 'string') return fail(subs);
+      const code = String(Math.max(0, ...s.heads.map(h => +h.code || 0)) + 1).padStart(3, '0');
+      s.heads.push({ id: 'H' + code, code, name: n, subheads: subs.length ? subs : ['General'] });
+      s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Financial head created', entity: 'Budget head', entityId: 'H' + code, detail: n });
+      return ok('H' + code);
+    }),
+    updateHead: (id, name, subheads) => act('SUPERINTENDENT', s => {
+      const h = s.heads.find(x => x.id === id);
+      if (!h) return fail('Financial head not found.');
+      const n = name.trim();
+      if (!n) return fail('Enter a name for the financial head.');
+      if (s.heads.some(x => x.id !== id && x.name.toLowerCase() === n.toLowerCase())) return fail('A financial head with this name already exists.');
+      const subs = cleanSubheads(subheads);
+      if (typeof subs === 'string') return fail(subs);
+      if (!subs.length) return fail('Keep at least one subhead.');
+      const was = h.name;
+      h.name = n;
+      h.subheads = subs;
+      s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Financial head updated', entity: 'Budget head', entityId: id, detail: was === n ? n : `${was} renamed to ${n}` });
+      return ok(id);
+    }),
+    saveBudget: (input, id) => act('SUPERINTENDENT', s => {
+      if (!input.title.trim()) return fail('Give the budget a title.');
+      const lines = input.lines.filter(l => l.amount > 0);
+      if (!lines.length) return fail('Allocate an amount to at least one financial head.');
+      if (input.lines.some(l => l.amount < 0)) return fail('Allocations cannot be negative.');
+      if (id) {
+        const b = s.budgets.find(y => y.id === id);
+        if (!b) return fail('Budget not found.');
+        if (b.status !== 'Draft' && b.status !== 'Returned') return fail('Only a draft or returned budget can be edited.');
+        Object.assign(b, input, { lines });
+        ev(s, 'Budget', id, b.history, 'Budget updated');
+        return ok(id);
+      }
+      const nid = uid(s, 'BG');
+      s.budgets.push({ id: nid, refNo: nextNo('TPG/BUD/26-27/', s.budgets.map(b => b.refNo), 2), fy: s.fy, status: 'Draft', history: [], ...input, lines });
+      ev(s, 'Budget', nid, s.budgets[s.budgets.length - 1].history, 'Draft saved');
+      return ok(nid);
+    }),
+    submitBudget: id => act('SUPERINTENDENT', s => {
+      const b = s.budgets.find(y => y.id === id);
+      if (!b) return fail('Budget not found.');
+      if (b.status !== 'Draft' && b.status !== 'Returned') return fail('This budget has already been submitted.');
+      const again = b.status === 'Returned';
+      b.status = 'Submitted';
+      ev(s, 'Budget', id, b.history, again ? 'Corrected and resubmitted for approval' : 'Submitted for approval');
+      notify(s, 'PRINCIPAL', 'Budget awaiting approval', `${b.title} · ${inr(budgetTotal(b))}`, '/principal/approvals?tab=budgets');
+      return ok(id);
+    }),
+    verifyBill: (id, decision, remarks) => act('SUPERINTENDENT', s => {
+      const b = s.bills.find(y => y.id === id);
+      if (!b) return fail('Bill not found.');
+      if (b.status !== 'Pending Verification') return fail('This bill is not waiting for verification.');
+      const r = needRemarks(decision, remarks);
+      if (r) return fail(r);
+      if (decision === 'approve') {
+        const row = headRow(s, b.headId, id);
+        if (b.amount > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}. Return the bill instead.`);
+        b.status = 'Pending Principal Approval';
+        ev(s, 'Bill', id, b.history, 'Verified and forwarded to Principal', remarks);
+        notify(s, 'PRINCIPAL', 'Bill awaiting approval', `${b.billNo} · ${b.vendor} · ${inr(b.amount)}`, '/principal/approvals?tab=bills');
+        notify(s, 'ACCOUNTANT', 'Bill verified', `${b.billNo} was verified and sent to the Principal.`, '/accountant/bills');
+      } else if (decision === 'return') {
+        b.status = 'Returned';
+        ev(s, 'Bill', id, b.history, 'Returned for correction', remarks);
+        notify(s, 'ACCOUNTANT', 'Bill returned', `${b.billNo}: ${remarks}`, '/accountant/bills');
+      } else {
+        b.status = 'Rejected';
+        ev(s, 'Bill', id, b.history, 'Rejected', remarks);
+        notify(s, 'ACCOUNTANT', 'Bill rejected', `${b.billNo}: ${remarks}`, '/accountant/bills');
+      }
+      return ok(id);
+    }),
+    verifyPurchase: (id, decision, remarks) => act('SUPERINTENDENT', s => {
+      const p = s.purchases.find(y => y.id === id);
+      if (!p) return fail('Requisition not found.');
+      if (p.status !== 'Pending Verification') return fail('This requisition is not waiting for verification.');
+      const r = needRemarks(decision, remarks);
+      if (r) return fail(r);
+      if (decision === 'approve') {
+        const row = headRow(s, p.headId);
+        if (purchaseQuote(p) > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}. Return the requisition instead.`);
+        p.status = 'Pending Principal Approval';
+        ev(s, 'Purchase', id, p.history, 'Verified and forwarded to Principal', remarks);
+        notify(s, 'PRINCIPAL', 'Purchase awaiting approval', `${p.reqNo} · ${p.title} · ${inr(purchaseQuote(p))}`, '/principal/approvals?tab=purchases');
+      } else {
+        p.status = decision === 'return' ? 'Returned' : 'Rejected';
+        ev(s, 'Purchase', id, p.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
+        notify(s, 'ACCOUNTANT', decision === 'return' ? 'Purchase request returned' : 'Purchase request rejected', `${p.reqNo}: ${remarks}`, '/accountant/purchases');
+      }
+      return ok(id);
+    }),
+    verifyTender: (id, decision, remarks) => act('SUPERINTENDENT', s => {
+      const t = s.tenders.find(y => y.id === id);
+      if (!t) return fail('Tender not found.');
+      if (t.status !== 'Pending Verification') return fail('This tender is not waiting for review.');
+      const r = needRemarks(decision, remarks);
+      if (r) return fail(r);
+      if (decision === 'approve') {
+        t.status = 'Pending Principal Approval';
+        ev(s, 'Tender', id, t.history, 'Comparative statement verified and forwarded to Principal', remarks);
+        notify(s, 'PRINCIPAL', 'Tender awaiting approval', `${t.refNo} · ${t.title}`, '/principal/approvals?tab=tenders');
+      } else {
+        t.status = decision === 'return' ? 'Returned' : 'Rejected';
+        ev(s, 'Tender', id, t.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
+        notify(s, 'ACCOUNTANT', decision === 'return' ? 'Tender returned' : 'Tender rejected', `${t.refNo}: ${remarks}`, '/accountant/tenders');
+      }
+      return ok(id);
+    }),
+
+    // ───────── Principal: final approvals ─────────
+    decideBudget: (id, decision, remarks) => act('PRINCIPAL', s => {
+      const b = s.budgets.find(y => y.id === id);
+      if (!b) return fail('Budget not found.');
+      if (b.status !== 'Submitted') return fail('This budget is not waiting for approval.');
+      const r = needRemarks(decision, remarks);
+      if (r) return fail(r);
+      if (decision === 'approve') {
+        b.status = 'Approved';
+        ev(s, 'Budget', id, b.history, 'Approved', remarks);
+        notify(s, 'ACCOUNTANT', 'Budget approved', `${b.title} · ${inr(budgetTotal(b))} is now available for bills.`, '/accountant/budget');
+        notify(s, 'SUPERINTENDENT', 'Budget approved', `${b.title} was approved by the Principal.`, '/superintendent/budgets');
+      } else {
+        b.status = decision === 'return' ? 'Returned' : 'Rejected';
+        ev(s, 'Budget', id, b.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
+        notify(s, 'SUPERINTENDENT', decision === 'return' ? 'Budget returned' : 'Budget rejected', `${b.title}: ${remarks}`, '/superintendent/budgets');
+      }
+      return ok(id);
+    }),
+    decideBill: (id, decision, remarks) => act('PRINCIPAL', s => {
+      const b = s.bills.find(y => y.id === id);
+      if (!b) return fail('Bill not found.');
+      if (b.status !== 'Pending Principal Approval') return fail('This bill is not waiting for your approval.');
+      const r = needRemarks(decision, remarks);
+      if (r) return fail(r);
+      if (decision === 'approve') {
+        b.status = 'Approved';
+        ev(s, 'Bill', id, b.history, 'Approved', remarks);
+        notify(s, 'ACCOUNTANT', 'Bill approved', `${b.billNo} · ${inr(b.amount)} is ready for payment.`, '/accountant/payments');
+      } else {
+        b.status = decision === 'return' ? 'Returned' : 'Rejected';
+        ev(s, 'Bill', id, b.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
+        notify(s, 'ACCOUNTANT', decision === 'return' ? 'Bill returned' : 'Bill rejected', `${b.billNo}: ${remarks}`, '/accountant/bills');
+        notify(s, 'SUPERINTENDENT', decision === 'return' ? 'Bill returned by Principal' : 'Bill rejected by Principal', `${b.billNo}: ${remarks}`, '/superintendent/history');
+      }
+      return ok(id);
+    }),
+    decidePurchase: (id, decision, remarks) => act('PRINCIPAL', s => {
+      const p = s.purchases.find(y => y.id === id);
+      if (!p) return fail('Requisition not found.');
+      if (p.status !== 'Pending Principal Approval') return fail('This requisition is not waiting for your approval.');
+      const r = needRemarks(decision, remarks);
+      if (r) return fail(r);
+      p.status = decision === 'approve' ? 'Approved' : decision === 'return' ? 'Returned' : 'Rejected';
+      ev(s, 'Purchase', id, p.history, decision === 'approve' ? 'Approved' : decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
+      notify(s, 'ACCOUNTANT', decision === 'approve' ? 'Purchase approved' : decision === 'return' ? 'Purchase request returned' : 'Purchase request rejected', decision === 'approve' ? `${p.reqNo} · ${p.title}: issue the purchase order.` : `${p.reqNo}: ${remarks}`, '/accountant/purchases');
+      return ok(id);
+    }),
+    decideTender: (id, decision, remarks) => act('PRINCIPAL', s => {
+      const t = s.tenders.find(y => y.id === id);
+      if (!t) return fail('Tender not found.');
+      if (t.status !== 'Pending Principal Approval') return fail('This tender is not waiting for your approval.');
+      const r = needRemarks(decision, remarks);
+      if (r) return fail(r);
+      if (decision === 'approve') {
+        t.status = 'Awarded';
+        t.awardedVendorId = t.recommendedVendorId ?? lowestBid(t)?.vendorId;
+        t.poNo = nextNo('PO-', [...s.purchases.map(x => x.poNo ?? ''), ...s.tenders.map(x => x.poNo ?? '')]);
+        ev(s, 'Tender', id, t.history, 'Tender approved and awarded', remarks);
+        notify(s, 'ACCOUNTANT', 'Tender awarded', `${t.refNo} awarded. Work order ${t.poNo} generated.`, '/accountant/tenders');
+      } else {
+        t.status = decision === 'return' ? 'Returned' : 'Rejected';
+        ev(s, 'Tender', id, t.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
+        notify(s, 'ACCOUNTANT', decision === 'return' ? 'Tender returned' : 'Tender rejected', `${t.refNo}: ${remarks}`, '/accountant/tenders');
+      }
+      return ok(id);
+    }),
+    decideExpense: (id, decision, remarks) => act('PRINCIPAL', s => {
+      const e = s.expenses.find(y => y.id === id);
+      if (!e) return fail('Expense not found.');
+      if (e.status !== 'Pending Principal Approval') return fail('This expense is not waiting for your approval.');
+      const r = needRemarks(decision, remarks);
+      if (r) return fail(r);
+      if (decision === 'approve') {
+        if (accountBalance(s, ACC.HOSTEL_BANK) < e.amount) return fail('The hostel account does not have enough balance for this expense.');
+        e.status = 'Approved';
+        post(s, 'Payment', 'HOSTEL', `${e.expNo} · ${e.category} · ${e.description}`, 'Expense', id, [
+          { account: ACC.HOSTEL_EXPENSE, debit: e.amount, credit: 0 }, { account: ACC.HOSTEL_BANK, debit: 0, credit: e.amount },
+        ]);
+        ev(s, 'Hostel expense', id, e.history, 'Approved', remarks);
+        notify(s, 'WARDEN', 'Hostel expense approved', `${e.description} · ${inr(e.amount)} was approved and posted.`, '/warden/expenses');
+      } else {
+        e.status = decision === 'return' ? 'Returned' : 'Rejected';
+        ev(s, 'Hostel expense', id, e.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
+        notify(s, 'WARDEN', decision === 'return' ? 'Hostel expense returned' : 'Hostel expense rejected', `${e.description}: ${remarks}`, '/warden/expenses');
+      }
+      return ok(id);
+    }),
+
+    // ───────── Warden: hostel ─────────
+    saveStudent: (input, id) => act('WARDEN', s => {
+      if (!input.roll.trim() || !input.name.trim()) return fail('Enter the student ID and name.');
+      if (s.students.some(x => x.id !== id && x.roll.trim().toLowerCase() === input.roll.trim().toLowerCase())) return fail('A student with this ID is already in the hostel register.');
+      if (id) {
+        const x = s.students.find(y => y.id === id);
+        if (!x) return fail('Student not found.');
+        Object.assign(x, input);
+        s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Student record updated', entity: 'Student', entityId: id, detail: input.name });
+        return ok(id);
+      }
+      const nid = uid(s, 'ST');
+      s.students.push({ id: nid, ...input });
+      s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Student added', entity: 'Student', entityId: nid, detail: `${input.roll} · ${input.name}` });
+      return ok(nid);
+    }),
+    recordCollection: input => act('WARDEN', s => {
+      const st = s.students.find(x => x.id === input.studentId);
+      if (!st) return fail('Choose the student who is paying.');
+      if (!(input.amount > 0)) return fail('Amount must be more than zero.');
+      const id = uid(s, 'C');
+      const receiptNo = nextNo('HR/26-27/', s.collections.map(c => c.receiptNo));
+      s.collections.push({ id, receiptNo, studentId: st.id, date: s.today, amount: input.amount, mode: input.mode, description: input.description.trim() || 'Hostel fee' });
+      post(s, 'Receipt', 'HOSTEL', `${receiptNo} · ${st.name} · ${input.description.trim() || 'Hostel fee'}`, 'Collection', id, [
+        { account: ACC.HOSTEL_BANK, debit: input.amount, credit: 0 }, { account: ACC.HOSTEL_FEES, debit: 0, credit: input.amount },
+      ]);
+      s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Hostel collection recorded', entity: 'Collection', entityId: id, detail: `${receiptNo} · ${st.name} · ${inr(input.amount)}` });
+      notify(s, 'WARDEN', 'Collection recorded', `${receiptNo} · ${inr(input.amount)} from ${st.name}.`, '/warden/collections');
+      return ok(id);
+    }),
+    submitExpense: (input, id) => act('WARDEN', s => {
+      if (!input.description.trim()) return fail('Describe the expense.');
+      if (!(input.amount > 0)) return fail('Amount must be more than zero.');
+      const f = fundSummary(s, 'HOSTEL');
+      const free = f.available + (id && s.expenses.find(e => e.id === id)?.status === 'Pending Principal Approval' ? s.expenses.find(e => e.id === id)!.amount : 0);
+      if (input.amount > free) return fail(`Only ${inr(free)} of the hostel balance is free. ${inr(f.pending)} is already waiting for the Principal's approval.`);
+      if (id) {
+        const e = s.expenses.find(y => y.id === id);
+        if (!e) return fail('Expense not found.');
+        if (e.status !== 'Returned') return fail('Only a returned expense can be corrected and resubmitted.');
+        Object.assign(e, input);
+        e.status = 'Pending Principal Approval';
+        ev(s, 'Hostel expense', id, e.history, 'Corrected and resubmitted for Principal approval');
+        notify(s, 'PRINCIPAL', 'Hostel expense awaiting approval', `${e.description} · ${inr(e.amount)}`, '/principal/approvals?tab=hostel');
+        return ok(id);
+      }
+      const nid = uid(s, 'X');
+      s.expenses.push({ id: nid, expNo: nextNo('HX/26-27/', s.expenses.map(e => e.expNo)), date: s.today, status: 'Pending Principal Approval', history: [], ...input });
+      const e = s.expenses[s.expenses.length - 1];
+      ev(s, 'Hostel expense', nid, e.history, 'Submitted for Principal approval', inr(e.amount));
+      notify(s, 'PRINCIPAL', 'Hostel expense awaiting approval', `${e.description} · ${inr(e.amount)}`, '/principal/approvals?tab=hostel');
+      return ok(nid);
+    }),
+  };
+}), {
+  name: 'tpgit.erp.v3',
+  version: 3,
+  // actions are not serialisable; everything else is the saved demo state
+  partialize: s => Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v !== 'function')) as unknown as State,
+}));
+
+/** Quarter the demo clock is in, for labels such as "FY 2026-27 · Q3". */
+export const useQuarter = () => useStore(s => quarterOf(s.today));
