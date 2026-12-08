@@ -8,6 +8,7 @@ import { SCENARIOS } from '../lib/seed';
 import { checks } from '../lib/selectors';
 import { fmtDate, fmtDay } from '../lib/format';
 import { Button, Modal, Toaster, cx } from '../ui';
+import { DetailPop } from '../components/Detail';
 import { NAV } from './nav';
 
 const ROLES: Role[] = ['ACCOUNTANT', 'SUPERINTENDENT', 'PRINCIPAL', 'WARDEN'];
@@ -211,6 +212,7 @@ export function RoleArea({ role }: { role: Role }) {
         )}
       </AnimatePresence>
       <ArrivalPopup />
+      <DetailPop />
       <Toaster />
     </div>
   );

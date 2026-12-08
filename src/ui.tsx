@@ -3,7 +3,7 @@
 import { Children, Fragment, isValidElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, CornerUpLeft, Paperclip, Search, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, CornerUpLeft, Paperclip, Search, X } from 'lucide-react';
 import { create } from 'zustand';
 import type { HistoryEvent, Res } from './lib/types';
 import { ROLE_LABEL } from './lib/types';
@@ -45,14 +45,16 @@ export function CardTitle({ title, note, children }: { title: string; note?: str
 }
 
 /** Summary figure: tinted block, label, big Outfit number, small note, solid icon square. */
-export function Stat({ label, value, sub, tone = 'brand', icon, solid, className }: { label: string; value: ReactNode; sub?: ReactNode; tone?: Tone; icon?: ReactNode; solid?: boolean; className?: string }) {
+export function Stat({ label, value, sub, tone = 'brand', icon, solid, className, onClick }: { label: string; value: ReactNode; sub?: ReactNode; tone?: Tone; icon?: ReactNode; solid?: boolean; className?: string; onClick?: () => void }) {
+  const Box = onClick ? 'button' : 'div';
   return (
-    <div className={cx('relative flex min-h-[132px] flex-col rounded-[26px] p-[18px]', solid ? `${SOLID[tone]} text-white` : TINT[tone], className)}>
+    <Box {...(onClick ? { type: 'button' as const, onClick } : {})} className={cx('group/tap relative flex min-h-[132px] flex-col rounded-[26px] p-[18px] text-left', onClick && 'transition duration-150 hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink active:translate-y-0', solid ? `${SOLID[tone]} text-white` : TINT[tone], className)}>
       <div className={cx('max-w-[70%] text-[13.5px] font-semibold leading-tight', solid ? 'text-white' : 'text-body')}>{label}</div>
       {icon && <div className={cx('absolute right-3.5 top-3.5 grid h-9 w-9 place-items-center rounded-xl text-white [&>svg]:h-[17px] [&>svg]:w-[17px]', solid ? 'bg-white/20' : SOLID[tone])}>{icon}</div>}
       <div className="num mt-auto whitespace-nowrap pt-3.5 font-display text-2xl font-semibold tracking-tight">{value}</div>
-      {sub && <div className={cx('mt-0.5 text-xs', solid ? 'text-white/90' : 'text-body')}>{sub}</div>}
-    </div>
+      {sub && <div className={cx('mt-0.5 text-xs', onClick && 'pr-7', solid ? 'text-white/90' : 'text-body')}>{sub}</div>}
+      {onClick && <span aria-hidden className={cx('pointer-events-none absolute bottom-3 right-3 grid h-6 w-6 place-items-center rounded-full opacity-60 transition group-hover/tap:translate-x-px group-hover/tap:-translate-y-px group-hover/tap:opacity-100', solid ? 'bg-white/25 text-white' : 'bg-white/75 text-ink')}><ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2.4} /></span>}
+    </Box>
   );
 }
 export function Progress({ value, tone = 'brand', className }: { value: number; tone?: Tone; className?: string }) {

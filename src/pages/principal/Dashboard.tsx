@@ -11,6 +11,8 @@ import { fundSummary, headRows, monthlyFlow, principalCounts, principalQueue, ty
 import { fmtDate, fmtDay, fyStart, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
 import { FundsThisYear } from '../../components/FundsWidget';
+import { Tap } from '../../components/Detail';
+import { approvalDetail, headDetail, type Detail } from '../../lib/details';
 import { Card, CardTitle, HEX, Progress, SectionTitle, cx, useCountUp } from '../../ui';
 
 const KIND_STYLE: Record<ApprovalKind, { tint: string; solid: string; text: string }> = {
@@ -20,10 +22,10 @@ const KIND_STYLE: Record<ApprovalKind, { tint: string; solid: string; text: stri
   hostel: { tint: 'bg-leaf-tint', solid: 'bg-leaf', text: 'text-leaf' },
   tenders: { tint: 'bg-rose-tint', solid: 'bg-rose', text: 'text-rose' },
 };
-function DecisionCard({ item, onOpen }: { item: ApprovalItem; onOpen: () => void }) {
+function DecisionCard({ item, detail }: { item: ApprovalItem; detail: () => Detail }) {
   const st = KIND_STYLE[item.kind];
   return (
-    <button type="button" onClick={onOpen} className={cx('grid min-h-[138px] grid-cols-[minmax(0,1fr)_86px] overflow-hidden rounded-[26px] text-left transition hover:brightness-[.98] active:scale-[.995]', st.tint)}>
+    <Tap detail={detail} chip="none" className={cx('grid min-h-[138px] grid-cols-[minmax(0,1fr)_86px] overflow-hidden rounded-[26px]', st.tint)}>
       <span className="flex min-w-0 flex-col px-5 pb-[18px] pt-5">
         <span className={cx('text-[11.5px] font-bold uppercase tracking-[.1em]', st.text)}>{item.kindLabel} · {item.stage}</span>
         <span className="mt-2 truncate font-display text-[17px] font-semibold tracking-tight">{item.title}</span>
@@ -34,7 +36,7 @@ function DecisionCard({ item, onOpen }: { item: ApprovalItem; onOpen: () => void
         <b className="block font-display text-[34px] font-semibold leading-none">{item.daysWaiting}</b>
         {item.daysWaiting === 0 ? 'came in today' : item.daysWaiting === 1 ? 'day waiting' : 'days waiting'}
       </span>
-    </button>
+    </Tap>
   );
 }
 
@@ -68,7 +70,7 @@ export default function PrincipalDashboard() {
         </div>
         {queue.length > 0 ? (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {queue.slice(0, 4).map(item => <DecisionCard key={item.kind + item.id} item={item} onOpen={() => nav(`/principal/approvals?tab=${item.kind}`)} />)}
+            {queue.slice(0, 4).map(item => <DecisionCard key={item.kind + item.id} item={item} detail={() => approvalDetail(s, item)} />)}
           </div>
         ) : (
           <div className="grid min-h-[200px] place-content-center justify-items-center rounded-[26px] bg-white/60 p-6 text-center">
@@ -109,13 +111,13 @@ export default function PrincipalDashboard() {
           {heads.length === 0 ? (
             <div className="py-10 text-center text-sm text-body">No budget has been approved yet. The Superintendent prepares it and it comes to you for approval.</div>
           ) : (
-            <div className="mt-1 grid gap-3.5">
+            <div className="mt-1 grid gap-0.5">
               {heads.map(h => (
-                <div key={h.headId} className="grid grid-cols-[minmax(0,130px)_minmax(0,1fr)_48px] items-center gap-3.5 text-[14.5px]" title={`${inrShort(h.paid)} of ${inrShort(h.allocated)}`}>
+                <Tap key={h.headId} detail={() => headDetail(s, h, 'PRINCIPAL')} chip="none" label={`${h.name}: ${inrShort(h.paid)} of ${inrShort(h.allocated)}`} className="-mx-2 grid grid-cols-[minmax(0,130px)_minmax(0,1fr)_48px] items-center gap-3.5 rounded-2xl px-2 py-2 text-[14.5px] hover:bg-ground">
                   <span className="truncate">{h.name}</span>
                   <Progress value={h.pct} />
                   <b className="text-right font-display text-[15px] font-semibold">{h.pct}%</b>
-                </div>
+                </Tap>
               ))}
             </div>
           )}

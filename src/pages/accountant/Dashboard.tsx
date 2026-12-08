@@ -10,6 +10,8 @@ import { BANK_LABEL, FUND_LABEL } from '../../lib/seed';
 import { approvedBudgetTotal, bankAmount, fundSummary, headName, headRows, monthlyFlow } from '../../lib/selectors';
 import { fmtDate, fmtDay, fyStart, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
+import { Tap } from '../../components/Detail';
+import { billDetail, billsDetail, fundDetail, headDetail, journalDetail, type Detail, type DetailTone, type FundPart } from '../../lib/details';
 import { Button, Card, CardTitle, HEX, Progress, SectionTitle, TEXT, TINT, cx, useCountUp, type Tone } from '../../ui';
 
 const TIP = {
@@ -19,33 +21,30 @@ const TIP = {
 };
 const AXIS = { tickLine: false, axisLine: false, tick: { fontSize: 12, fill: HEX.body } } as const;
 
-function Figure({ label, value, sub, className }: { label: string; value: number; sub: string; className: string }) {
+function Figure({ label, value, sub, className, detail }: { label: string; value: number; sub: string; className: string; detail: () => Detail }) {
   const shown = useCountUp(value);
   return (
-    <div className={cx('flex min-h-[124px] flex-col rounded-tile px-4 pb-3.5 pt-4', className)}>
-      <div className="text-[13px] font-semibold opacity-80">{label}</div>
+    <Tap detail={detail} className={cx('flex min-h-[124px] flex-col rounded-tile px-4 pb-3.5 pt-4', className)}>
+      <div className="pr-7 text-[13px] font-semibold leading-tight opacity-80">{label}</div>
       <div className="num mt-auto whitespace-nowrap pt-3 font-display text-[22px] font-semibold tracking-tight">{inr(shown)}</div>
       <div className="mt-0.5 text-xs opacity-80">{sub}</div>
-    </div>
+    </Tap>
   );
 }
 const Op = ({ children }: { children: string }) => <div className="hidden place-self-center font-display text-2xl font-medium text-mute xl:block">{children}</div>;
 
 /** One block of the bill pipeline. The whole block is the link to the page where that work is done. */
-function Stage({ to, label, where, count, amount, tone }: { to: string; label: string; where: string; count: number; amount: number; tone: Tone }) {
+function Stage({ detail, label, where, count, amount, tone }: { detail: () => Detail; label: string; where: string; count: number; amount: number; tone: Tone }) {
   return (
-    <Link to={to} className={cx('group flex min-h-[136px] flex-col rounded-tile p-4 transition hover:brightness-[.98] active:scale-[.995]', TINT[tone])}>
-      <div className="flex items-start gap-2">
-        <div className="text-[13.5px] font-semibold leading-tight text-ink">{label}</div>
-        <ArrowRight className={cx('ml-auto h-4 w-4 flex-none opacity-40 transition group-hover:translate-x-0.5 group-hover:opacity-100', TEXT[tone])} />
-      </div>
+    <Tap detail={detail} className={cx('flex min-h-[136px] flex-col rounded-tile p-4', TINT[tone])}>
+      <div className="pr-7 text-[13.5px] font-semibold leading-tight text-ink">{label}</div>
       <div className="mt-0.5 text-xs text-body">{where}</div>
       <div className="mt-auto flex items-baseline gap-1.5 pt-3">
         <span className={cx('num font-display text-[32px] font-semibold leading-none tracking-tight', count > 0 ? TEXT[tone] : 'text-mute')}>{count}</span>
         <span className="text-xs text-body">{count === 1 ? 'bill' : 'bills'}</span>
       </div>
       <div className="num mt-1 text-[13.5px] font-semibold text-ink">{inr(amount)}</div>
-    </Link>
+    </Tap>
   );
 }
 
@@ -75,6 +74,9 @@ export default function AccountantDashboard() {
   const quarters = [...new Set(posted.map(x => x.quarter))].sort();
   const sanctionSub = posted.length === 0 ? 'No sanction recorded yet' : quarters.length === 1 ? `Q${quarters[0]} received` : `Q${quarters[0]} to Q${quarters[quarters.length - 1]} received`;
   const spentPct = Math.round(f.spentPct);
+  const fund = (part: FundPart) => () => fundDetail(s, 'COLLEGE', part, 'ACCOUNTANT');
+  const stage = (label: string, where: string, tone: DetailTone, list: Bill[], to: string, open: string, empty: string, note: string) => () =>
+    billsDetail('Bill pipeline', label, where, tone, list, empty, note, { label: open, to });
 
   // Wall-clock hour is used only to choose the greeting; every business date on this page comes from the demo clock.
   const hour = new Date().getHours();
@@ -96,18 +98,18 @@ export default function AccountantDashboard() {
 
       {/* the college account as one sum */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-[168px_minmax(0,1fr)_18px_minmax(0,1fr)_18px_minmax(0,1fr)_18px_minmax(0,1.15fr)]">
-        <div className="col-span-2 flex flex-col rounded-[26px] bg-brand p-4 text-white sm:col-span-4 xl:col-span-1">
+        <Tap detail={fund('account')} className="col-span-2 flex flex-col rounded-[26px] bg-brand p-4 text-white sm:col-span-4 xl:col-span-1 [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white">
           <span className="grid h-[42px] w-[42px] place-items-center rounded-[14px] bg-white/20"><School className="h-[18px] w-[18px]" /></span>
           <b className="mt-auto pt-4 font-display text-base font-semibold">{FUND_LABEL.COLLEGE}</b>
           <small className="whitespace-nowrap text-[11.5px] opacity-90">{BANK_LABEL.COLLEGE}</small>
-        </div>
-        <Figure label="Opening balance" value={f.opening} sub={`On ${fmtDate(fyStart(s.fy))}`} className="bg-sky-tint text-ink" />
+        </Tap>
+        <Figure label="Opening balance" value={f.opening} sub={`On ${fmtDate(fyStart(s.fy))}`} className="bg-sky-tint text-ink" detail={fund('opening')} />
         <Op>+</Op>
-        <Figure label="Government sanctioned" value={f.moneyIn} sub={sanctionSub} className="bg-leaf-tint text-ink" />
+        <Figure label="Government sanctioned" value={f.moneyIn} sub={sanctionSub} className="bg-leaf-tint text-ink" detail={fund('in')} />
         <Op>−</Op>
-        <Figure label="Spent" value={f.spent} sub={`${spentPct}% of this year's funds`} className="bg-amber-tint text-ink" />
+        <Figure label="Spent" value={f.spent} sub={`${spentPct}% of this year's funds`} className="bg-amber-tint text-ink" detail={fund('spent')} />
         <Op>=</Op>
-        <Figure label="Balance" value={f.balance} sub={f.pending > 0 ? `${inr(f.available)} free after bills in progress` : `${100 - spentPct}% still available`} className="bg-brand text-white" />
+        <Figure label="Balance" value={f.balance} sub={f.pending > 0 ? `${inr(f.available)} free after bills in progress` : `${100 - spentPct}% still available`} className="bg-brand text-white [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white" detail={fund('balance')} />
       </div>
 
       {/* bill pipeline */}
@@ -125,11 +127,11 @@ export default function AccountantDashboard() {
           </Link>
         </div>
         <div className="five-up">
-          <Stage to="/accountant/bills?tab=draft" label="Drafts" where="With you, not yet submitted" count={pipe.draft.count} amount={pipe.draft.amount} tone="brand" />
-          <Stage to="/accountant/bills?tab=verification" label="Awaiting verification" where="With the Superintendent" count={pipe.verify.count} amount={pipe.verify.amount} tone="amber" />
-          <Stage to="/accountant/bills?tab=principal" label="Awaiting Principal" where="Verified, final approval due" count={pipe.principal.count} amount={pipe.principal.amount} tone="amber" />
-          <Stage to="/accountant/payments" label="Approved, waiting for payment" where="Ready for you to pay" count={pipe.approved.count} amount={pipe.approved.amount} tone="sky" />
-          <Stage to="/accountant/bills?tab=returned" label="Returned" where="Back with you for correction" count={pipe.returned.count} amount={pipe.returned.amount} tone="rose" />
+          <Stage detail={stage('Drafts', 'with you, not yet submitted', 'brand', pipe.draft.list, '/accountant/bills?tab=draft', 'Open drafts', 'No draft is waiting. A bill you save without submitting stays here.', 'A draft does not reserve budget until you submit it.')} label="Drafts" where="With you, not yet submitted" count={pipe.draft.count} amount={pipe.draft.amount} tone="brand" />
+          <Stage detail={stage('Awaiting verification', 'with the Superintendent', 'amber', pipe.verify.list, '/accountant/bills?tab=verification', 'Open these bills', 'No bill is with the Superintendent.', 'These bills already reserve budget under their heads.')} label="Awaiting verification" where="With the Superintendent" count={pipe.verify.count} amount={pipe.verify.amount} tone="amber" />
+          <Stage detail={stage('Awaiting Principal', 'verified, final approval due', 'amber', pipe.principal.list, '/accountant/bills?tab=principal', 'Open these bills', 'No bill is with the Principal.', 'The Superintendent has verified these. The Principal decides next.')} label="Awaiting Principal" where="Verified, final approval due" count={pipe.principal.count} amount={pipe.principal.amount} tone="amber" />
+          <Stage detail={stage('Approved, waiting for payment', 'ready for you to pay', 'sky', pipe.approved.list, '/accountant/payments', 'Open payments', 'No payment is due. Bills arrive here when the Principal approves them.', 'Paying a bill posts it to the ledger and reduces the balance.')} label="Approved, waiting for payment" where="Ready for you to pay" count={pipe.approved.count} amount={pipe.approved.amount} tone="sky" />
+          <Stage detail={stage('Returned', 'back with you for correction', 'rose', pipe.returned.list, '/accountant/bills?tab=returned', 'Open returned bills', 'Nothing has been returned.', 'Correct each bill using the remarks and send it again.')} label="Returned" where="Back with you for correction" count={pipe.returned.count} amount={pipe.returned.amount} tone="rose" />
         </div>
       </Card>
 
@@ -150,7 +152,7 @@ export default function AccountantDashboard() {
               {pipe.returned.list.slice(0, 4).map(b => {
                 const r = lastReturn(b);
                 return (
-                  <Link key={b.id} to="/accountant/bills?tab=returned" className="group grid grid-cols-[40px_minmax(0,1fr)_auto] items-start gap-3 rounded-tile bg-rose-tint p-3.5 transition hover:brightness-[.98]">
+                  <Tap key={b.id} chip="none" detail={() => billDetail(s, b, { label: 'Correct this bill', to: '/accountant/bills?tab=returned' })} className="group grid grid-cols-[40px_minmax(0,1fr)_auto] items-start gap-3 rounded-tile bg-rose-tint p-3.5">
                     <span className="grid h-10 w-10 place-items-center rounded-[14px] bg-rose text-white"><CornerUpLeft className="h-[17px] w-[17px]" /></span>
                     <span className="min-w-0">
                       <span className="block truncate text-[14.5px] font-semibold">{b.vendor}</span>
@@ -161,7 +163,7 @@ export default function AccountantDashboard() {
                       <b className="num block font-display text-[16px] font-semibold">{inr(b.amount)}</b>
                       {r && <span className="block text-[11.5px] text-body">{fmtDate(r.at)}</span>}
                     </span>
-                  </Link>
+                  </Tap>
                 );
               })}
             </div>
@@ -181,7 +183,7 @@ export default function AccountantDashboard() {
           ) : (
             <div className="grid gap-2.5">
               {pipe.approved.list.slice(0, 4).map(b => (
-                <Link key={b.id} to={`/accountant/payments?pay=${b.id}`} className="group grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 rounded-tile bg-sky-tint p-3.5 transition hover:brightness-[.98]">
+                <Tap key={b.id} chip="none" detail={() => billDetail(s, b, { label: 'Pay this bill', to: `/accountant/payments?pay=${b.id}` })} className="group grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 rounded-tile bg-sky-tint p-3.5">
                   <span className="grid h-10 w-10 place-items-center rounded-[14px] bg-sky text-white"><BadgeIndianRupee className="h-[17px] w-[17px]" /></span>
                   <span className="min-w-0">
                     <span className="block truncate text-[14.5px] font-semibold">{b.vendor}</span>
@@ -191,7 +193,7 @@ export default function AccountantDashboard() {
                     <b className="num font-display text-[16px] font-semibold">{inr(b.amount)}</b>
                     <span className="hidden rounded-full bg-white px-3 py-1.5 text-[12.5px] font-semibold text-sky transition group-hover:bg-sky group-hover:text-white sm:block">Pay</span>
                   </span>
-                </Link>
+                </Tap>
               ))}
               {pipe.approved.count > 4 && <div className="px-1 text-[12.5px] text-body">and {pipe.approved.count - 4} more on the payments page</div>}
             </div>
@@ -249,18 +251,18 @@ export default function AccountantDashboard() {
           {heads.length === 0 ? (
             <div className="py-10 text-center text-sm text-body">No budget has been approved yet. The Superintendent prepares it and the Principal approves it. Bills can be raised after that.</div>
           ) : (
-            <div className="grid gap-4">
+            <div className="grid gap-1">
               {heads.map(h => {
                 const used = Math.round(h.usedPct);
                 return (
-                  <div key={h.headId}>
+                  <Tap key={h.headId} chip="none" detail={() => headDetail(s, h, 'ACCOUNTANT')} className="-mx-2 block rounded-2xl px-2 py-2 hover:bg-ground">
                     <div className="mb-1.5 flex items-baseline gap-2 text-[14px]">
                       <span className="truncate font-medium">{h.name}</span>
                       <span className="num ml-auto whitespace-nowrap text-[12.5px] text-body">{inr(h.paid + h.committed)} of {inr(h.allocated)}</span>
                       <b className="w-11 text-right font-display text-[15px] font-semibold">{used}%</b>
                     </div>
                     <Progress value={h.usedPct} tone={used >= 90 ? 'rose' : used >= 75 ? 'amber' : 'brand'} />
-                  </div>
+                  </Tap>
                 );
               })}
             </div>
@@ -279,7 +281,7 @@ export default function AccountantDashboard() {
                 const amt = bankAmount(j);
                 const moneyIn = amt >= 0;
                 return (
-                  <div key={j.id} className="grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 rounded-2xl px-2 py-2.5 transition hover:bg-[#FAF9FD]">
+                  <Tap key={j.id} chip="none" detail={() => journalDetail(s, j, 'ACCOUNTANT')} className="grid w-full grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 rounded-2xl px-2 py-2.5 hover:bg-ground">
                     <span className={cx('grid h-9 w-9 place-items-center rounded-xl', moneyIn ? 'bg-leaf-tint text-leaf' : 'bg-amber-tint text-amber-deep')}>
                       {moneyIn ? <ArrowDownLeft className="h-4 w-4" /> : <ArrowUpRight className="h-4 w-4" />}
                     </span>
@@ -288,7 +290,7 @@ export default function AccountantDashboard() {
                       <span className="block text-[12.5px] text-body">{j.voucherNo} · {fmtDate(j.date)} · {j.kind}</span>
                     </span>
                     <b className={cx('num whitespace-nowrap font-display text-[15px] font-semibold', moneyIn && 'text-leaf')}>{moneyIn ? '+ ' : ''}{inr(amt)}</b>
-                  </div>
+                  </Tap>
                 );
               })}
             </div>

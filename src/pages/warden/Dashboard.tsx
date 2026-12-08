@@ -8,6 +8,8 @@ import { BANK_LABEL } from '../../lib/seed';
 import { fmtDate, inr, inrShort, pct } from '../../lib/format';
 import type { HostelExpense } from '../../lib/types';
 import { PageHeader } from '../../layout/PageHeader';
+import { Tap, showDetail } from '../../components/Detail';
+import { categoryDetail, collectionDetail, expenseDetail, expensesDetail, freeToSpendDetail, fundDetail, studentsDetail } from '../../lib/details';
 import { Button, Card, CardTitle, Empty, HEX, Pill, Stat } from '../../ui';
 
 /** What the Principal wrote when the expense was sent back. */
@@ -54,6 +56,7 @@ export default function WardenDashboard() {
   const latest = useMemo(() => s.collections.slice(-6).reverse(), [s.collections]);
   const active = s.students.filter(x => x.active).length;
   const hasFlow = flow.some(m => m.inMonth > 0 || m.outMonth > 0);
+  const R = 'WARDEN' as const;
 
   return (
     <div>
@@ -64,18 +67,18 @@ export default function WardenDashboard() {
 
       {/* the four hostel figures */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat tone="sky" label="Opening balance" value={inr(f.opening)} sub="Brought forward on 1 April" icon={<PiggyBank />} />
-        <Stat tone="leaf" label="Collection" value={inr(f.moneyIn)} sub={`${s.collections.length} receipts issued this year`} icon={<HandCoins />} />
-        <Stat tone="amber" label="Spent" value={inr(f.spent)} sub={`${Math.round(f.spentPct)}% of opening balance + collection`} icon={<TrendingDown />} />
-        <Stat tone="leaf" solid label="Balance" value={inr(f.balance)} sub="Opening balance + collection − spent" icon={<Wallet />} />
+        <Stat tone="sky" label="Opening balance" value={inr(f.opening)} sub="Brought forward on 1 April" icon={<PiggyBank />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'opening', R))} />
+        <Stat tone="leaf" label="Collection" value={inr(f.moneyIn)} sub={`${s.collections.length} receipts issued this year`} icon={<HandCoins />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'in', R))} />
+        <Stat tone="amber" label="Spent" value={inr(f.spent)} sub={`${Math.round(f.spentPct)}% of opening balance + collection`} icon={<TrendingDown />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'spent', R))} />
+        <Stat tone="leaf" solid label="Balance" value={inr(f.balance)} sub="Opening + collection − spent" icon={<Wallet />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'balance', R))} />
       </div>
 
       {/* waiting, free to spend, students */}
       <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-12">
         <div className="grid lg:col-span-3">
-          <Stat tone="amber" label="Waiting for Principal approval" value={inr(f.pending)} sub={pending.length === 0 ? 'Nothing is waiting' : `${pending.length} ${pending.length === 1 ? 'expense' : 'expenses'} submitted`} icon={<Hourglass />} />
+          <Stat tone="amber" label="Waiting for Principal approval" value={inr(f.pending)} sub={pending.length === 0 ? 'Nothing is waiting' : `${pending.length} ${pending.length === 1 ? 'expense' : 'expenses'} submitted`} icon={<Hourglass />} onClick={() => showDetail(expensesDetail(s, pending, R))} />
         </div>
-        <div className="flex flex-col rounded-[26px] bg-leaf-tint p-[18px] lg:col-span-6">
+        <Tap detail={() => freeToSpendDetail(s, R)} chip="br" className="flex flex-col rounded-[26px] bg-leaf-tint p-[18px] lg:col-span-6">
           <div className="flex items-start gap-3">
             <div>
               <div className="text-[13.5px] font-semibold text-body">Free to spend</div>
@@ -88,12 +91,12 @@ export default function WardenDashboard() {
               <span>waiting</span>
             </div>
           </div>
-          <p className="mt-auto pt-3 text-[13px] leading-snug text-body">
+          <p className="mt-auto pr-8 pt-3 text-[13px] leading-snug text-body">
             Money already waiting for the Principal's approval cannot be spent again, so it is set aside from the balance until each expense is decided.
           </p>
-        </div>
+        </Tap>
         <div className="grid lg:col-span-3">
-          <Stat tone="sky" label="Hostel students" value={active} sub={s.students.length === active ? 'All on the register are active' : `${s.students.length - active} inactive on the register`} icon={<Users />} />
+          <Stat tone="sky" label="Hostel students" value={active} sub={s.students.length === active ? 'All on the register are active' : `${s.students.length - active} inactive on the register`} icon={<Users />} onClick={() => showDetail(studentsDetail(s, R))} />
         </div>
       </div>
 
@@ -128,9 +131,10 @@ export default function WardenDashboard() {
           {byCategory.length === 0 ? (
             <Empty icon={<ReceiptIndianRupee />} title="No approved expenses yet" body="Categories appear here once the Principal approves an expense." />
           ) : (
-            <ul className="space-y-3">
+            <ul className="space-y-0">
               {byCategory.slice(0, 7).map(c => (
                 <li key={c.category}>
+                 <Tap detail={() => categoryDetail(s, c.category, R)} chip="none" className="-mx-2 block w-[calc(100%+16px)] rounded-2xl px-2 py-2 hover:bg-ground">
                   <div className="mb-1.5 flex items-baseline gap-2 text-[13.5px]">
                     <span className="font-medium text-ink">{c.category}</span>
                     <span className="text-xs text-mute">{pct(c.amount, categoryTotal)}%</span>
@@ -139,6 +143,7 @@ export default function WardenDashboard() {
                   <div className="h-2.5 overflow-hidden rounded-full bg-[#EFEDF8]">
                     <div className="h-full rounded-full bg-coral" style={{ width: `${categoryMax > 0 ? Math.max(2, (c.amount / categoryMax) * 100) : 0}%` }} />
                   </div>
+                 </Tap>
                 </li>
               ))}
               {byCategory.length > 7 && <li className="text-xs text-mute">and {byCategory.length - 7} smaller {byCategory.length - 7 === 1 ? 'category' : 'categories'}, in Hostel reports</li>}
@@ -161,7 +166,7 @@ export default function WardenDashboard() {
             <ul className="-mx-2 space-y-0.5">
               {pending.slice(0, 5).map(e => (
                 <li key={e.id}>
-                  <button type="button" onClick={() => nav('/warden/expenses')} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition hover:bg-ground">
+                  <button type="button" onClick={() => showDetail(expenseDetail(s, e, { label: 'Open hostel expenses', to: '/warden/expenses' }))} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition hover:bg-ground">
                     <span className="grid h-10 w-10 flex-none place-items-center rounded-[14px] bg-amber-tint text-amber-deep"><Hourglass className="h-4 w-4" /></span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14px] font-semibold">{e.description}</span>
@@ -187,7 +192,8 @@ export default function WardenDashboard() {
           ) : (
             <ul className="space-y-2.5">
               {returned.slice(0, 3).map(e => (
-                <li key={e.id} className="rounded-tile bg-rose-tint p-4">
+                <li key={e.id}>
+                 <Tap detail={() => expenseDetail(s, e, { label: 'Correct this expense', to: '/warden/expenses?tab=returned' })} chip="none" className="block w-full rounded-tile bg-rose-tint p-4">
                   <div className="flex items-baseline gap-3">
                     <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{e.description}</span>
                     <span className="num text-[14px] font-semibold">{inr(e.amount)}</span>
@@ -197,6 +203,7 @@ export default function WardenDashboard() {
                     <span className="block text-[11.5px] font-bold uppercase tracking-wider text-rose-deep">Principal's remarks</span>
                     {principalRemarks(e) || 'No remarks were recorded.'}
                   </div>
+                 </Tap>
                 </li>
               ))}
             </ul>
@@ -216,7 +223,7 @@ export default function WardenDashboard() {
             <ul className="-mx-2 space-y-0.5">
               {latest.map(c => (
                 <li key={c.id}>
-                  <button type="button" onClick={() => nav('/warden/collections')} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition hover:bg-ground">
+                  <button type="button" onClick={() => showDetail(collectionDetail(s, c, R))} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition hover:bg-ground">
                     <span className="grid h-10 w-10 flex-none place-items-center rounded-[14px] bg-leaf-tint text-leaf"><HandCoins className="h-4 w-4" /></span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14px] font-semibold">{studentName(s, c.studentId)}</span>

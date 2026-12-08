@@ -9,6 +9,8 @@ import { ROLE_PERSON } from '../../lib/types';
 import { Button, Card, CardTitle, Empty, HEX, SectionTitle, Stat, StatusPill, cx } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
 import { FundsThisYear } from '../../components/FundsWidget';
+import { Tap, showDetail } from '../../components/Detail';
+import { auditDetail, availableBudgetDetail, billsDetail, budgetDetail, budgetsDetail, fundDetail, purchasesDetail, tendersDetail, type Detail } from '../../lib/details';
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
@@ -29,10 +31,10 @@ function ChartTip({ active, payload, label }: { active?: boolean; payload?: { na
 }
 
 /** One desk queue: a count, its value and a way in. Amber while something is waiting. */
-function QueueCard({ to, icon, label, count, detail, idle }: { to: string; icon: ReactNode; label: string; count: number; detail: string; idle: string }) {
+function QueueCard({ open, icon, label, count, detail, idle }: { open: () => Detail; icon: ReactNode; label: string; count: number; detail: string; idle: string }) {
   const waiting = count > 0;
   return (
-    <Link to={to} className={cx('group flex min-h-[158px] flex-col rounded-[26px] p-[18px] transition', waiting ? 'bg-amber-tint hover:bg-[#F8E6BF]' : 'bg-white hover:bg-[#FAF9FD]')}>
+    <Tap detail={open} chip="none" className={cx('group flex min-h-[158px] flex-col rounded-[26px] p-[18px]', waiting ? 'bg-amber-tint' : 'bg-white')}>
       <div className="flex items-start gap-3">
         <span className={cx('grid h-9 w-9 flex-none place-items-center rounded-xl [&>svg]:h-[17px] [&>svg]:w-[17px]', waiting ? 'bg-amber text-white' : 'bg-ground text-body')}>{icon}</span>
         <span className="pt-2 text-[13.5px] font-semibold leading-tight text-body">{label}</span>
@@ -44,7 +46,7 @@ function QueueCard({ to, icon, label, count, detail, idle }: { to: string; icon:
         </div>
         <span className={cx('ml-auto grid h-9 w-9 flex-none place-items-center rounded-full text-ink transition group-hover:bg-brand group-hover:text-white', waiting ? 'bg-white' : 'bg-ground')}><ArrowRight className="h-4 w-4" /></span>
       </div>
-    </Link>
+    </Tap>
   );
 }
 
@@ -85,6 +87,9 @@ export default function Dashboard() {
   }, [s]);
 
   const waitingTotal = m.bills.length + m.purchases.length + m.tenders.length + m.returned.length;
+  const R = 'SUPERINTENDENT' as const;
+  const live = s.budgets.filter(b => b.status !== 'Rejected');
+  const mine = s.audit.filter(a => a.by === R && a.entity === 'Bill');
 
   return (
     <div>
@@ -93,21 +98,21 @@ export default function Dashboard() {
       </PageHeader>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-6 xl:grid-cols-5">
-        <Stat className="md:col-span-3 xl:col-span-1" tone="brand" solid icon={<Landmark />} label="Government sanctioned" value={inr(m.sanctioned)} sub={`${m.sanctions} ${m.sanctions === 1 ? 'sanction' : 'sanctions'} posted this year`} />
-        <Stat className="md:col-span-3 xl:col-span-1" tone="brand" icon={<NotebookPen />} label="Budget prepared" value={inr(m.prepared)} sub={`${m.preparedCount} ${m.preparedCount === 1 ? 'budget' : 'budgets'}, drafts included`} />
-        <Stat className="md:col-span-2 xl:col-span-1" tone="amber" icon={<Hourglass />} label="Awaiting Principal approval" value={inr(m.awaiting)} sub={m.awaitingCount ? `${m.awaitingCount} submitted` : 'Nothing with the Principal'} />
-        <Stat className="md:col-span-2 xl:col-span-1" tone="sky" icon={<BadgeCheck />} label="Approved budget" value={inr(m.approved)} sub={`${m.approvedCount} approved`} />
-        <Stat className="col-span-2 md:col-span-2 xl:col-span-1" tone={m.available < 0 ? 'rose' : 'leaf'} icon={<Wallet />} label="Available budget" value={inr(m.available)} sub="Approved less paid and committed" />
+        <Stat className="md:col-span-3 xl:col-span-1" tone="brand" solid icon={<Landmark />} label="Government sanctioned" value={inr(m.sanctioned)} sub={`${m.sanctions} ${m.sanctions === 1 ? 'sanction' : 'sanctions'} posted this year`} onClick={() => showDetail(fundDetail(s, 'COLLEGE', 'in', R))} />
+        <Stat className="md:col-span-3 xl:col-span-1" tone="brand" icon={<NotebookPen />} label="Budget prepared" value={inr(m.prepared)} sub={`${m.preparedCount} ${m.preparedCount === 1 ? 'budget' : 'budgets'}, drafts included`} onClick={() => showDetail(budgetsDetail(s, 'Budget prepared', 'Drafts included', 'brand', live, 'No budget has been prepared yet. Start once the first sanction is posted.', 'Every budget prepared this year is counted, whatever its status, except rejected ones.', R))} />
+        <Stat className="md:col-span-2 xl:col-span-1" tone="amber" icon={<Hourglass />} label="Awaiting Principal approval" value={inr(m.awaiting)} sub={m.awaitingCount ? `${m.awaitingCount} submitted` : 'Nothing with the Principal'} onClick={() => showDetail(budgetsDetail(s, 'Awaiting Principal approval', m.awaitingCount ? `${m.awaitingCount} submitted` : 'Nothing with the Principal', 'amber', live.filter(b => b.status === 'Submitted'), 'Nothing is with the Principal right now.', 'A submitted budget cannot be edited until the Principal approves or returns it.', R))} />
+        <Stat className="md:col-span-2 xl:col-span-1" tone="sky" icon={<BadgeCheck />} label="Approved budget" value={inr(m.approved)} sub={`${m.approvedCount} approved`} onClick={() => showDetail(budgetsDetail(s, 'Approved budget', `${m.approvedCount} approved`, 'sky', live.filter(b => b.status === 'Approved'), 'No budget has been approved yet.', 'Bills can be raised only against heads in an approved budget.', R))} />
+        <Stat className="col-span-2 md:col-span-2 xl:col-span-1" tone={m.available < 0 ? 'rose' : 'leaf'} icon={<Wallet />} label="Available budget" value={inr(m.available)} sub="Approved less paid and committed" onClick={() => showDetail(availableBudgetDetail(s, R))} />
       </div>
 
       <FundsThisYear />
 
       <SectionTitle title="Waiting at your desk" note={waitingTotal ? `${waitingTotal} ${waitingTotal === 1 ? 'item needs' : 'items need'} your attention` : 'Your desk is clear'} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <QueueCard to="/superintendent/bills" icon={<FileCheck2 />} label="Bills awaiting verification" count={m.bills.length} detail={inr(m.billAmount)} idle="No bills to verify" />
-        <QueueCard to="/superintendent/purchases" icon={<ShoppingCart />} label="Purchases awaiting verification" count={m.purchases.length} detail={inr(m.purchaseAmount)} idle="No purchase requests waiting" />
-        <QueueCard to="/superintendent/tenders" icon={<Gavel />} label="Tenders awaiting review" count={m.tenders.length} detail={`Estimate ${inr(m.tenderAmount)}`} idle="No tenders to review" />
-        <QueueCard to="/superintendent/budgets" icon={<Undo2 />} label="Budgets returned to you" count={m.returned.length} detail={inr(m.returnedAmount)} idle="No budget needs correction" />
+        <QueueCard open={() => billsDetail('Waiting at your desk', 'Bills awaiting verification', 'from the Accountant', m.bills.length ? 'amber' : 'neutral', m.bills, 'No bill is waiting. They arrive here when the Accountant submits a bill.', m.bills.length ? 'Check the invoice and the budget head, then forward to the Principal.' : undefined, { label: 'Open bill verification', to: '/superintendent/bills' })} icon={<FileCheck2 />} label="Bills awaiting verification" count={m.bills.length} detail={inr(m.billAmount)} idle="No bills to verify" />
+        <QueueCard open={() => purchasesDetail(s, m.purchases, R)} icon={<ShoppingCart />} label="Purchases awaiting verification" count={m.purchases.length} detail={inr(m.purchaseAmount)} idle="No purchase requests waiting" />
+        <QueueCard open={() => tendersDetail(s, m.tenders, R)} icon={<Gavel />} label="Tenders awaiting review" count={m.tenders.length} detail={`Estimate ${inr(m.tenderAmount)}`} idle="No tenders to review" />
+        <QueueCard open={() => budgetsDetail(s, 'Budgets returned to you', m.returned.length ? `${m.returned.length} to correct` : 'Nothing to correct', m.returned.length ? 'rose' : 'neutral', m.returned, 'No budget needs correction.', 'Open the budget, read the remarks, correct it and submit it again.', R)} icon={<Undo2 />} label="Budgets returned to you" count={m.returned.length} detail={inr(m.returnedAmount)} idle="No budget needs correction" />
       </div>
 
       <div className="mt-4 grid grid-cols-12 gap-4">
@@ -142,16 +147,16 @@ export default function Dashboard() {
               <Link to="/superintendent/history" className="rounded-full px-3 py-1.5 text-[13px] font-semibold text-brand hover:bg-brand-tint">History</Link>
             </CardTitle>
             <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-tile bg-leaf-tint p-4">
+              <Tap detail={() => auditDetail('Bills verified', 'forwarded to the Principal', 'leaf', mine.filter(a => a.action.startsWith('Verified')), 'You have not verified a bill yet.', R)} className="rounded-tile bg-leaf-tint p-4">
                 <div className="flex items-center gap-2 text-[13px] font-semibold text-body"><BadgeCheck className="h-4 w-4 text-leaf" />Verified</div>
                 <div className="num mt-2 font-display text-[28px] font-semibold leading-none tracking-tight">{m.billsVerified}</div>
                 <div className="mt-1 text-xs text-body">forwarded to Principal</div>
-              </div>
-              <div className="rounded-tile bg-rose-tint p-4">
+              </Tap>
+              <Tap detail={() => auditDetail('Bills returned', 'sent back for correction', 'rose', mine.filter(a => a.action.startsWith('Returned') || a.action.startsWith('Rejected')), 'You have not returned or rejected a bill.', R)} className="rounded-tile bg-rose-tint p-4">
                 <div className="flex items-center gap-2 text-[13px] font-semibold text-body"><CornerUpLeft className="h-4 w-4 text-rose-deep" />Returned</div>
                 <div className="num mt-2 font-display text-[28px] font-semibold leading-none tracking-tight">{m.billsReturned}</div>
                 <div className="mt-1 text-xs text-body">{m.billsRejected ? `and ${m.billsRejected} rejected` : 'sent back for correction'}</div>
-              </div>
+              </Tap>
             </div>
           </Card>
 
@@ -165,7 +170,7 @@ export default function Dashboard() {
               <ul className="-mx-2 space-y-0.5">
                 {m.budgets.slice(0, 6).map(b => (
                   <li key={b.id}>
-                    <button type="button" onClick={() => nav('/superintendent/budgets')} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition hover:bg-ground">
+                    <button type="button" onClick={() => showDetail(budgetDetail(s, b, R))} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition hover:bg-ground">
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[14.5px] font-semibold">{b.title}</span>
                         <span className="block truncate text-[12.5px] text-body">Q{b.quarter} · {b.kind} · {fmtDate(b.history[b.history.length - 1]?.at ?? s.today)}</span>

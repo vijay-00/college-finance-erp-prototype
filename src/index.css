@@ -30,3 +30,10 @@
   .scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
   .scroll-thin::-webkit-scrollbar-thumb { background: #DCD9EA; border-radius: 8px; }
 }
+
+/* the short-detail pop-up card */
+@keyframes pop-veil { from { opacity: 0; } }
+@keyframes pop-card { from { opacity: 0; transform: translateY(14px) scale(.96); } }
+.pop-veil { animation: pop-veil .16s ease-out both; }
+.pop-card { animation: pop-card .26s cubic-bezier(.2, .9, .3, 1.15) both; }
+@media (prefers-reduced-motion: reduce) { .pop-veil, .pop-card { animation: none; } }

@@ -3,7 +3,9 @@
 import { useMemo } from 'react';
 import { BedDouble, School } from 'lucide-react';
 import { useStore } from '../lib/store';
-import type { Fund } from '../lib/types';
+import type { Fund, Role } from '../lib/types';
+import { bothDetail, fundDetail, type Detail, type FundPart } from '../lib/details';
+import { Tap } from './Detail';
 import { BANK_LABEL, FUND_LABEL } from '../lib/seed';
 import { fundSummary, type FundSummary } from '../lib/selectors';
 import { fmtDate, fyStart, inr, inrShort } from '../lib/format';
@@ -14,43 +16,43 @@ const FUND_STYLE: Record<Fund, { solid: string; tint: string; hex: string; icon:
   HOSTEL: { solid: 'bg-leaf', tint: 'bg-leaf-tint', hex: HEX.leaf, icon: BedDouble, inLabel: 'Collection', inShort: 'Collection' },
 };
 
-function Figure({ label, value, sub, className }: { label: string; value: number; sub: string; className: string }) {
+function Figure({ label, value, sub, className, detail }: { label: string; value: number; sub: string; className: string; detail: () => Detail }) {
   const shown = useCountUp(value);
   return (
-    <div className={cx('flex min-h-[124px] flex-col rounded-tile px-4 pb-3.5 pt-4', className)}>
-      <div className="text-[13px] font-semibold opacity-80">{label}</div>
+    <Tap detail={detail} className={cx('flex min-h-[124px] flex-col rounded-tile px-4 pb-3.5 pt-4', className)}>
+      <div className="pr-7 text-[13px] font-semibold leading-tight opacity-80">{label}</div>
       <div className="num mt-auto whitespace-nowrap pt-3 font-display text-[22px] font-semibold tracking-tight">{inr(shown)}</div>
       <div className="mt-0.5 text-xs opacity-80">{sub}</div>
-    </div>
+    </Tap>
   );
 }
 const Op = ({ children }: { children: string }) => <div className="hidden place-self-center font-display text-2xl font-medium text-mute xl:block">{children}</div>;
 
 /** One account as one sum: opening + money in − spent = balance. */
-function EquationRow({ f, inSub, fy }: { f: FundSummary; inSub: string; fy: string }) {
+function EquationRow({ f, inSub, fy, of }: { f: FundSummary; inSub: string; fy: string; of: (part: FundPart) => () => Detail }) {
   const st = FUND_STYLE[f.fund];
   const Icon = st.icon;
   const spent = Math.round(f.spentPct);
   return (
     <div className="mb-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-[168px_minmax(0,1fr)_18px_minmax(0,1fr)_18px_minmax(0,1fr)_18px_minmax(0,1.15fr)]">
-      <div className={cx('col-span-2 flex flex-col rounded-[26px] p-4 text-white sm:col-span-4 xl:col-span-1', st.solid)}>
+      <Tap detail={of('account')} className={cx('col-span-2 flex flex-col rounded-[26px] p-4 text-white sm:col-span-4 xl:col-span-1 [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white', st.solid)}>
         <span className="grid h-[42px] w-[42px] place-items-center rounded-[14px] bg-white/20"><Icon className="h-[18px] w-[18px]" /></span>
         <b className="mt-auto pt-4 font-display text-base font-semibold">{FUND_LABEL[f.fund]}</b>
         <small className="whitespace-nowrap text-[11.5px] opacity-90">{BANK_LABEL[f.fund]}</small>
-      </div>
-      <Figure label="Opening balance" value={f.opening} sub={`On ${fmtDate(fyStart(fy))}`} className="bg-sky-tint text-ink" />
+      </Tap>
+      <Figure label="Opening balance" value={f.opening} sub={`On ${fmtDate(fyStart(fy))}`} className="bg-sky-tint text-ink" detail={of('opening')} />
       <Op>+</Op>
-      <Figure label={st.inLabel} value={f.moneyIn} sub={inSub} className="bg-leaf-tint text-ink" />
+      <Figure label={st.inLabel} value={f.moneyIn} sub={inSub} className="bg-leaf-tint text-ink" detail={of('in')} />
       <Op>−</Op>
-      <Figure label="Spent" value={f.spent} sub={`${spent}% of this year's funds`} className="bg-amber-tint text-ink" />
+      <Figure label="Spent" value={f.spent} sub={`${spent}% of this year's funds`} className="bg-amber-tint text-ink" detail={of('spent')} />
       <Op>=</Op>
-      <Figure label="Balance" value={f.balance} sub={`${100 - spent}% still available`} className={cx(st.solid, 'text-white')} />
+      <Figure label="Balance" value={f.balance} sub={`${100 - spent}% still available`} className={cx(st.solid, 'text-white [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white')} detail={of('balance')} />
     </div>
   );
 }
 
 /** The same four figures as bars standing on one baseline, balance called out on top. */
-function BarsTile({ f }: { f: FundSummary }) {
+function BarsTile({ f, detail }: { f: FundSummary; detail: () => Detail }) {
   const st = FUND_STYLE[f.fund];
   const Icon = st.icon;
   const total = f.opening + f.moneyIn || 1;
@@ -63,7 +65,7 @@ function BarsTile({ f }: { f: FundSummary }) {
     { name: 'Balance', label: inr(f.balance), short: inrShort(f.balance), base: 0, height: h(f.balance), color: st.hex, opacity: 1 },
   ];
   return (
-    <div className={cx('rounded-panel px-6 py-[22px]', st.tint)}>
+    <Tap detail={detail} chip="none" className={cx('block w-full rounded-panel px-6 py-[22px]', st.tint)}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className={cx('grid h-11 w-11 flex-none place-items-center rounded-[15px] text-white', st.solid)}><Icon className="h-[18px] w-[18px]" /></span>
         <div className="min-w-0"><b className="block font-display text-[19px] font-semibold tracking-tight">{FUND_LABEL[f.fund]}</b><small className="text-[12.5px] text-body">{BANK_LABEL[f.fund]}</small></div>
@@ -81,12 +83,14 @@ function BarsTile({ f }: { f: FundSummary }) {
           </div>
         ))}
       </div>
-    </div>
+    </Tap>
   );
 }
 
 export function FundsThisYear() {
   const s = useStore();
+  const role = s.role as Role;
+  const of = (fund: Fund) => (part: FundPart) => () => fundDetail(s, fund, part, role);
   const college = useMemo(() => fundSummary(s, 'COLLEGE'), [s]);
   const hostel = useMemo(() => fundSummary(s, 'HOSTEL'), [s]);
   const posted = s.sanctions.filter(x => x.status === 'Posted');
@@ -98,18 +102,18 @@ export function FundsThisYear() {
   ];
   return (
     <section>
-      <SectionTitle title="Funds this financial year" note="Each account reads as one sum" />
-      <EquationRow f={college} inSub={sanctionSub} fy={s.fy} />
-      <EquationRow f={hostel} inSub="Hostel fees from students" fy={s.fy} />
-      <div className="mt-0.5 flex flex-wrap items-center gap-x-7 gap-y-1 rounded-[26px] bg-white px-6 py-3.5 text-[13.5px] text-body">
+      <SectionTitle title="Funds this financial year" note="Each account reads as one sum. Click any tile for a short detail." />
+      <EquationRow f={college} inSub={sanctionSub} fy={s.fy} of={of('COLLEGE')} />
+      <EquationRow f={hostel} inSub="Hostel fees from students" fy={s.fy} of={of('HOSTEL')} />
+      <Tap detail={() => bothDetail(s, role)} chip="none" className="mt-0.5 flex w-full flex-wrap items-center gap-x-7 gap-y-1 rounded-[26px] bg-white px-6 py-3.5 text-[13.5px] text-body">
         <b className="mr-auto font-display text-[15px] font-semibold text-ink">Both accounts together</b>
         {totals.map(([k, v]) => (
           <span key={k}>{k}<b className="num ml-1.5 font-display text-[15px] font-semibold text-ink">{inr(v)}</b></span>
         ))}
-      </div>
+      </Tap>
       <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-2">
-        <BarsTile f={college} />
-        <BarsTile f={hostel} />
+        <BarsTile f={college} detail={of('COLLEGE')('account')} />
+        <BarsTile f={hostel} detail={of('HOSTEL')('account')} />
       </div>
     </section>
   );
