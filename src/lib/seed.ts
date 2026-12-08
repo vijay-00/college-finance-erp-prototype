@@ -70,6 +70,18 @@ const VENDORS: [string, string, string, string, string][] = [
   ['Vellore Corporation Water Supply', 'Water', '33AAALV0000W1Z3', '0416 222 0578', 'Vellore'],
   ['Pothigai Engineering Services', 'Maintenance', '33AAQFP8841H1Z5', '0416 225 1127', 'Vellore'],
   ['Treasury Pay Office', 'Salary', '-', '-', 'Vellore'],
+  // a second and third supplier for every kind of goods or service, so quotations can be compared
+  ['Vellore Lab Instruments', 'Laboratory', '33AAFCV2190M1Z3', '0416 224 5562', 'Vellore'],
+  ['Arcot Scientific Traders', 'Laboratory', '33AAHFA7734K1Z9', '04172 235 118', 'Ranipet'],
+  ['Sakthi Power Systems', 'Electrical', '33AAJFS6048R1Z2', '0416 222 7719', 'Vellore'],
+  ['Kurinji Builders', 'Civil works', '33ABDFK1127N1Z6', '0416 225 9903', 'Vellore'],
+  ['Mullai Book Centre', 'Books', '33AALFM3381P1Z5', '044 2434 6617', 'Chennai'],
+  ['Neithal Steel Furniture', 'Furniture', '33AANFN8825L1Z1', '0416 226 4470', 'Vellore'],
+  ['Pandian Infotech', 'IT equipment', '33AAPCP4416H1Z8', '0416 224 9981', 'Vellore'],
+  ['Chola Systems and Solutions', 'IT equipment', '33AADCC9052J1Z4', '044 4208 3355', 'Chennai'],
+  ['Thamirabarani Offset Printers', 'Printing', '33AATFT5519Q1Z7', '0416 223 1846', 'Vellore'],
+  ['Champion Sports Emporium', 'Sports goods', '33AAEFC2267G1Z0', '044 2536 7702', 'Chennai'],
+  ['Marudham Facility Services', 'Maintenance', '33AAMCM7093F1Z2', '0416 225 6638', 'Vellore'],
 ];
 
 const FIRST = ['Arun', 'Bharath', 'Charan', 'Dinesh', 'Ezhil', 'Gokul', 'Hari', 'Iniyan', 'Jeeva', 'Karthik', 'Logesh', 'Manoj', 'Naveen', 'Praveen', 'Ragul', 'Sanjay', 'Tamil', 'Udhay', 'Vignesh', 'Yuvan', 'Anitha', 'Bhavani', 'Deepika', 'Gayathri', 'Harini', 'Kavya', 'Meena', 'Nandhini', 'Priya', 'Swetha'];

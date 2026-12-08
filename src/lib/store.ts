@@ -17,6 +17,7 @@ export interface SanctionInput { quarter: 1 | 2 | 3 | 4; refNo: string; date: st
 export interface BudgetInput { title: string; quarter: 1 | 2 | 3 | 4; kind: 'Original' | 'Revised'; sanctionRef: string; lines: BudgetLine[]; remarks: string }
 export interface BillInput { date: string; headId: string; subhead: string; vendor: string; invoiceNo: string; description: string; amount: number; tax: number; document?: string; remarks: string }
 export interface PurchaseInput { headId: string; title: string; justification: string; items: PurchaseItem[]; quotations: Quotation[]; selectedVendorId?: string }
+export interface VendorInput { name: string; category: string; gstin: string; phone: string; city: string }
 export interface TenderInput { title: string; description: string; headId: string; estimate: number; deadline: string; eligibility: string }
 export interface StudentInput { roll: string; name: string; dept: string; year: 1 | 2 | 3 | 4; hostel: string; room: string; phone: string; joined: string; active: boolean }
 export interface CollectionInput { studentId: string; amount: number; mode: string; description: string }
@@ -41,6 +42,7 @@ export interface Actions {
   submitBill(id: string): Res;
   payBill(id: string, payment: { mode: string; ref: string }): Res;
   savePurchase(input: PurchaseInput, id?: string): Res;
+  saveVendor(input: VendorInput): Res;
   submitPurchase(id: string): Res;
   issuePurchaseOrder(id: string): Res;
   receiveGoods(id: string): Res;
@@ -235,6 +237,18 @@ export const useStore = create<State>()(persist(immer((set) => {
       ev(s, 'Bill', id, b.history, 'Payment processed and posted', `Voucher ${j.voucherNo} · ${payment.mode} · ${payment.ref.trim()}`);
       notify(s, 'ACCOUNTANT', 'Payment completed', `${b.billNo} · ${inr(b.amount)} paid to ${b.vendor}. Voucher ${j.voucherNo}.`, '/accountant/payments');
       notify(s, 'PRINCIPAL', 'Payment completed', `${b.billNo} · ${inr(b.amount)} was paid and posted to the ledger.`, '/principal/ledger');
+      return ok(id);
+    }),
+
+    // ───────── Accountant: vendor directory ─────────
+    saveVendor: input => act('ACCOUNTANT', s => {
+      const name = input.name.trim(), category = input.category.trim();
+      if (!name) return fail('Enter the vendor name.');
+      if (!category) return fail('Say what the vendor supplies, for example IT equipment.');
+      if (s.vendors.some(v => v.name.toLowerCase() === name.toLowerCase())) return fail('A vendor with this name is already in the directory.');
+      const id = 'V' + (Math.max(0, ...s.vendors.map(v => +v.id.slice(1) || 0)) + 1);
+      s.vendors.push({ id, name, category, gstin: input.gstin.trim() || '-', phone: input.phone.trim() || '-', city: input.city.trim() || '-' });
+      s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Vendor added', entity: 'Vendor', entityId: id, detail: `${name} · ${category}` });
       return ok(id);
     }),
 
@@ -646,8 +660,8 @@ export const useStore = create<State>()(persist(immer((set) => {
   };
 }), {
   // Bump the key whenever the meaning of saved data changes, so a browser never replays stale demo state.
-  name: 'tpgit.erp.v4',
-  version: 4,
+  name: 'tpgit.erp.v5',
+  version: 5,
   // actions are not serialisable; everything else is the saved demo state
   partialize: s => Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v !== 'function')) as unknown as State,
 }));

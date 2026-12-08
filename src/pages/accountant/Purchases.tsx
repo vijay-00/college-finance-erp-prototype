@@ -8,7 +8,7 @@ import { ROLE_LABEL, type Purchase, type PurchaseItem, type Quotation, type Vend
 import { headName, headRow, purchaseQuote, purchaseTotal, vendorName } from '../../lib/selectors';
 import { downloadCsv, fmtDate, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
-import { Button, Card, DataTable, Empty, Field, Input, KeyValue, Modal, MoneyInput, Pill, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
+import { Button, Card, Combo, DataTable, Empty, Field, Input, KeyValue, Modal, MoneyInput, Pill, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
 
 type TabId = 'requisitions' | 'vendors';
 const blankItem = (): PurchaseItem => ({ name: '', qty: 1, rate: 0 });
@@ -141,6 +141,16 @@ export default function Purchases() {
     { key: 'city', header: 'City', sort: v => v.city, render: v => v.city },
   ];
   const quotedVendors = new Set(s.purchases.flatMap(p => p.quotations.map(q => q.vendorId))).size;
+  // Vendors listed by what they supply, so two quotations for the same goods are easy to pick.
+  const vendorGroups = useMemo(() => {
+    const m = new Map<string, Vendor[]>();
+    s.vendors.forEach(v => m.set(v.category, [...(m.get(v.category) ?? []), v]));
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [s.vendors]);
+  const sameSupply = (row: number) => new Set(form.quotations.filter((q, k) => k !== row && q.vendorId).map(q => s.vendors.find(v => v.id === q.vendorId)?.category ?? ''));
+  const [vendorOpen, setVendorOpen] = useState(false);
+  const [nv, setNv] = useState({ name: '', category: '', gstin: '', phone: '', city: '' });
+  const addVendor = () => { if (report(s.saveVendor(nv), 'Vendor added to the directory')) { setVendorOpen(false); setNv({ name: '', category: '', gstin: '', phone: '', city: '' }); } };
 
   return (
     <>
@@ -179,7 +189,7 @@ export default function Purchases() {
       ) : (
         <>
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Stat tone="brand" label="Vendors in the directory" value={s.vendors.length} sub="Read-only list" icon={<Store />} />
+            <Stat tone="brand" label="Vendors in the directory" value={s.vendors.length} sub="Two or more for goods and works" icon={<Store />} />
             <Stat tone="sky" label="Categories" value={new Set(s.vendors.map(v => v.category)).size} sub="Kinds of supply and service" icon={<Tags />} />
             <Stat tone="leaf" label="Vendors who have quoted" value={quotedVendors} sub="On requisitions this year" icon={<Building2 />} />
           </div>
@@ -191,11 +201,25 @@ export default function Purchases() {
               pageSize={12}
               search={v => `${v.name} ${v.category} ${v.gstin} ${v.phone} ${v.city}`}
               placeholder="Search vendor, category or city"
+              toolbar={<Button size="sm" icon={<Plus />} onClick={() => setVendorOpen(true)}>Add vendor</Button>}
               empty={<Empty icon={<Store />} title="No vendors match" body="Try a different name, category or city." />}
             />
           </Card>
         </>
       )}
+
+      <Modal open={vendorOpen} onClose={() => setVendorOpen(false)} title="Add vendor" note="The vendor can be chosen for quotations and bills straight away."
+        footer={<><Button variant="soft" onClick={() => setVendorOpen(false)}>Cancel</Button><Button icon={<Plus />} onClick={addVendor}>Add vendor</Button></>}>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="Vendor name" className="sm:col-span-2"><Input autoFocus value={nv.name} onChange={e => setNv({ ...nv, name: e.target.value })} placeholder="For example, Vellore Lab Instruments" /></Field>
+          <Field label="Supplies" hint="Pick a kind of goods or service, or type a new one." className="sm:col-span-2">
+            <Combo value={nv.category} onChange={v => setNv({ ...nv, category: v })} placeholder="For example, IT equipment" newLabel="New kind of supply" options={vendorGroups.map(([c, list]) => ({ value: c, hint: `${list.length} ${list.length === 1 ? 'vendor' : 'vendors'}` }))} />
+          </Field>
+          <Field label="GSTIN"><Input value={nv.gstin} onChange={e => setNv({ ...nv, gstin: e.target.value })} placeholder="15-character GST number" /></Field>
+          <Field label="Phone"><Input value={nv.phone} onChange={e => setNv({ ...nv, phone: e.target.value })} placeholder="Office number" /></Field>
+          <Field label="City" className="sm:col-span-2"><Input value={nv.city} onChange={e => setNv({ ...nv, city: e.target.value })} placeholder="For example, Vellore" /></Field>
+        </div>
+      </Modal>
 
       {/* create or edit a requisition */}
       <Modal
@@ -277,7 +301,12 @@ export default function Purchases() {
                       <div key={i} className="grid grid-cols-[minmax(0,1fr)_160px_110px_150px_40px] items-center gap-2 [&_.field]:bg-white">
                         <Select aria-label="Vendor" value={q.vendorId} onChange={e => setQuote(i, { vendorId: e.target.value })}>
                           <option value="">Choose a vendor</option>
-                          {s.vendors.map(v => <option key={v.id} value={v.id} disabled={form.quotations.some((o, k) => k !== i && o.vendorId === v.id)}>{v.name} · {v.category}</option>)}
+                          {/* suppliers of the same goods as the other quotations come first, so a like-for-like second quote is one click */}
+                          {[...vendorGroups].sort((a, b) => +sameSupply(i).has(b[0]) - +sameSupply(i).has(a[0])).map(([category, list]) => (
+                            <optgroup key={category} label={`${category} · ${sameSupply(i).has(category) ? 'same supply' : `${list.length} ${list.length === 1 ? 'vendor' : 'vendors'}`}`}>
+                              {list.map(v => <option key={v.id} value={v.id} disabled={form.quotations.some((o, k) => k !== i && o.vendorId === v.id)}>{v.name}</option>)}
+                            </optgroup>
+                          ))}
                         </Select>
                         <div>
                           <MoneyInput value={q.amount} onChange={n => setQuote(i, { amount: n })} />

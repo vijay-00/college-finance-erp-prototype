@@ -1,6 +1,7 @@
 // The design-10 component kit. Rules: tinted or white blocks on the #F4F3F8 ground, big radii,
 // NO borders and NO shadows on cards, Outfit for headings and figures, DM Sans for text.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Children, Fragment, isValidElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, CornerUpLeft, Paperclip, Search, X } from 'lucide-react';
 import { create } from 'zustand';
@@ -118,7 +119,110 @@ export function Field({ label, hint, children, className }: { label: string; hin
 }
 export const Input = (p: React.InputHTMLAttributes<HTMLInputElement>) => <input {...p} className={cx('field', p.className)} />;
 export const Textarea = (p: React.TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea rows={3} {...p} className={cx('field resize-none', p.className)} />;
-export const Select = (p: React.SelectHTMLAttributes<HTMLSelectElement>) => <select {...p} className={cx('field appearance-none bg-[url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2716%27 height=%2716%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%2355536B%27 stroke-width=%272%27%3E%3Cpath d=%27m6 9 6 6 6-6%27/%3E%3C/svg%3E")] bg-[length:16px] bg-[right_14px_center] bg-no-repeat pr-10', p.className)} />;
+interface SelectOption { value: string; label: ReactNode; text: string; disabled?: boolean; group?: string }
+const textOf = (n: ReactNode): string =>
+  n == null || typeof n === 'boolean' ? '' : typeof n === 'string' || typeof n === 'number' ? String(n)
+    : Array.isArray(n) ? n.map(textOf).join('') : isValidElement(n) ? textOf((n.props as { children?: ReactNode }).children) : '';
+/** Reads <option> and <optgroup> children, so pages keep writing a dropdown the familiar way. */
+function readOptions(children: ReactNode, group?: string, out: SelectOption[] = []): SelectOption[] {
+  Children.forEach(children, child => {
+    if (!isValidElement(child)) return;
+    const p = child.props as { children?: ReactNode; value?: string | number; label?: string; disabled?: boolean };
+    if (child.type === Fragment) readOptions(p.children, group, out);
+    else if (child.type === 'optgroup') readOptions(p.children, p.label, out);
+    else if (child.type === 'option') out.push({ value: String(p.value ?? textOf(p.children)), label: p.children, text: textOf(p.children), disabled: p.disabled, group });
+  });
+  return out;
+}
+/**
+ * The app's dropdown. Same shape as a native select (value, onChange with e.target.value, <option> children),
+ * but the list is drawn in the app's own style: rounded, with the chosen row ticked, groups, greyed-out rows,
+ * arrow keys, type-to-jump, and it opens upwards when there is no room below.
+ */
+export function Select({ value, onChange, children, disabled, className, ...rest }: React.SelectHTMLAttributes<HTMLSelectElement>) {
+  const opts = readOptions(children);
+  const selectedIndex = opts.findIndex(o => o.value === String(value ?? ''));
+  const current = opts[selectedIndex] ?? opts[0];
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [pos, setPos] = useState<{ left: number; width: number; top?: number; bottom?: number; maxH: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+
+  const show = () => {
+    if (disabled || !btn.current) return;
+    const r = btn.current.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom - 14, above = r.top - 14;
+    const want = Math.min(328, opts.length * 44 + 14);
+    const up = below < Math.min(want, 200) && above > below;
+    const width = Math.min(Math.max(r.width, 220), window.innerWidth - 16);
+    setPos({ left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)), width, maxH: Math.max(132, Math.min(328, up ? above : below)), ...(up ? { bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }) });
+    setActive(selectedIndex >= 0 ? selectedIndex : opts.findIndex(o => !o.disabled));
+    setOpen(true);
+  };
+  useEffect(() => {
+    if (!open) return;
+    const inside = (t: EventTarget | null) => !!t && (btn.current?.contains(t as Node) || list.current?.contains(t as Node));
+    const down = (e: MouseEvent) => { if (!inside(e.target)) setOpen(false); };
+    const scrolled = (e: Event) => { if (!list.current?.contains(e.target as Node)) setOpen(false); };
+    const resized = () => setOpen(false);
+    document.addEventListener('mousedown', down);
+    window.addEventListener('scroll', scrolled, true);
+    window.addEventListener('resize', resized);
+    return () => { document.removeEventListener('mousedown', down); window.removeEventListener('scroll', scrolled, true); window.removeEventListener('resize', resized); };
+  }, [open]);
+  useEffect(() => { if (open && active >= 0) list.current?.querySelector<HTMLElement>(`[data-i="${active}"]`)?.scrollIntoView({ block: 'nearest' }); }, [open, active]);
+
+  const choose = (o?: SelectOption) => {
+    if (!o || o.disabled) return;
+    setOpen(false);
+    btn.current?.focus();
+    if (o.value !== String(value ?? '')) onChange?.({ target: { value: o.value }, currentTarget: { value: o.value } } as unknown as React.ChangeEvent<HTMLSelectElement>);
+  };
+  const step = (from: number, dir: 1 | -1) => { for (let i = from + dir; i >= 0 && i < opts.length; i += dir) if (!opts[i].disabled) return i; return from; };
+  const onKey = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!open) show(); else setActive(a => step(a, e.key === 'ArrowDown' ? 1 : -1)); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (open) choose(opts[active]); else show(); }
+    else if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false); }
+    else if (e.key === 'Tab') setOpen(false);
+    else if (e.key === 'Home' && open) { e.preventDefault(); setActive(step(-1, 1)); }
+    else if (e.key === 'End' && open) { e.preventDefault(); setActive(step(opts.length, -1)); }
+    else if (e.key.length === 1 && /\S/.test(e.key)) {
+      const i = opts.findIndex((o, k) => !o.disabled && k !== active && o.text.toLowerCase().startsWith(e.key.toLowerCase()));
+      if (i >= 0) { if (!open) show(); setActive(i); }
+    }
+  };
+  return (
+    <>
+      <button ref={btn} type="button" role="combobox" aria-haspopup="listbox" aria-expanded={open} aria-label={rest['aria-label']} id={rest.id} title={rest.title} disabled={disabled}
+        onClick={() => (open ? setOpen(false) : show())} onKeyDown={onKey}
+        className={cx('field flex items-center gap-2 text-left disabled:cursor-not-allowed disabled:opacity-60', open && '!bg-white ring-2 ring-brand', className)}>
+        <span className={cx('min-w-0 flex-1 truncate', (!current || current.value === '') && 'text-mute')}>{current ? current.label : '\u00a0'}</span>
+        <ChevronDown className={cx('h-4 w-4 flex-none text-body transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && pos && createPortal(
+        <ul ref={list} role="listbox" style={{ position: 'fixed', left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxH }}
+          className="scroll-thin z-[80] overflow-y-auto rounded-2xl bg-white p-1.5 font-sans text-ink shadow-[0_18px_44px_-22px_rgba(23,22,42,.5)] ring-1 ring-line">
+          {opts.length === 0 && <li className="px-3 py-2.5 text-[13.5px] text-body">Nothing to choose from yet.</li>}
+          {opts.map((o, i) => {
+            const selected = i === selectedIndex;
+            return (
+              <Fragment key={o.value + i}>
+                {o.group && o.group !== opts[i - 1]?.group && <li role="presentation" className="px-3 pb-1 pt-2.5 text-[11px] font-bold uppercase tracking-[.1em] text-mute">{o.group}</li>}
+                <li data-i={i} role="option" aria-selected={selected} aria-disabled={o.disabled || undefined}
+                  onMouseEnter={() => { if (!o.disabled) setActive(i); }} onMouseDown={e => { e.preventDefault(); choose(o); }}
+                  className={cx('flex items-center gap-2 rounded-xl px-3 py-2.5 text-[14px]', o.disabled ? 'cursor-not-allowed text-mute' : 'cursor-pointer', i === active && !o.disabled && 'bg-brand-tint', selected && 'font-semibold text-brand')}>
+                  <span className="min-w-0 flex-1 truncate">{o.label}</span>
+                  {selected && <Check className="h-4 w-4 flex-none" />}
+                </li>
+              </Fragment>
+            );
+          })}
+        </ul>, document.body)}
+    </>
+  );
+}
+
 export interface ComboOption { value: string; hint?: string }
 /**
  * Text field with a pick-list: type anything, or choose one of the options. The list filters as you type,
@@ -155,7 +259,7 @@ export function Combo({ value, onChange, options, placeholder, newLabel = 'Use a
         <ChevronDown className={cx('h-4 w-4 transition-transform', open && 'rotate-180')} />
       </button>
       {open && (
-        <ul role="listbox" className="scroll-thin absolute left-0 top-[calc(100%+6px)] z-30 max-h-[264px] w-[380px] min-w-full max-w-[86vw] overflow-y-auto rounded-2xl bg-white p-1.5 ring-1 ring-line">
+        <ul role="listbox" className="scroll-thin absolute left-0 top-[calc(100%+6px)] z-30 max-h-[264px] w-[380px] min-w-full max-w-[86vw] overflow-y-auto rounded-2xl bg-white p-1.5 shadow-[0_18px_44px_-22px_rgba(23,22,42,.5)] ring-1 ring-line">
           {shown.map((o, i) => {
             const selected = o.value.toLowerCase() === q;
             return (
