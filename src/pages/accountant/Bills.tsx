@@ -9,7 +9,7 @@ import { BANK_LABEL, FUND_LABEL } from '../../lib/seed';
 import { headName, headRow, type HeadRow } from '../../lib/selectors';
 import { downloadCsv, fmtDate, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
-import { Button, Card, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, MoneyInput, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
+import { Button, Card, Combo, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, MoneyInput, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
 
 type TabId = 'all' | 'draft' | 'verification' | 'principal' | 'approved' | 'paid' | 'returned' | 'rejected';
 const TABS: { id: TabId; label: string; status?: BillStatus }[] = [
@@ -27,6 +27,11 @@ const PAYMENT_ACCOUNT = `${FUND_LABEL.COLLEGE} · ${BANK_LABEL.COLLEGE}`;
 
 const blank = (today: string): BillInput => ({ date: today, headId: '', subhead: '', vendor: '', invoiceNo: '', description: '', amount: 0, tax: 0, document: undefined, remarks: '' });
 const editable = (b: Bill) => b.status === 'Draft' || b.status === 'Returned';
+/** GST slabs a bill can carry. The requested amount includes the tax, so tax = amount × rate ÷ (100 + rate). */
+const GST_RATES = [0, 5, 12, 18, 28];
+const taxOf = (amount: number, rate: number) => Math.round((amount * rate) / (100 + rate));
+/** The slab a saved bill was most likely raised at, so reopening it does not change its tax. */
+const rateOf = (amount: number, tax: number) => (amount > 0 ? GST_RATES.reduce((best, r) => (Math.abs(taxOf(amount, r) - tax) < Math.abs(taxOf(amount, best) - tax) ? r : best), 18) : 18);
 /** The remarks of the desk that last sent the bill back or turned it down. */
 const lastSetback = (b: Bill): HistoryEvent | undefined => [...b.history].reverse().find(h => /Returned|Rejected/.test(h.action));
 const sumOf = (list: Bill[]) => list.reduce((a, b) => a + b.amount, 0);
@@ -142,11 +147,16 @@ export default function Bills() {
   const chosen = heads.find(x => x.head.id === form.headId) ?? null;
 
   const set = <K extends keyof BillInput>(k: K, v: BillInput[K]) => setForm(f => ({ ...f, [k]: v }));
+  const [gst, setGst] = useState(18);
+  // Tax is never typed: it follows the amount and the GST rate.
+  const setAmount = (n: number) => setForm(f => ({ ...f, amount: n, tax: taxOf(n, gst) }));
+  const changeGst = (r: number) => { setGst(r); setForm(f => ({ ...f, tax: taxOf(f.amount, r) })); };
   const setTab = (id: TabId) => setParams(id === 'all' ? {} : { tab: id }, { replace: true });
-  const openNew = () => { setEditId(null); setForm(blank(s.today)); setFormOpen(true); };
+  const openNew = () => { setEditId(null); setGst(18); setForm(blank(s.today)); setFormOpen(true); };
   const openEdit = (b: Bill) => {
     setDetailId(null);
     setEditId(b.id);
+    setGst(rateOf(b.amount, b.tax));
     setForm({ date: b.date, headId: b.headId, subhead: b.subhead, vendor: b.vendor, invoiceNo: b.invoiceNo, description: b.description, amount: b.amount, tax: b.tax, document: b.document, remarks: b.remarks });
     setFormOpen(true);
   };
@@ -322,8 +332,7 @@ export default function Bills() {
                 </Select>
               </Field>
               <Field label="Vendor name">
-                <Input list="bill-vendors" value={form.vendor} onChange={e => set('vendor', e.target.value)} placeholder="Type or pick from the directory" />
-                <datalist id="bill-vendors">{s.vendors.map(v => <option key={v.id} value={v.name} />)}</datalist>
+                <Combo value={form.vendor} onChange={v => set('vendor', v)} placeholder="Type a name or pick one" newLabel="New vendor, used as typed" options={s.vendors.map(v => ({ value: v.name, hint: v.category }))} />
               </Field>
               <Field label="Invoice number">
                 <Input value={form.invoiceNo} onChange={e => set('invoiceNo', e.target.value)} placeholder="As printed on the vendor invoice" />
@@ -331,12 +340,18 @@ export default function Bills() {
               <Field label="Description" className="sm:col-span-2">
                 <Textarea rows={2} value={form.description} onChange={e => set('description', e.target.value)} placeholder="What the bill is for" />
               </Field>
-              <Field label="Requested amount" hint="Total payable to the vendor.">
-                <MoneyInput value={form.amount} onChange={n => set('amount', n)} />
+              <Field label="Requested amount" hint="Total payable to the vendor, tax included.">
+                <MoneyInput value={form.amount} onChange={setAmount} />
               </Field>
-              <Field label="Tax amount" hint="GST included in the requested amount.">
-                <MoneyInput value={form.tax} onChange={n => set('tax', n)} />
-              </Field>
+              <Labelled label="Tax amount">
+                <div className="flex gap-2">
+                  <Select aria-label="GST rate" className="!w-[112px] flex-none" value={gst} onChange={e => changeGst(Number(e.target.value))}>
+                    {GST_RATES.map(r => <option key={r} value={r}>{r === 0 ? 'No GST' : `GST ${r}%`}</option>)}
+                  </Select>
+                  <div aria-live="polite" className="num flex min-w-0 flex-1 items-center rounded-2xl bg-brand-tint px-4 text-[14.5px] font-semibold text-ink">{inr(form.tax)}</div>
+                </div>
+                <span className="mt-1 block text-xs text-mute">{gst === 0 ? 'No tax on this bill.' : `Worked out for you: GST at ${gst}% inside the requested amount.`}</span>
+              </Labelled>
               <Labelled label="Supporting document" className="sm:col-span-2">
                 <FilePick value={form.document} onChange={name => set('document', name)} label="Attach the invoice or bill copy" />
               </Labelled>

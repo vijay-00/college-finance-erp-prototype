@@ -8,6 +8,7 @@ import { fmtDate, inr, inrShort } from '../../lib/format';
 import { ROLE_PERSON } from '../../lib/types';
 import { Button, Card, CardTitle, Empty, HEX, SectionTitle, Stat, StatusPill, cx } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
+import { FundsThisYear } from '../../components/FundsWidget';
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
@@ -98,6 +99,8 @@ export default function Dashboard() {
         <Stat className="md:col-span-2 xl:col-span-1" tone="sky" icon={<BadgeCheck />} label="Approved budget" value={inr(m.approved)} sub={`${m.approvedCount} approved`} />
         <Stat className="col-span-2 md:col-span-2 xl:col-span-1" tone={m.available < 0 ? 'rose' : 'leaf'} icon={<Wallet />} label="Available budget" value={inr(m.available)} sub="Approved less paid and committed" />
       </div>
+
+      <FundsThisYear />
 
       <SectionTitle title="Waiting at your desk" note={waitingTotal ? `${waitingTotal} ${waitingTotal === 1 ? 'item needs' : 'items need'} your attention` : 'Your desk is clear'} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">

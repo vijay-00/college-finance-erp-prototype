@@ -2,7 +2,7 @@
 // NO borders and NO shadows on cards, Outfit for headings and figures, DM Sans for text.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CornerUpLeft, Paperclip, Search, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, CornerUpLeft, Paperclip, Search, X } from 'lucide-react';
 import { create } from 'zustand';
 import type { HistoryEvent, Res } from './lib/types';
 import { ROLE_LABEL } from './lib/types';
@@ -119,6 +119,66 @@ export function Field({ label, hint, children, className }: { label: string; hin
 export const Input = (p: React.InputHTMLAttributes<HTMLInputElement>) => <input {...p} className={cx('field', p.className)} />;
 export const Textarea = (p: React.TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea rows={3} {...p} className={cx('field resize-none', p.className)} />;
 export const Select = (p: React.SelectHTMLAttributes<HTMLSelectElement>) => <select {...p} className={cx('field appearance-none bg-[url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2716%27 height=%2716%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%2355536B%27 stroke-width=%272%27%3E%3Cpath d=%27m6 9 6 6 6-6%27/%3E%3C/svg%3E")] bg-[length:16px] bg-[right_14px_center] bg-no-repeat pr-10', p.className)} />;
+export interface ComboOption { value: string; hint?: string }
+/**
+ * Text field with a pick-list: type anything, or choose one of the options. The list filters as you type,
+ * works with the arrow keys and Enter, and closes on Escape or a click outside.
+ */
+export function Combo({ value, onChange, options, placeholder, newLabel = 'Use as typed' }: { value: string; onChange: (v: string) => void; options: ComboOption[]; placeholder?: string; newLabel?: string }) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const ref = useRef<HTMLDivElement>(null);
+  const q = value.trim().toLowerCase();
+  const exact = options.some(o => o.value.toLowerCase() === q);
+  // Once a listed value is chosen, show the whole list again so it can be changed with one click.
+  const shown = !q || exact ? options : options.filter(o => o.value.toLowerCase().includes(q));
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  const pick = (v: string) => { onChange(v); setOpen(false); };
+  const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) setOpen(true); else setActive(a => Math.min(shown.length - 1, a + 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(0, a - 1)); }
+    else if (e.key === 'Enter' && open && shown[active]) { e.preventDefault(); pick(shown[active].value); }
+    else if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false); }
+    else if (e.key === 'Tab') setOpen(false);
+  };
+  return (
+    <div ref={ref} className="relative">
+      <input className="field pr-11" role="combobox" aria-expanded={open} aria-autocomplete="list" autoComplete="off" value={value} placeholder={placeholder}
+        onChange={e => { onChange(e.target.value); setOpen(true); setActive(0); }} onFocus={() => setOpen(true)} onKeyDown={onKey} />
+      <button type="button" tabIndex={-1} aria-label={open ? 'Hide the list' : 'Show the list'} onMouseDown={e => e.preventDefault()} onClick={() => setOpen(o => !o)}
+        className="absolute right-1.5 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full text-body transition hover:bg-white">
+        <ChevronDown className={cx('h-4 w-4 transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <ul role="listbox" className="scroll-thin absolute left-0 top-[calc(100%+6px)] z-30 max-h-[264px] w-[380px] min-w-full max-w-[86vw] overflow-y-auto rounded-2xl bg-white p-1.5 ring-1 ring-line">
+          {shown.map((o, i) => {
+            const selected = o.value.toLowerCase() === q;
+            return (
+              <li key={o.value} role="option" aria-selected={selected} onMouseEnter={() => setActive(i)} onMouseDown={e => { e.preventDefault(); pick(o.value); }}
+                className={cx('flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-[14px]', i === active ? 'bg-brand-tint' : 'bg-white', selected && 'font-semibold text-brand')}>
+                <span className="min-w-0 flex-1 truncate">{o.value}</span>
+                {o.hint && <span className="flex-none text-[12px] font-normal text-mute">{o.hint}</span>}
+                {selected && <Check className="h-4 w-4 flex-none" />}
+              </li>
+            );
+          })}
+          {shown.length === 0 && (
+            <li className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-[13.5px] text-body">
+              <span className="rounded-full bg-amber-tint px-2 py-0.5 text-[11.5px] font-bold text-amber-deep">New</span>
+              <span className="min-w-0 truncate">{newLabel}: <b className="font-semibold text-ink">{value.trim()}</b></span>
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** Rupee amount input. Emits a number (0 when empty). */
 export function MoneyInput({ value, onChange, placeholder }: { value: number; onChange: (n: number) => void; placeholder?: string }) {
   return (
