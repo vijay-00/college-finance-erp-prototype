@@ -11,9 +11,9 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const waitingLabel = (days: number) => (days <= 0 ? 'Came in today' : days === 1 ? 'Waiting 1 day' : `Waiting ${days} days`);
 const actionTone = (action: string) => (/^Verified/.test(action) ? 'sky' : 'rose') as 'sky' | 'rose';
 const DONE: Record<Decision, string> = {
-  approve: 'Bill verified and sent to the Principal',
-  return: 'Bill returned to the Accountant for correction',
-  reject: 'Bill rejected',
+  approve: 'Payment verified and sent to the Principal',
+  return: 'Payment returned to the Accountant for correction',
+  reject: 'Payment rejected',
 };
 
 interface Handled { bill: Bill; last: HistoryEvent }
@@ -43,14 +43,14 @@ function BillBody({ bill, onDone }: { bill: Bill; onDone: () => void }) {
     { id: 'head', title: 'Correct budget head', detail: `The expense belongs under ${row.name}${bill.subhead ? ` · ${bill.subhead}` : ''}.` },
     { id: 'amount', title: 'Amount accuracy', detail: `${inr(bill.amount)} agrees with the vendor invoice${bill.tax ? `, tax of ${inr(bill.tax)} included` : ''}.` },
     { id: 'description', title: 'Description', detail: 'The description says clearly what was bought or what work was done.' },
-    { id: 'documents', title: 'Supporting documents', detail: bill.document ? `${bill.document} is attached and matches the bill.` : 'No document is attached to this bill.' },
-    { id: 'budget', title: 'Budget availability', detail: `${inr(row.available)} is available under ${row.name}; this bill needs ${inr(bill.amount)}.` },
+    { id: 'documents', title: 'Supporting documents', detail: bill.document ? `${bill.document} is attached and matches the payment.` : 'No document is attached to this payment.' },
+    { id: 'budget', title: 'Budget availability', detail: `${inr(row.available)} is available under ${row.name}; this payment needs ${inr(bill.amount)}.` },
   ];
   const ticked = checklist.filter(c => ticks[c.id]).length;
   const all = ticked === checklist.length;
 
   const decide = (decision: Decision) => {
-    if (decision === 'approve' && !all) { toast('Tick all five checks before forwarding the bill.', 'error'); return; }
+    if (decision === 'approve' && !all) { toast('Tick all five checks before forwarding the payment.', 'error'); return; }
     if (report(s.verifyBill(bill.id, decision, remarks), DONE[decision])) onDone();
   };
 
@@ -67,8 +67,8 @@ function BillBody({ bill, onDone }: { bill: Bill; onDone: () => void }) {
             <div className="ml-auto"><StatusPill status={bill.status} /></div>
           </div>
           <KeyValue items={[
-            ['Bill number', <span className="num">{bill.billNo}</span>],
-            ['Bill date', fmtDate(bill.date)],
+            ['Payment number', <span className="num">{bill.billNo}</span>],
+            ['Payment date', fmtDate(bill.date)],
             ['Budget head', `${row.code} · ${row.name}`],
             ['Subhead', bill.subhead || '—'],
             ['Vendor', bill.vendor],
@@ -82,7 +82,7 @@ function BillBody({ bill, onDone }: { bill: Bill; onDone: () => void }) {
             <div className="text-xs font-semibold text-mute">Supporting document</div>
             <div className={cx('mt-1 flex items-center gap-3 rounded-2xl px-4 py-3 text-[14px]', bill.document ? 'bg-ground' : 'bg-rose-tint text-rose-deep')}>
               <Paperclip className="h-4 w-4 flex-none" />
-              <span className="truncate font-medium">{bill.document ?? 'Nothing attached. Return the bill if a document is required.'}</span>
+              <span className="truncate font-medium">{bill.document ?? 'Nothing attached. Return the payment if a document is required.'}</span>
             </div>
           </div>
           <div>
@@ -96,12 +96,12 @@ function BillBody({ bill, onDone }: { bill: Bill; onDone: () => void }) {
             <div className="mb-1 font-display text-[16px] font-semibold">Budget for {row.name}</div>
             <BudgetLine label="Allocated" value={inr(row.allocated)} />
             <BudgetLine label="Paid" value={inr(row.paid)} />
-            <BudgetLine label={committedNow ? 'Committed by other bills' : 'Committed'} value={inr(row.committed)} />
+            <BudgetLine label={committedNow ? 'Committed by other payments' : 'Committed'} value={inr(row.committed)} />
             <BudgetLine label="Available" value={inr(row.available)} strong />
             {committedNow && <>
               <div className="my-1 h-0.5 rounded-full bg-white/70" />
-              <BudgetLine label="This bill" value={inr(bill.amount)} />
-              <BudgetLine label="Left after this bill" value={inr(after)} strong tone={after < 0 ? 'rose' : 'leaf'} />
+              <BudgetLine label="This payment" value={inr(bill.amount)} />
+              <BudgetLine label="Left after this payment" value={inr(after)} strong tone={after < 0 ? 'rose' : 'leaf'} />
             </>}
           </div>
           {short && (
@@ -146,7 +146,7 @@ function BillBody({ bill, onDone }: { bill: Bill; onDone: () => void }) {
               <Textarea className="!bg-white" value={remarks} onChange={e => setRemarks(e.target.value)} placeholder="What did you check, or what should the Accountant correct?" />
             </Field>
             <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-              {!all && <span className="mr-auto text-[13px] text-body">Tick all five checks to forward the bill.</span>}
+              {!all && <span className="mr-auto text-[13px] text-body">Tick all five checks to forward the payment.</span>}
               <Button variant="danger" icon={<X />} onClick={() => decide('reject')}>Reject</Button>
               <Button variant="warn" icon={<CornerUpLeft />} onClick={() => decide('return')}>Return for correction</Button>
               <Button variant="success" icon={<Check />} disabled={!all} onClick={() => decide('approve')}>Verify and forward to Principal</Button>
@@ -183,7 +183,7 @@ export default function BillVerification() {
   const openPending = open?.status === 'Pending Verification';
 
   const columns: Column<Handled>[] = [
-    { key: 'no', header: 'Bill no', render: h => <span className="num font-semibold">{h.bill.billNo}</span>, sort: h => h.bill.billNo },
+    { key: 'no', header: 'Payment no', render: h => <span className="num font-semibold">{h.bill.billNo}</span>, sort: h => h.bill.billNo },
     { key: 'vendor', header: 'Vendor', render: h => <div className="max-w-[240px]"><div className="truncate font-medium">{h.bill.vendor}</div><div className="truncate text-[12.5px] text-body">{h.bill.description}</div></div>, sort: h => h.bill.vendor },
     { key: 'head', header: 'Budget head', render: h => <span className="text-body">{headName(s, h.bill.headId)}</span>, sort: h => headName(s, h.bill.headId) },
     { key: 'amount', header: 'Amount', align: 'right', render: h => <span className="font-semibold">{inr(h.bill.amount)}</span>, sort: h => h.bill.amount },
@@ -194,7 +194,7 @@ export default function BillVerification() {
 
   return (
     <div>
-      <PageHeader title="Bill verification" subtitle="First-level check of every bill the Accountant raises, before it goes to the Principal." />
+      <PageHeader title="Payment verification" subtitle="First-level check of every payment the Accountant raises, before it goes to the Principal." />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat tone="amber" solid={m.queue.length > 0} icon={<Hourglass />} label="Awaiting verification" value={m.queue.length} sub={m.queue.length ? `${m.queue.length === 1 ? 'bill' : 'bills'} at your desk` : 'Your queue is clear'} />
@@ -206,7 +206,7 @@ export default function BillVerification() {
       <SectionTitle title="Waiting for you" note={m.queue.length ? 'Oldest first' : undefined} />
       {m.queue.length === 0 ? (
         <Card>
-          <Empty icon={<FileCheck2 />} title="No bills to verify" body="When the Accountant submits a bill it appears here. You will also get a notification." />
+          <Empty icon={<FileCheck2 />} title="No payments to verify" body="When the Accountant submits a payment it appears here. You will also get a notification." />
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -241,20 +241,20 @@ export default function BillVerification() {
       )}
 
       <Card className="mt-4">
-        <CardTitle title="Recently handled" note="Bills this desk verified, returned or rejected. Select a row for the full verification history." />
+        <CardTitle title="Recently handled" note="Payments this desk verified, returned or rejected. Select a row for the full verification history." />
         <DataTable<Handled>
           rows={m.handled}
           columns={columns}
           rowKey={h => h.bill.id}
           search={h => `${h.bill.billNo} ${h.bill.vendor} ${h.bill.description} ${headName(s, h.bill.headId)} ${h.last.action} ${h.bill.status}`}
-          placeholder="Search bill, vendor or head"
+          placeholder="Search payment, vendor or head"
           onRowClick={h => setOpenId(h.bill.id)}
-          empty={<Empty title="Nothing handled yet" body="Bills you verify, return or reject are listed here with their history." />}
+          empty={<Empty title="Nothing handled yet" body="Payments you verify, return or reject are listed here with their history." />}
         />
       </Card>
 
       <Modal open={!!open} onClose={() => setOpenId(null)} wide
-        title={open ? (openPending ? `Verify bill ${open.billNo}` : `Bill ${open.billNo}`) : ''}
+        title={open ? (openPending ? `Verify payment ${open.billNo}` : `Payment ${open.billNo}`) : ''}
         note={open ? `${open.vendor} · ${headName(s, open.headId)}` : undefined}
         footer={open && !openPending ? <Button variant="soft" onClick={() => setOpenId(null)}>Close</Button> : undefined}>
         {open && <BillBody key={open.id} bill={open} onDone={() => setOpenId(null)} />}

@@ -17,7 +17,7 @@ export const NAV: Record<Role, NavGroup[]> = {
     { title: 'Money in and out', items: [
       { to: 'sanctions', label: 'Government sanction', icon: Landmark, count: s => s.sanctions.filter(x => x.status === 'Draft').length },
       { to: 'budget', label: 'Budget overview', icon: PieChart },
-      { to: 'bills', label: 'Bill management', icon: FileText, count: s => s.bills.filter(b => b.status === 'Returned' || b.status === 'Draft').length },
+      { to: 'bills', label: 'Payment management', icon: FileText, count: s => s.bills.filter(b => b.status === 'Returned' || b.status === 'Draft').length },
       { to: 'payments', label: 'Payments', icon: BadgeIndianRupee, count: s => s.bills.filter(b => b.status === 'Approved').length },
     ] },
     { title: 'Procurement', items: [
@@ -42,7 +42,7 @@ export const NAV: Record<Role, NavGroup[]> = {
       { to: 'budgets', label: 'Budget management', icon: PieChart, count: s => s.budgets.filter(b => b.status === 'Draft' || b.status === 'Returned').length },
     ] },
     { title: 'Verification', items: [
-      { to: 'bills', label: 'Bill verification', icon: FileCheck2, count: s => s.bills.filter(b => b.status === 'Pending Verification').length },
+      { to: 'bills', label: 'Payment verification', icon: FileCheck2, count: s => s.bills.filter(b => b.status === 'Pending Verification').length },
       { to: 'purchases', label: 'Purchase verification', icon: ShoppingCart, count: s => s.purchases.filter(p => p.status === 'Pending Verification').length },
       { to: 'tenders', label: 'Tender review', icon: Gavel, count: s => s.tenders.filter(t => t.status === 'Pending Verification').length },
       { to: 'history', label: 'Approval history', icon: History },

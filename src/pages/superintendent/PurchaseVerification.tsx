@@ -69,7 +69,7 @@ function PurchaseBody({ purchase: p, onDone }: { purchase: Purchase; onDone: () 
             <div className="mb-1 font-display text-[16px] font-semibold">Budget for {row.name}</div>
             <BudgetLine label="Allocated" value={inr(row.allocated)} />
             <BudgetLine label="Paid" value={inr(row.paid)} />
-            <BudgetLine label="Committed to bills" value={inr(row.committed)} />
+            <BudgetLine label="Committed to payments" value={inr(row.committed)} />
             <BudgetLine label="Available" value={inr(row.available)} strong />
             <div className="my-1 h-0.5 rounded-full bg-white/70" />
             <BudgetLine label={recommended ? 'Recommended quotation' : 'Estimated value'} value={inr(quote)} />

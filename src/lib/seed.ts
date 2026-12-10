@@ -20,9 +20,24 @@ export const BANK_LABEL: Record<Fund, string> = { COLLEGE: 'Government funds', H
 export const FUND_LABEL: Record<Fund, string> = { COLLEGE: 'College account', HOSTEL: 'Hostel account' };
 export const expenseAccount = (headCode: string) => '5' + headCode;
 
+/** Receipt heads every demo starts with. The desks add their own on the Receipts page. */
+export const RECEIPT_HEADS: { id: string; fund: Fund; name: string; kind: 'grant' | 'fees' | 'other'; account: string }[] = [
+  { id: 'RH-GRANT', fund: 'COLLEGE', name: 'Government grant', kind: 'grant', account: ACC.SANCTION },
+  { id: 'RH-INT-C', fund: 'COLLEGE', name: 'Bank interest', kind: 'other', account: ACC.BANK_INTEREST },
+  { id: 'RH-FEES', fund: 'HOSTEL', name: 'Hostel fees', kind: 'fees', account: ACC.HOSTEL_FEES },
+  { id: 'RH-INT-H', fund: 'HOSTEL', name: 'Bank interest', kind: 'other', account: ACC.BANK_INTEREST },
+];
+export const GRANT_HEAD = 'RH-GRANT';
+export const HOSTEL_FEES_HEAD = 'RH-FEES';
+/** Names offered when a desk adds a receipt head. They can also type their own. */
+export const RECEIPT_HEAD_SUGGESTIONS: Record<Fund, string[]> = {
+  COLLEGE: ['Tuition fees', 'Examination fees', 'Other government grants', 'Donations', 'Rent and lease', 'Sale of scrap', 'Miscellaneous receipts'],
+  HOSTEL: ['Mess charges', 'Caution deposit', 'Guest charges', 'Fines', 'Miscellaneous receipts'],
+};
+
 export const SCENARIOS: { id: ScenarioId; label: string; note: string; today: string }[] = [
   { id: 'fresh', label: 'Fresh start', note: 'Opening balances and the first government sanction only. Everything else is zero until a desk does it.', today: '2026-04-06' },
-  { id: 'loaded', label: 'Loaded mid-year', note: 'A busy college in December: three sanctions received, bills at every stage, hostel collections and expenses.', today: '2026-12-07' },
+  { id: 'loaded', label: 'Loaded mid-year', note: 'A busy college in December: three sanctions received, payments at every stage, hostel collections and expenses.', today: '2026-12-07' },
   { id: 'hostel', label: 'Hostel ₹800 / ₹300 example', note: 'One student has paid ₹800 and the Warden has submitted a ₹300 food expense for approval.', today: '2026-04-06' },
 ];
 
@@ -91,7 +106,7 @@ const DEPTS = ['Civil', 'Mechanical', 'EEE', 'ECE', 'CSE'];
 class Builder {
   d: Data = {
     fy: '2026-27', heads: [], sanctions: [], budgets: [], bills: [], vendors: [], purchases: [], tenders: [], students: [],
-    collections: [], expenses: [], journals: [], bankLines: [], documents: [], notifications: [], audit: [], seq: 0,
+    collections: [], receiptHeads: RECEIPT_HEADS.map(h => ({ ...h })), receipts: [], expenses: [], journals: [], bankLines: [], documents: [], notifications: [], audit: [], seq: 0,
   };
   private counters: Record<string, number> = {};
   id(prefix: string) { return `${prefix}-${++this.d.seq}`; }
@@ -142,33 +157,33 @@ function base(b: Builder, hostelOpening: number) {
 
 function paidBill(b: Builder, date: string, headCode: string, subhead: string, vendor: string, description: string, amount: number) {
   const id = b.id('B');
-  const billNo = b.num('TPG/B/26-27/');
+  const billNo = b.num('TPG/P/26-27/');
   const history: HistoryEvent[] = [];
   const bill: Bill = {
     id, billNo, date, fy: '2026-27', headId: 'H' + headCode, subhead, vendor, invoiceNo: `INV-${1000 + b.d.bills.length * 7}`, description,
     amount, tax: Math.round(amount * 0.18 / 1.18), document: `${billNo.replace(/\//g, '-')}.pdf`, remarks: '', status: 'Paid', history,
   };
-  b.ev('Bill', id, history, date, 'ACCOUNTANT', 'Created and submitted for verification');
-  b.ev('Bill', id, history, addDays(date, 1), 'SUPERINTENDENT', 'Verified and forwarded to Principal', 'Head, amount and documents checked.');
-  b.ev('Bill', id, history, addDays(date, 3), 'PRINCIPAL', 'Approved');
+  b.ev('Payment', id, history, date, 'ACCOUNTANT', 'Created and submitted for verification');
+  b.ev('Payment', id, history, addDays(date, 1), 'SUPERINTENDENT', 'Verified and forwarded to Principal', 'Head, amount and documents checked.');
+  b.ev('Payment', id, history, addDays(date, 3), 'PRINCIPAL', 'Approved');
   const payDate = addDays(date, 5);
-  const j = b.journal(payDate, 'Payment', 'COLLEGE', `${billNo} · ${vendor} · ${description}`, 'Bill', id, [
+  const j = b.journal(payDate, 'Payment', 'COLLEGE', `${billNo} · ${vendor} · ${description}`, 'Payment', id, [
     { account: expenseAccount(headCode), debit: amount, credit: 0 }, { account: ACC.COLLEGE_BANK, debit: 0, credit: amount },
   ]);
   bill.payment = { date: payDate, mode: 'NEFT', ref: `NEFT${payDate.replace(/-/g, '').slice(2)}${String(b.d.bills.length).padStart(3, '0')}`, voucherNo: j.voucherNo };
-  b.ev('Bill', id, history, payDate, 'ACCOUNTANT', 'Payment processed and posted', `Voucher ${j.voucherNo}`);
+  b.ev('Payment', id, history, payDate, 'ACCOUNTANT', 'Payment processed and posted', `Voucher ${j.voucherNo}`);
   b.d.bills.push(bill);
 }
 
 function pipelineBill(b: Builder, date: string, headCode: string, subhead: string, vendor: string, description: string, amount: number, status: BillStatus, remarks = '') {
   const id = b.id('B');
-  const billNo = b.num('TPG/B/26-27/');
+  const billNo = b.num('TPG/P/26-27/');
   const history: HistoryEvent[] = [];
-  b.ev('Bill', id, history, date, 'ACCOUNTANT', status === 'Draft' ? 'Draft saved' : 'Created and submitted for verification');
-  if (status === 'Pending Principal Approval' || status === 'Approved') b.ev('Bill', id, history, addDays(date, 1), 'SUPERINTENDENT', 'Verified and forwarded to Principal', 'Checked against budget head and invoice.');
-  if (status === 'Approved') b.ev('Bill', id, history, addDays(date, 2), 'PRINCIPAL', 'Approved');
-  if (status === 'Returned') b.ev('Bill', id, history, addDays(date, 1), 'SUPERINTENDENT', 'Returned for correction', remarks);
-  if (status === 'Rejected') b.ev('Bill', id, history, addDays(date, 2), 'PRINCIPAL', 'Rejected', remarks);
+  b.ev('Payment', id, history, date, 'ACCOUNTANT', status === 'Draft' ? 'Draft saved' : 'Created and submitted for verification');
+  if (status === 'Pending Principal Approval' || status === 'Approved') b.ev('Payment', id, history, addDays(date, 1), 'SUPERINTENDENT', 'Verified and forwarded to Principal', 'Checked against budget head and invoice.');
+  if (status === 'Approved') b.ev('Payment', id, history, addDays(date, 2), 'PRINCIPAL', 'Approved');
+  if (status === 'Returned') b.ev('Payment', id, history, addDays(date, 1), 'SUPERINTENDENT', 'Returned for correction', remarks);
+  if (status === 'Rejected') b.ev('Payment', id, history, addDays(date, 2), 'PRINCIPAL', 'Rejected', remarks);
   b.d.bills.push({
     id, billNo, date, fy: '2026-27', headId: 'H' + headCode, subhead, vendor, invoiceNo: `INV-${1000 + b.d.bills.length * 7}`, description,
     amount, tax: Math.round(amount * 0.18 / 1.18), document: status === 'Draft' ? undefined : `${billNo.replace(/\//g, '-')}.pdf`, remarks: '', status, history,
@@ -235,7 +250,7 @@ function loaded(b: Builder) {
     ['2026-10-20', '008', 'Printing', 'Vaigai Printers', 'Registers and forms printing', 38000],
   ];
   monthStart.forEach((m, i) => {
-    oneOff.push([`${m}-24`, '001', 'Teaching staff', 'Treasury Pay Office', `Salary bill for ${monthName[i]} 2026`, 1100000]);
+    oneOff.push([`${m}-24`, '001', 'Teaching staff', 'Treasury Pay Office', `Salary payment for ${monthName[i]} 2026`, 1100000]);
     oneOff.push([`${m}-18`, '002', 'Campus supply', 'TANGEDCO', `Electricity charges for ${monthName[i]} 2026`, 360000]);
     oneOff.push([`${m}-20`, '003', 'Metro water', 'Vellore Corporation Water Supply', `Water charges for ${monthName[i]} 2026`, 30000]);
   });
@@ -361,20 +376,20 @@ function loaded(b: Builder) {
   d.bankLines.sort((x, y) => x.date.localeCompare(y.date));
   b.doc('College-account-statement-Apr-Nov-2026.csv', 'Bank Statements', '2026-11-30', 'College account', 'ACCOUNTANT', ['ACCOUNTANT', 'PRINCIPAL']);
   b.doc('Hostel-account-statement-Apr-Nov-2026.csv', 'Bank Statements', '2026-11-30', 'Hostel account', 'ACCOUNTANT', ['ACCOUNTANT', 'PRINCIPAL', 'WARDEN']);
-  d.bills.filter(x => x.document).slice(-14).forEach(x => b.doc(x.document!, 'Bills and Invoices', x.date, x.billNo, 'ACCOUNTANT', ['ACCOUNTANT', 'SUPERINTENDENT', 'PRINCIPAL']));
-  d.expenses.slice(-8).forEach(x => b.doc(x.document!, 'Hostel Expense Bills', x.date, x.expNo, 'WARDEN', ['WARDEN', 'PRINCIPAL']));
+  d.bills.filter(x => x.document).slice(-14).forEach(x => b.doc(x.document!, 'Payments and Invoices', x.date, x.billNo, 'ACCOUNTANT', ['ACCOUNTANT', 'SUPERINTENDENT', 'PRINCIPAL']));
+  d.expenses.slice(-8).forEach(x => b.doc(x.document!, 'Hostel Expense Payments', x.date, x.expNo, 'WARDEN', ['WARDEN', 'PRINCIPAL']));
 
   // --- unread notifications waiting in each inbox ---
   b.note('2026-12-06', 'PRINCIPAL', 'Budget awaiting approval', 'Q3 revised budget was submitted by the Superintendent.', '/principal/approvals?tab=budgets');
-  b.note('2026-12-05', 'PRINCIPAL', 'Bills awaiting approval', '4 verified bills are waiting for your decision.', '/principal/approvals?tab=bills');
+  b.note('2026-12-05', 'PRINCIPAL', 'Payments awaiting approval', '4 verified payments are waiting for your decision.', '/principal/approvals?tab=bills');
   b.note('2026-12-05', 'PRINCIPAL', 'Purchase awaiting approval', 'PR for 40 lab computers was verified and forwarded.', '/principal/approvals?tab=purchases');
   b.note('2026-12-04', 'PRINCIPAL', 'Tender awaiting approval', 'Hostel block roof repair: comparative statement is ready.', '/principal/approvals?tab=tenders');
   b.note('2026-12-07', 'PRINCIPAL', 'Hostel expense awaiting approval', '3 hostel expenses were submitted by the Warden.', '/principal/approvals?tab=hostel');
-  b.note('2026-12-06', 'SUPERINTENDENT', 'New bills awaiting verification', '3 bills were submitted by the Accountant.', '/superintendent/bills');
+  b.note('2026-12-06', 'SUPERINTENDENT', 'New payments awaiting verification', '3 payments were submitted by the Accountant.', '/superintendent/payments');
   b.note('2026-12-06', 'SUPERINTENDENT', 'Purchase request submitted', 'Workshop safety equipment needs verification.', '/superintendent/purchases');
-  b.note('2026-10-09', 'PRINCIPAL', 'New government sanction recorded', 'Q3 sanction of ₹1,20,00,000 was posted to the college account.', '/principal/sanctions', true);
-  b.note('2026-12-04', 'ACCOUNTANT', 'Bills approved', '2 bills were approved by the Principal and are ready for payment.', '/accountant/payments');
-  b.note('2026-12-02', 'ACCOUNTANT', 'Bill returned', 'Sports day trophies bill was returned for correction.', '/accountant/bills');
+  b.note('2026-10-09', 'PRINCIPAL', 'New government sanction recorded', 'Q3 sanction of ₹1,20,00,000 was posted to the college account.', '/principal/receipts', true);
+  b.note('2026-12-04', 'ACCOUNTANT', 'Payments approved', '2 payments were approved by the Principal and are ready for payment.', '/accountant/payments');
+  b.note('2026-12-02', 'ACCOUNTANT', 'Payment returned', 'Sports day trophies payment was returned for correction.', '/accountant/payments');
   b.note('2026-07-16', 'ACCOUNTANT', 'Budget approved', 'Q2 revised budget was approved by the Principal.', '/accountant/budget', true);
   b.note('2026-12-03', 'WARDEN', 'Hostel expense returned', 'Steel plates and tumblers: attach the quotation and resubmit.', '/warden/expenses');
   b.note('2026-11-29', 'WARDEN', 'Hostel expense rejected', 'Diwali celebration sweets was rejected.', '/warden/expenses');
@@ -396,7 +411,7 @@ function hostelExample(b: Builder) {
   b.ev('Hostel expense', xid, history, '2026-04-06', 'WARDEN', 'Submitted for Principal approval');
   d.expenses.push({ id: xid, expNo: b.num('HX/26-27/'), date: '2026-04-06', category: 'Food and Groceries', description: 'Rice and dal for the day', amount: 300, vendor: 'Sri Murugan Stores', document: 'HX-26-27-0001.jpg', remarks: '', status: 'Pending Principal Approval', history });
   b.note('2026-04-06', 'PRINCIPAL', 'Hostel expense awaiting approval', 'Rice and dal for the day · ₹300 was submitted by the Warden.', '/principal/approvals?tab=hostel');
-  b.note('2026-04-06', 'WARDEN', 'Collection recorded', `${receiptNo} · ₹800 from ${s.name}.`, '/warden/collections');
+  b.note('2026-04-06', 'WARDEN', 'Collection recorded', `${receiptNo} · ₹800 from ${s.name}.`, '/warden/receipts');
 }
 
 /** The default: last year's balances brought forward and the first quarter's sanction received. Nothing else has happened yet. */
@@ -411,7 +426,7 @@ function freshStart(b: Builder) {
     { account: ACC.COLLEGE_BANK, debit: 12000000, credit: 0 }, { account: ACC.SANCTION, debit: 0, credit: 12000000 },
   ]);
   b.doc('Sanction-order-Q1.pdf', 'Government Sanction Orders', '2026-04-03', refNo, 'ACCOUNTANT', ['ACCOUNTANT', 'SUPERINTENDENT', 'PRINCIPAL']);
-  b.note('2026-04-03', 'PRINCIPAL', 'New government sanction recorded', 'Q1 sanction of ₹1,20,00,000 was posted to the college account.', '/principal/sanctions');
+  b.note('2026-04-03', 'PRINCIPAL', 'New government sanction recorded', 'Q1 sanction of ₹1,20,00,000 was posted to the college account.', '/principal/receipts');
 }
 
 export function buildScenario(id: ScenarioId): Data {

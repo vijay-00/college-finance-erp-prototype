@@ -208,7 +208,7 @@ export default function Purchases() {
         </>
       )}
 
-      <Modal open={vendorOpen} onClose={() => setVendorOpen(false)} title="Add vendor" note="The vendor can be chosen for quotations and bills straight away."
+      <Modal open={vendorOpen} onClose={() => setVendorOpen(false)} title="Add vendor" note="The vendor can be chosen for quotations and payments straight away."
         footer={<><Button variant="soft" onClick={() => setVendorOpen(false)}>Cancel</Button><Button icon={<Plus />} onClick={addVendor}>Add vendor</Button></>}>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Vendor name" className="sm:col-span-2"><Input autoFocus value={nv.name} onChange={e => setNv({ ...nv, name: e.target.value })} placeholder="For example, Vellore Lab Instruments" /></Field>
@@ -376,7 +376,7 @@ function PurchaseDetail({ purchase: p, vendorLabel, head }: { purchase: Purchase
     'Pending Principal Approval': 'Verified. Waiting for the Principal.',
     Approved: 'Approved. Issue the purchase order to the vendor.',
     Ordered: 'Order placed. Record the goods when they arrive.',
-    Received: 'Goods received. Raise the bill for payment from bill management.',
+    Received: 'Goods received. Raise the payment for payment from payment management.',
     Returned: 'Correct it and submit again.',
     Rejected: 'Closed. No further action.',
   };

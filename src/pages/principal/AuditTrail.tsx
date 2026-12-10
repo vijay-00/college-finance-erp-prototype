@@ -29,7 +29,7 @@ export default function AuditTrail() {
   /** The number an office would quote for each record, in place of the internal id. */
   const references = useMemo(() => {
     const m = new Map<string, string>();
-    s.bills.forEach(x => m.set(`Bill|${x.id}`, x.billNo));
+    s.bills.forEach(x => m.set(`Payment|${x.id}`, x.billNo));
     s.budgets.forEach(x => m.set(`Budget|${x.id}`, x.refNo));
     s.sanctions.forEach(x => m.set(`Sanction|${x.id}`, x.refNo));
     s.purchases.forEach(x => m.set(`Purchase|${x.id}`, x.reqNo));

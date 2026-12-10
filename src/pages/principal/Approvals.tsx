@@ -13,14 +13,14 @@ import { Button, Card, CardTitle, DataTable, DecisionPanel, Empty, KeyValue, Mod
 import { PageHeader } from '../../layout/PageHeader';
 
 const KINDS: ApprovalKind[] = ['bills', 'budgets', 'purchases', 'tenders', 'hostel'];
-const TAB_LABEL: Record<ApprovalKind, string> = { bills: 'Bills', budgets: 'Budgets', purchases: 'Purchases', tenders: 'Tenders', hostel: 'Hostel expenses' };
+const TAB_LABEL: Record<ApprovalKind, string> = { bills: 'Payments', budgets: 'Budgets', purchases: 'Purchases', tenders: 'Tenders', hostel: 'Hostel expenses' };
 const ONE: Record<ApprovalKind, string> = { bills: 'bill', budgets: 'budget', purchases: 'purchase request', tenders: 'tender', hostel: 'hostel expense' };
 const MANY: Record<ApprovalKind, string> = { bills: 'bills', budgets: 'budgets', purchases: 'purchase requests', tenders: 'tenders', hostel: 'hostel expenses' };
 const PENDING_STATUS: Record<ApprovalKind, string> = { bills: 'Pending Principal Approval', budgets: 'Submitted', purchases: 'Pending Principal Approval', tenders: 'Pending Principal Approval', hostel: 'Pending Principal Approval' };
 const KIND_ICON: Record<ApprovalKind, ReactNode> = { bills: <FileText />, budgets: <PieChart />, purchases: <ShoppingCart />, tenders: <Gavel />, hostel: <BedDouble /> };
 const DONE: Record<ApprovalKind, Record<Decision, string>> = {
-  bills: { approve: 'Bill approved and ready for payment', return: 'Bill returned for correction', reject: 'Bill rejected' },
-  budgets: { approve: 'Budget approved and open for bills', return: 'Budget returned to the Superintendent', reject: 'Budget rejected' },
+  bills: { approve: 'Payment approved and ready for payment', return: 'Payment returned for correction', reject: 'Payment rejected' },
+  budgets: { approve: 'Budget approved and open for payments', return: 'Budget returned to the Superintendent', reject: 'Budget rejected' },
   purchases: { approve: 'Purchase approved for ordering', return: 'Purchase request returned for correction', reject: 'Purchase request rejected' },
   tenders: { approve: 'Tender approved and awarded', return: 'Tender returned for correction', reject: 'Tender rejected' },
   hostel: { approve: 'Hostel expense approved and posted to the hostel ledger', return: 'Hostel expense returned to the Warden', reject: 'Hostel expense rejected' },
@@ -111,7 +111,7 @@ function HeadPosition({ s, headId, label, amount, excludeBillId, live }: { s: St
         <div className="mb-1 font-display text-[16px] font-semibold">Budget for {row.name}</div>
         <Line label="Allocated" value={inr(row.allocated)} />
         <Line label="Paid" value={inr(row.paid)} />
-        <Line label={excludeBillId ? 'Committed by other bills' : 'Committed to bills'} value={inr(row.committed)} />
+        <Line label={excludeBillId ? 'Committed by other payments' : 'Committed to payments'} value={inr(row.committed)} />
         <Line label="Available" value={inr(row.available)} strong />
         {live && <>
           <Rule />
@@ -129,8 +129,8 @@ function BillView({ s, b, pending }: { s: State; b: Bill; pending: boolean }) {
   const verified = [...b.history].reverse().find(h => h.by === 'SUPERINTENDENT');
   const inPipeline = pending || b.status === 'Approved' || b.status === 'Pending Verification';
   const facts: [string, ReactNode][] = [
-    ['Bill number', <span className="num">{b.billNo}</span>],
-    ['Bill date', fmtDate(b.date)],
+    ['Payment number', <span className="num">{b.billNo}</span>],
+    ['Payment date', fmtDate(b.date)],
     ['Budget head', headName(s, b.headId)],
     ['Subhead', b.subhead || '—'],
     ['Vendor', b.vendor],
@@ -142,7 +142,7 @@ function BillView({ s, b, pending }: { s: State; b: Bill; pending: boolean }) {
   return (
     <div className="grid grid-cols-12 gap-5">
       <div className="col-span-12 space-y-4 md:col-span-7">
-        <Hero label="Bill amount" amount={b.amount} note={b.tax ? `Includes tax of ${inr(b.tax)}` : 'No tax recorded'} status={b.status} />
+        <Hero label="Payment amount" amount={b.amount} note={b.tax ? `Includes tax of ${inr(b.tax)}` : 'No tax recorded'} status={b.status} />
         <KeyValue items={facts} />
         <TextBlock label="Description">{b.description}</TextBlock>
         <Attachment label="Supporting document" name={b.document} missing="No document attached" />
@@ -155,7 +155,7 @@ function BillView({ s, b, pending }: { s: State; b: Bill; pending: boolean }) {
         )}
       </div>
       <div className="col-span-12 space-y-3 md:col-span-5">
-        <HeadPosition s={s} headId={b.headId} label="This bill" amount={b.amount} excludeBillId={inPipeline ? b.id : undefined} live={inPipeline} />
+        <HeadPosition s={s} headId={b.headId} label="This payment" amount={b.amount} excludeBillId={inPipeline ? b.id : undefined} live={inPipeline} />
         <HistoryBlock events={b.history} />
       </div>
     </div>
@@ -547,7 +547,7 @@ export default function Approvals() {
 
   return (
     <div>
-      <PageHeader title="Approval centre" subtitle="Your final decision on bills, budgets, purchases, tenders and hostel expenses." />
+      <PageHeader title="Approval centre" subtitle="Your final decision on payments, budgets, purchases, tenders and hostel expenses." />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat tone="brand" solid icon={<Inbox />} label="Waiting for your decision" value={m.counts.total} sub={m.counts.total ? `${KINDS.filter(k => m.counts[k] > 0).length} of 5 queues have work` : 'Your desk is clear'} />

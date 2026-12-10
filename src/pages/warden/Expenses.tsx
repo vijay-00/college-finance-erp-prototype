@@ -74,7 +74,7 @@ export default function Expenses() {
 
   const save = () => {
     if (!Number.isInteger(form.amount)) { toast('Enter the amount in whole rupees.', 'error'); return; }
-    if (!form.vendor.trim()) { toast('Enter the vendor or shop the bill is from.', 'error'); return; }
+    if (!form.vendor.trim()) { toast('Enter the vendor or shop the payment is from.', 'error'); return; }
     const input: ExpenseInput = { ...form, description: form.description.trim(), vendor: form.vendor.trim(), remarks: form.remarks.trim() };
     const res = useStore.getState().submitExpense(input, editId);
     if (report(res, editId ? 'Expense corrected and sent to the Principal again' : 'Expense sent to the Principal for approval')) { setFormOpen(false); setTab(t => (t === 'all' ? t : 'pending')); }
@@ -169,7 +169,7 @@ export default function Expenses() {
           search={e => `${e.expNo} ${e.category} ${e.description} ${e.vendor} ${e.status}`}
           onRowClick={e => setDetailId(e.id)}
           empty={all.length === 0
-            ? <Empty icon={<ReceiptIndianRupee />} title="No expenses submitted yet" body="Submit the first hostel expense with its bill. The Principal decides before anything is posted."><Button icon={<Plus />} onClick={openNew}>Submit expense</Button></Empty>
+            ? <Empty icon={<ReceiptIndianRupee />} title="No expenses submitted yet" body="Submit the first hostel expense with its payment. The Principal decides before anything is posted."><Button icon={<Plus />} onClick={openNew}>Submit expense</Button></Empty>
             : shown.length > 0
               ? <Empty icon={<ReceiptIndianRupee />} title="No expense matches" body="Try a different expense number, category or vendor." />
               : <Empty icon={<ReceiptIndianRupee />} title={`No ${tab} expenses`} body={tab === 'returned' ? 'Nothing has been sent back for correction.' : tab === 'pending' ? 'Nothing is waiting for the Principal.' : tab === 'rejected' ? 'The Principal has not rejected any expense.' : 'Expenses appear here once the Principal approves them.'} />}
@@ -223,8 +223,8 @@ export default function Expenses() {
               <Field label="Vendor"><Input value={form.vendor} onChange={e => set('vendor', e.target.value)} placeholder="Shop or supplier name" /></Field>
             </div>
             <div>
-              <span className="mb-1.5 block text-[13px] font-semibold text-body">Supporting bill or receipt</span>
-              <FilePick value={form.document} onChange={name => set('document', name)} label="Attach the bill or receipt" />
+              <span className="mb-1.5 block text-[13px] font-semibold text-body">Supporting payment or receipt</span>
+              <FilePick value={form.document} onChange={name => set('document', name)} label="Attach the payment or receipt" />
             </div>
             <Field label="Remarks" hint="Anything the Principal should know before deciding.">
               <Textarea value={form.remarks} onChange={e => set('remarks', e.target.value)} placeholder="Optional" />
@@ -300,7 +300,7 @@ export default function Expenses() {
                   ['Expense date', fmtDate(detail.date)],
                   ['Category', detail.category],
                   ['Vendor', detail.vendor || '—'],
-                  ['Supporting bill', detail.document ? <span className="inline-flex items-center gap-1.5"><Paperclip className="h-3.5 w-3.5 text-body" />{detail.document}</span> : 'Not attached'],
+                  ['Supporting payment', detail.document ? <span className="inline-flex items-center gap-1.5"><Paperclip className="h-3.5 w-3.5 text-body" />{detail.document}</span> : 'Not attached'],
                   ['Your remarks', detail.remarks || '—'],
                 ]} />
               </div>

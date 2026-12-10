@@ -7,9 +7,9 @@ import { daysBetween, downloadCsv, fmtDate } from '../../lib/format';
 import { Button, Card, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, Pill, Select, Stat, cx, report, type Column } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
 
-const WARDEN_CATEGORIES = ['Hostel Receipts', 'Hostel Expense Bills'];
+const WARDEN_CATEGORIES = ['Hostel Receipts', 'Hostel Expense Payments'];
 const OFFICE_CATEGORIES = [
-  'Government Sanction Orders', 'Budget Documents', 'Bills and Invoices', 'Receipts', 'Payment Vouchers',
+  'Government Sanction Orders', 'Budget Documents', 'Payments and Invoices', 'Receipts', 'Payment Vouchers',
   'Purchase Quotations', 'Tender Documents', 'Bank Statements', 'Accounting Reports',
 ];
 
@@ -111,7 +111,7 @@ export default function Documents() {
   ];
 
   const emptyState = docs.length === 0
-    ? <Empty icon={<FolderOpen />} title="No documents yet" body="Sanction orders, bills, receipts and statements appear here once they are uploaded."><Button icon={<Upload />} onClick={openUpload}>Upload document</Button></Empty>
+    ? <Empty icon={<FolderOpen />} title="No documents yet" body="Sanction orders, payments, receipts and statements appear here once they are uploaded."><Button icon={<Upload />} onClick={openUpload}>Upload document</Button></Empty>
     : <Empty icon={<Search />} title="No document matches" body="Clear the search or choose another category to see more documents."><Button variant="soft" onClick={() => { setQ(''); setCategory('All'); setFy('All'); }}>Clear filters</Button></Empty>;
 
   const chip = (name: string, count: number) => {
@@ -129,7 +129,7 @@ export default function Documents() {
 
   return (
     <>
-      <PageHeader title="Documents" subtitle={role === 'WARDEN' ? 'Hostel receipts, expense bills and statements shared with the hostel office.' : 'Sanction orders, budgets, bills and statements, filed by category.'}>
+      <PageHeader title="Documents" subtitle={role === 'WARDEN' ? 'Hostel receipts, expense payments and statements shared with the hostel office.' : 'Sanction orders, budgets, payments and statements, filed by category.'}>
         <Button icon={<Upload />} onClick={openUpload}>Upload document</Button>
       </PageHeader>
 
@@ -242,12 +242,12 @@ export default function Documents() {
           <Field label="File">
             <FilePick value={form.file} onChange={file => setForm(f => ({ ...f, file }))} label="Choose the document to upload" />
           </Field>
-          <Field label="Category" hint={role === 'WARDEN' ? 'The hostel office files receipts and expense bills.' : undefined}>
+          <Field label="Category" hint={role === 'WARDEN' ? 'The hostel office files receipts and expense payments.' : undefined}>
             <Select value={formCategory} onChange={e => setForm(f => ({ ...f, category: e.target.value }))}>
               {allowed.map(c => <option key={c} value={c}>{c}</option>)}
             </Select>
           </Field>
-          <Field label="Linked to" hint={role === 'WARDEN' ? 'A reference the hostel office can search by, such as a receipt number or an expense number.' : 'A reference the office can search by, such as a bill number, receipt number or sanction order.'}>
+          <Field label="Linked to" hint={role === 'WARDEN' ? 'A reference the hostel office can search by, such as a receipt number or an expense number.' : 'A reference the office can search by, such as a payment number, receipt number or sanction order.'}>
             <Input value={form.linkedTo} onChange={e => setForm(f => ({ ...f, linkedTo: e.target.value }))} placeholder={role === 'WARDEN' ? 'For example HX/26-27/0044' : 'For example TPG/B/26-27/0052'} />
           </Field>
           <div className="flex items-start gap-3 rounded-2xl bg-ground px-4 py-3 text-[13.5px] text-body">

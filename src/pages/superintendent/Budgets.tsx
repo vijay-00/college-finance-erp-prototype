@@ -235,7 +235,7 @@ function HeadEditor({ open, headId, nextCode, onClose }: { open: boolean; headId
   };
   return (
     <Modal open={open} onClose={onClose} title={head ? `Edit head ${head.code}` : 'Add financial head'}
-      note={head ? 'The new name and subheads show at once in budgets, bills and reports.' : `It will be given code ${nextCode} and can receive an allocation in your next budget.`}
+      note={head ? 'The new name and subheads show at once in budgets, payments and reports.' : `It will be given code ${nextCode} and can receive an allocation in your next budget.`}
       footer={<><Button variant="soft" onClick={onClose}>Cancel</Button><Button icon={<FolderTree />} onClick={save}>{head ? 'Save head' : 'Add head'}</Button></>}>
       <div className="space-y-5">
         {!head && offers.length > 0 && (
@@ -265,7 +265,7 @@ function HeadEditor({ open, headId, nextCode, onClose }: { open: boolean; headId
               <Button variant="soft" icon={<Plus />} onClick={addSub}>Add</Button>
             </div>
           </div>
-          <div className="mt-1.5 text-xs text-mute">Bills are raised under a head and one of its subheads.</div>
+          <div className="mt-1.5 text-xs text-mute">Payments are raised under a head and one of its subheads.</div>
         </div>
       </div>
     </Modal>
@@ -394,7 +394,7 @@ export default function Budgets() {
               search={b => `${b.refNo} ${b.title} ${b.kind} ${b.sanctionRef} ${b.status} Q${b.quarter}`}
               placeholder="Search title, reference or status"
               onRowClick={b => setDetailId(b.id)}
-              empty={<Empty icon={<PieChart />} title="No budget prepared yet" body="Allocate the funds received to financial heads. Bills can be raised on a head only after the Principal approves its budget."><Button size="sm" icon={<Plus />} onClick={() => openEditor()}>New budget</Button></Empty>}
+              empty={<Empty icon={<PieChart />} title="No budget prepared yet" body="Allocate the funds received to financial heads. Payments can be raised on a head only after the Principal approves its budget."><Button size="sm" icon={<Plus />} onClick={() => openEditor()}>New budget</Button></Empty>}
             />
           </Card>
         </div>
@@ -403,7 +403,7 @@ export default function Budgets() {
       {tab === 'position' && (
         <div className="space-y-4">
           <Card>
-            <CardTitle title="Budget and expenditure" note="Approved allocation against bills paid and bills still in the pipeline">
+            <CardTitle title="Budget and expenditure" note="Approved allocation against payments paid and payments still in the pipeline">
               <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><span className="h-2.5 w-2.5 rounded-full bg-brand" />Budget</span>
               <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><span className="h-2.5 w-2.5 rounded-full bg-coral" />Paid</span>
               <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><span className="h-2.5 w-2.5 rounded-full bg-amber" />Committed</span>

@@ -188,7 +188,7 @@ export default function HostelOverview() {
 
       {view === 'expenses' && (
         <Card className="mt-3">
-          <CardTitle title="Hostel expenses" note="Everything the Warden has submitted, newest first. Select a row for the bill details and history." />
+          <CardTitle title="Hostel expenses" note="Everything the Warden has submitted, newest first. Select a row for the payment details and history." />
           <DataTable
             key={status}
             rows={shownExpenses}
@@ -273,7 +273,7 @@ export default function HostelOverview() {
                   ['Expense date', fmtDate(expense.date)],
                   ['Category', expense.category],
                   ['Vendor', expense.vendor || '—'],
-                  ['Supporting bill', expense.document ? <span className="inline-flex items-center gap-1.5"><Paperclip className="h-3.5 w-3.5 text-body" />{expense.document}</span> : 'Not attached'],
+                  ['Supporting payment', expense.document ? <span className="inline-flex items-center gap-1.5"><Paperclip className="h-3.5 w-3.5 text-body" />{expense.document}</span> : 'Not attached'],
                   ["Warden's remarks", expense.remarks || '—'],
                 ]} />
               </div>

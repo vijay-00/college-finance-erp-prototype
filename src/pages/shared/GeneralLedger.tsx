@@ -25,7 +25,7 @@ const KIND_TONE: Record<JournalKind, Tone> = { Opening: 'brand', Receipt: 'leaf'
 /** What a voucher was raised for, in the office's own reference numbers. */
 function referenceOf(d: Data, j: Journal): string {
   switch (j.refType) {
-    case 'Bill': { const b = d.bills.find(x => x.id === j.refId); return b ? `Bill ${b.billNo}` : 'Bill'; }
+    case 'Payment': { const b = d.bills.find(x => x.id === j.refId); return b ? `Payment ${b.billNo}` : 'Payment'; }
     case 'Sanction': { const x = d.sanctions.find(y => y.id === j.refId); return x ? `Sanction order ${x.refNo}` : 'Government sanction'; }
     case 'Collection': { const c = d.collections.find(x => x.id === j.refId); return c ? `Hostel receipt ${c.receiptNo}` : 'Hostel receipt'; }
     case 'Expense': { const e = d.expenses.find(x => x.id === j.refId); return e ? `Hostel expense ${e.expNo}` : 'Hostel expense'; }

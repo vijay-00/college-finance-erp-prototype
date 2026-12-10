@@ -62,7 +62,7 @@ function BudgetPanel({ row, amount }: { row: HeadRow | null; amount: number }) {
     return (
       <div className="rounded-tile bg-brand-tint p-5">
         <div className="font-display text-[17px] font-semibold">Budget position</div>
-        <p className="mt-2 text-[13.5px] leading-relaxed text-body">Choose a budget head to see what has been allocated, what is already paid or committed, and what this bill will leave.</p>
+        <p className="mt-2 text-[13.5px] leading-relaxed text-body">Choose a budget head to see what has been allocated, what is already paid or committed, and what this payment will leave.</p>
       </div>
     );
   }
@@ -100,13 +100,13 @@ function BudgetPanel({ row, amount }: { row: HeadRow | null; amount: number }) {
         </div>
         <div className="flex items-center gap-2">
           <i className={cx('h-2.5 w-2.5 flex-none rounded-full', over ? 'bg-rose' : 'bg-brand')} />
-          <dt className="text-body">This bill</dt>
+          <dt className="text-body">This payment</dt>
           <dd className="num ml-auto font-semibold">{amount > 0 ? `− ${inr(amount)}` : inr(0)}</dd>
         </div>
       </dl>
 
       <div className={cx('mt-4 rounded-[20px] p-4 text-white transition-colors', over ? 'bg-rose' : 'bg-brand')}>
-        <div className="text-[12.5px] font-semibold opacity-90">Will remain after this bill</div>
+        <div className="text-[12.5px] font-semibold opacity-90">Will remain after this payment</div>
         <div className="num mt-1 font-display text-[24px] font-semibold leading-tight tracking-tight">{inr(after)}</div>
       </div>
       {over && (
@@ -161,7 +161,7 @@ export default function Bills() {
     setFormOpen(true);
   };
 
-  // The dashboard's "New bill" button lands here with ?new=1.
+  // The dashboard's "New payment" button lands here with ?new=1.
   useEffect(() => {
     if (params.get('new') !== '1') return;
     openNew();
@@ -172,8 +172,8 @@ export default function Bills() {
   }, [params]);
 
   const persist = (submit: boolean) => {
-    if (!form.date) { toast('Enter the bill date.', 'error'); return; }
-    if (form.date > s.today) { toast('The bill date cannot be after today.', 'error'); return; }
+    if (!form.date) { toast('Enter the payment date.', 'error'); return; }
+    if (form.date > s.today) { toast('The payment date cannot be after today.', 'error'); return; }
     if (form.tax > form.amount) { toast('The tax amount cannot be more than the requested amount.', 'error'); return; }
     const input: BillInput = { ...form, subhead: form.subhead, vendor: form.vendor.trim(), invoiceNo: form.invoiceNo.trim(), description: form.description.trim(), remarks: form.remarks.trim() };
     const before = editing?.document;
@@ -182,9 +182,9 @@ export default function Bills() {
     if (!saved.ok) { report(saved, ''); return; }
     const id = saved.id ?? editId;
     if (!id) return;
-    const billNo = useStore.getState().bills.find(b => b.id === id)?.billNo ?? 'Bill';
+    const billNo = useStore.getState().bills.find(b => b.id === id)?.billNo ?? 'Payment';
     if (input.document && input.document !== before) {
-      const up = s.uploadDocument(input.document, 'Bills and Invoices', billNo);
+      const up = s.uploadDocument(input.document, 'Payments and Invoices', billNo);
       if (!up.ok) toast(up.error, 'error');
     }
     if (!submit) {
@@ -201,12 +201,12 @@ export default function Bills() {
     if (report(s.submitBill(b.id), b.status === 'Returned' ? `${b.billNo} sent again for verification` : `${b.billNo} submitted for verification`)) setDetailId(null);
   };
   const exportCsv = () => downloadCsv(`bills-${tab}-${s.fy}.csv`, [
-    ['Bill number', 'Bill date', 'Budget head', 'Subhead', 'Vendor', 'Invoice number', 'Description', 'Amount', 'Tax', 'Status'],
+    ['Payment number', 'Payment date', 'Budget head', 'Subhead', 'Vendor', 'Invoice number', 'Description', 'Amount', 'Tax', 'Status'],
     ...rows.map(b => [b.billNo, b.date, headName(s, b.headId), b.subhead, b.vendor, b.invoiceNo, b.description, b.amount, b.tax, b.status]),
   ]);
 
   const columns: Column<Bill>[] = [
-    { key: 'no', header: 'Bill no.', sort: b => b.billNo, render: b => <span className="whitespace-nowrap font-semibold">{b.billNo}</span> },
+    { key: 'no', header: 'Payment no.', sort: b => b.billNo, render: b => <span className="whitespace-nowrap font-semibold">{b.billNo}</span> },
     { key: 'date', header: 'Date', sort: b => b.date, render: b => <span className="whitespace-nowrap text-body">{fmtDate(b.date)}</span> },
     { key: 'head', header: 'Head', sort: b => headName(s, b.headId), render: b => <span className="whitespace-nowrap">{headName(s, b.headId)}</span> },
     { key: 'vendor', header: 'Vendor', sort: b => b.vendor, render: b => <span className="block max-w-[190px] truncate">{b.vendor}</span> },
@@ -227,25 +227,25 @@ export default function Bills() {
 
   const returned = by.Returned;
   const emptyFor: Record<TabId, { title: string; body: string }> = {
-    all: { title: 'No bills yet', body: 'Raise the first bill against an approved budget head. It goes to the Superintendent for verification and then to the Principal.' },
-    draft: { title: 'No drafts', body: 'Bills you save without submitting wait here until you send them for verification.' },
-    verification: { title: 'Nothing is with the Superintendent', body: 'Submitted bills wait here until they are verified.' },
-    principal: { title: 'Nothing is with the Principal', body: 'Verified bills wait here for the final approval.' },
-    approved: { title: 'No approved bills are waiting', body: 'Approved bills move to the payments page, where you pay them.' },
-    paid: { title: 'No bills have been paid yet', body: 'A bill appears here once you process its payment.' },
-    returned: { title: 'Nothing has been returned', body: 'Bills sent back for correction appear here with the remarks of the desk that returned them.' },
-    rejected: { title: 'No rejected bills', body: 'Bills turned down by the Superintendent or the Principal are kept here for the record.' },
+    all: { title: 'No payments yet', body: 'Raise the first payment against an approved budget head. It goes to the Superintendent for verification and then to the Principal.' },
+    draft: { title: 'No drafts', body: 'Payments you save without submitting wait here until you send them for verification.' },
+    verification: { title: 'Nothing is with the Superintendent', body: 'Submitted payments wait here until they are verified.' },
+    principal: { title: 'Nothing is with the Principal', body: 'Verified payments wait here for the final approval.' },
+    approved: { title: 'No approved payments are waiting', body: 'Approved payments move to the payments page, where you pay them.' },
+    paid: { title: 'No payments have been paid yet', body: 'A payment appears here once you process its payment.' },
+    returned: { title: 'Nothing has been returned', body: 'Payments sent back for correction appear here with the remarks of the desk that returned them.' },
+    rejected: { title: 'No rejected payments', body: 'Payments turned down by the Superintendent or the Principal are kept here for the record.' },
   };
 
   return (
     <>
-      <PageHeader title="Bill management" subtitle="Raise bills against approved budget heads and follow each one from draft to payment.">
-        <Button icon={<FilePlus2 />} onClick={openNew}>New bill</Button>
+      <PageHeader title="Payment management" subtitle="Raise payments against approved budget heads and follow each one from draft to payment.">
+        <Button icon={<FilePlus2 />} onClick={openNew}>New payment</Button>
       </PageHeader>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat tone="brand" label="Drafts with you" value={by.Draft.length} sub={by.Draft.length ? `${inr(sumOf(by.Draft))} not yet submitted` : 'Nothing waiting to be submitted'} icon={<FilePen />} />
-        <Stat tone="amber" label="In verification and approval" value={inApproval.length} sub={inApproval.length ? `${inr(sumOf(inApproval))} reserved against budget` : 'No bill is in the workflow'} icon={<Hourglass />} />
+        <Stat tone="amber" label="In verification and approval" value={inApproval.length} sub={inApproval.length ? `${inr(sumOf(inApproval))} reserved against budget` : 'No payment is in the workflow'} icon={<Hourglass />} />
         <Stat tone="sky" label="Approved, waiting for payment" value={by.Approved.length} sub={by.Approved.length ? `${inr(sumOf(by.Approved))} ready to pay` : 'No payment is due'} icon={<BadgeIndianRupee />} />
         <Stat tone="rose" label="Returned to you" value={returned.length} sub={returned.length ? `${inr(sumOf(returned))} to correct and resubmit` : 'Nothing to correct'} icon={<CornerUpLeft />} />
       </div>
@@ -254,10 +254,10 @@ export default function Bills() {
         <div className="mt-3 flex flex-wrap items-center gap-3 rounded-tile bg-rose-tint px-5 py-3.5">
           <CornerUpLeft className="h-4 w-4 flex-none text-rose-deep" />
           <div className="min-w-0 flex-1 text-[14px]">
-            <b className="font-semibold">{returned.length === 1 ? `${returned[0].billNo} was returned for correction.` : `${returned.length} bills were returned for correction.`}</b>
+            <b className="font-semibold">{returned.length === 1 ? `${returned[0].billNo} was returned for correction.` : `${returned.length} payments were returned for correction.`}</b>
             <span className="ml-1.5 text-body">{returned.length === 1 ? lastSetback(returned[0])?.remarks : 'Read the remarks, correct them and send them again.'}</span>
           </div>
-          <Button size="sm" variant="danger" className="!bg-white" onClick={() => (returned.length === 1 ? openEdit(returned[0]) : setTab('returned'))}>{returned.length === 1 ? 'Correct it now' : 'Show returned bills'}</Button>
+          <Button size="sm" variant="danger" className="!bg-white" onClick={() => (returned.length === 1 ? openEdit(returned[0]) : setTab('returned'))}>{returned.length === 1 ? 'Correct it now' : 'Show returned payments'}</Button>
         </div>
       )}
 
@@ -273,12 +273,12 @@ export default function Bills() {
           rowKey={b => b.id}
           pageSize={10}
           search={b => `${b.billNo} ${b.vendor} ${b.description} ${headName(s, b.headId)} ${b.invoiceNo} ${b.status}`}
-          placeholder="Search bill, vendor or head"
+          placeholder="Search payment, vendor or head"
           onRowClick={b => setDetailId(b.id)}
           toolbar={rows.length > 0 ? <Button size="sm" variant="soft" icon={<Download />} onClick={exportCsv}>Export</Button> : undefined}
           empty={(
             <Empty icon={<FileText />} title={emptyFor[tab].title} body={emptyFor[tab].body}>
-              {(tab === 'all' || tab === 'draft') && <Button icon={<FilePlus2 />} onClick={openNew}>New bill</Button>}
+              {(tab === 'all' || tab === 'draft') && <Button icon={<FilePlus2 />} onClick={openNew}>New payment</Button>}
             </Empty>
           )}
         />
@@ -289,8 +289,8 @@ export default function Bills() {
         wide
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        title={editing ? (editing.status === 'Returned' ? `Correct ${editing.billNo}` : `Edit ${editing.billNo}`) : 'New bill'}
-        note={editing ? 'Change what is needed, then save or send it for verification.' : 'A bill reserves budget as soon as it is submitted, and reaches the ledger only when it is paid.'}
+        title={editing ? (editing.status === 'Returned' ? `Correct ${editing.billNo}` : `Edit ${editing.billNo}`) : 'New payment'}
+        note={editing ? 'Change what is needed, then save or send it for verification.' : 'A payment reserves budget as soon as it is submitted, and reaches the ledger only when it is paid.'}
         footer={(
           <>
             <Button variant="ghost" onClick={() => setFormOpen(false)}>Cancel</Button>
@@ -303,10 +303,10 @@ export default function Bills() {
           {editing && <SetbackNote bill={editing} />}
           <div className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_292px]">
             <div className="grid grid-cols-1 content-start gap-4 sm:grid-cols-2">
-              <Field label="Bill number">
+              <Field label="Payment number">
                 <ReadOnly>{editing ? editing.billNo : 'Assigned on save'}</ReadOnly>
               </Field>
-              <Field label="Bill date">
+              <Field label="Payment date">
                 <Input type="date" max={s.today} value={form.date} onChange={e => set('date', e.target.value)} />
               </Field>
               <Field label="Financial year">
@@ -338,7 +338,7 @@ export default function Bills() {
                 <Input value={form.invoiceNo} onChange={e => set('invoiceNo', e.target.value)} placeholder="As printed on the vendor invoice" />
               </Field>
               <Field label="Description" className="sm:col-span-2">
-                <Textarea rows={2} value={form.description} onChange={e => set('description', e.target.value)} placeholder="What the bill is for" />
+                <Textarea rows={2} value={form.description} onChange={e => set('description', e.target.value)} placeholder="What the payment is for" />
               </Field>
               <Field label="Requested amount" hint="Total payable to the vendor, tax included.">
                 <MoneyInput value={form.amount} onChange={setAmount} />
@@ -350,10 +350,10 @@ export default function Bills() {
                   </Select>
                   <div aria-live="polite" className="num flex min-w-0 flex-1 items-center rounded-2xl bg-brand-tint px-4 text-[14.5px] font-semibold text-ink">{inr(form.tax)}</div>
                 </div>
-                <span className="mt-1 block text-xs text-mute">{gst === 0 ? 'No tax on this bill.' : `Worked out for you: GST at ${gst}% inside the requested amount.`}</span>
+                <span className="mt-1 block text-xs text-mute">{gst === 0 ? 'No tax on this payment.' : `Worked out for you: GST at ${gst}% inside the requested amount.`}</span>
               </Labelled>
               <Labelled label="Supporting document" className="sm:col-span-2">
-                <FilePick value={form.document} onChange={name => set('document', name)} label="Attach the invoice or bill copy" />
+                <FilePick value={form.document} onChange={name => set('document', name)} label="Attach the invoice or payment copy" />
               </Labelled>
               <Field label="Remarks" className="sm:col-span-2">
                 <Textarea rows={2} value={form.remarks} onChange={e => set('remarks', e.target.value)} placeholder="Notes for the Superintendent" />
@@ -363,7 +363,7 @@ export default function Bills() {
               <BudgetPanel row={chosen?.row ?? null} amount={form.amount} />
               <div className="mt-3 flex items-start gap-2 px-1 text-[12.5px] leading-relaxed text-body">
                 <Info className="mt-0.5 h-3.5 w-3.5 flex-none text-brand" />
-                <span>Pending commitments are bills already submitted or approved under this head but not yet paid.</span>
+                <span>Pending commitments are payments already submitted or approved under this head but not yet paid.</span>
               </div>
             </div>
           </div>
@@ -379,7 +379,7 @@ export default function Bills() {
         note={detail ? `${detail.vendor} · ${headName(s, detail.headId)}` : undefined}
         footer={detail && editable(detail) ? (
           <>
-            <Button variant="soft" icon={<Pencil />} onClick={() => openEdit(detail)}>{detail.status === 'Returned' ? 'Correct this bill' : 'Edit'}</Button>
+            <Button variant="soft" icon={<Pencil />} onClick={() => openEdit(detail)}>{detail.status === 'Returned' ? 'Correct this payment' : 'Edit'}</Button>
             <Button icon={<Send />} onClick={() => submitFromDetail(detail)}>{detail.status === 'Returned' ? 'Resubmit for verification' : 'Submit for verification'}</Button>
           </>
         ) : detail?.status === 'Approved' ? (
@@ -398,7 +398,7 @@ export default function Bills() {
               <div className="rounded-tile bg-ground p-5 sm:min-w-[250px]">
                 <div className="text-[13px] font-semibold text-body">{headName(s, detail.headId)} · available now</div>
                 <div className="num mt-1 font-display text-[22px] font-semibold tracking-tight">{inr(headRow(s, detail.headId).available)}</div>
-                <div className="mt-0.5 text-[12.5px] text-body">{detail.status === 'Paid' ? 'This bill is already counted as paid' : detail.status === 'Draft' || detail.status === 'Returned' || detail.status === 'Rejected' ? 'This bill is not reserving budget' : 'After reserving this bill'}</div>
+                <div className="mt-0.5 text-[12.5px] text-body">{detail.status === 'Paid' ? 'This payment is already counted as paid' : detail.status === 'Draft' || detail.status === 'Returned' || detail.status === 'Rejected' ? 'This payment is not reserving budget' : 'After reserving this payment'}</div>
               </div>
             </div>
 
@@ -407,8 +407,8 @@ export default function Bills() {
               <div className="mt-1 text-[15px]">{detail.description}</div>
             </div>
             <KeyValue cols={3} items={[
-              ['Bill number', detail.billNo],
-              ['Bill date', fmtDate(detail.date)],
+              ['Payment number', detail.billNo],
+              ['Payment date', fmtDate(detail.date)],
               ['Financial year', `FY ${detail.fy}`],
               ['Budget head', headName(s, detail.headId)],
               ['Subhead', detail.subhead || '—'],

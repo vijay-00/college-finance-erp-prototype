@@ -46,7 +46,7 @@ const rupeesInWords = (amount: number) => { const w = inWords(amount); return `R
 
 /** Debit and credit lines of the payment, read from the posted journal (or as they will be posted). */
 function entryLines(s: State, bill: Bill): { side: 'Dr' | 'Cr'; account: string; code: string; amount: number }[] {
-  const j = s.journals.find(x => x.refType === 'Bill' && x.refId === bill.id);
+  const j = s.journals.find(x => x.refType === 'Payment' && x.refId === bill.id);
   if (j) return j.lines.map(l => ({ side: l.debit > 0 ? 'Dr' as const : 'Cr' as const, account: accountName(s, l.account), code: l.account, amount: l.debit || l.credit }));
   const head = s.heads.find(h => h.id === bill.headId);
   const exp = head ? expenseAccount(head.code) : '';
@@ -116,7 +116,7 @@ function Voucher({ s, bill }: { s: State; bill: Bill }) {
       <div className="mt-3 rounded-[20px] bg-white p-4">
         <KeyValue cols={3} items={[
           ['Budget head', `${headName(s, bill.headId)}${bill.subhead ? ` · ${bill.subhead}` : ''}`],
-          ['Bill number', bill.billNo],
+          ['Payment number', bill.billNo],
           ['Vendor invoice', bill.invoiceNo || '—'],
           ['Payment mode', p.mode],
           ['Transaction reference', p.ref],
@@ -177,7 +177,7 @@ export default function Payments() {
     setVoucherId(id);
   };
   const exportHistory = () => downloadCsv(`payments-${s.fy}.csv`, [
-    ['Voucher number', 'Payment date', 'Bill number', 'Vendor', 'Budget head', 'Mode', 'Transaction reference', 'Amount'],
+    ['Voucher number', 'Payment date', 'Payment number', 'Vendor', 'Budget head', 'Mode', 'Transaction reference', 'Amount'],
     ...paid.map(b => [b.payment!.voucherNo, b.payment!.date, b.billNo, b.vendor, headName(s, b.headId), b.payment!.mode, b.payment!.ref, b.amount]),
   ]);
   const exportVoucher = (b: Bill) => {
@@ -188,7 +188,7 @@ export default function Payments() {
       ['Paid to', b.vendor],
       ['Towards', b.description],
       ['Budget head', headName(s, b.headId)],
-      ['Bill number', b.billNo],
+      ['Payment number', b.billNo],
       ['Vendor invoice', b.invoiceNo],
       ['Amount', b.amount],
       ['Amount in words', rupeesInWords(b.amount)],
@@ -204,7 +204,7 @@ export default function Payments() {
   const columns: Column<Bill>[] = [
     { key: 'voucher', header: 'Voucher no.', sort: b => b.payment!.voucherNo, render: b => <span className="whitespace-nowrap font-semibold">{b.payment!.voucherNo}</span> },
     { key: 'date', header: 'Date', sort: b => b.payment!.date, render: b => <span className="whitespace-nowrap text-body">{fmtDate(b.payment!.date)}</span> },
-    { key: 'bill', header: 'Bill no.', sort: b => b.billNo, render: b => <span className="whitespace-nowrap">{b.billNo}</span> },
+    { key: 'bill', header: 'Payment no.', sort: b => b.billNo, render: b => <span className="whitespace-nowrap">{b.billNo}</span> },
     { key: 'vendor', header: 'Vendor', sort: b => b.vendor, render: b => <span className="block max-w-[230px] truncate">{b.vendor}</span> },
     { key: 'mode', header: 'Mode', sort: b => b.payment!.mode, render: b => <Pill tone="neutral">{b.payment!.mode}</Pill> },
     { key: 'ref', header: 'Reference', render: b => <span className="num whitespace-nowrap text-body">{b.payment!.ref}</span> },
@@ -215,10 +215,10 @@ export default function Payments() {
 
   return (
     <>
-      <PageHeader title="Payments" subtitle="Pay bills the Principal has approved. Each payment is posted to the ledger and gets a voucher." />
+      <PageHeader title="Payments" subtitle="Pay payments the Principal has approved. Each payment is posted to the ledger and gets a voucher." />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat tone="amber" label="Awaiting payment" value={inr(sumOf(approved))} sub={approved.length ? `${approved.length} approved ${approved.length === 1 ? 'bill' : 'bills'}` : 'No approved bill is waiting'} icon={<Hourglass />} />
+        <Stat tone="amber" label="Awaiting payment" value={inr(sumOf(approved))} sub={approved.length ? `${approved.length} approved ${approved.length === 1 ? 'bill' : 'bills'}` : 'No approved payment is waiting'} icon={<Hourglass />} />
         <Stat tone="leaf" label="Paid this month" value={inr(sumOf(thisMonth))} sub={`${thisMonth.length} ${thisMonth.length === 1 ? 'payment' : 'payments'} in ${monthLabel}`} icon={<CalendarCheck />} />
         <Stat tone="leaf" label={`Paid in FY ${s.fy}`} value={inr(sumOf(paid))} sub={`${paid.length} ${paid.length === 1 ? 'bill' : 'bills'} paid and posted`} icon={<BadgeIndianRupee />} />
         <Stat solid tone="brand" label="College bank balance" value={inr(f.balance)} sub={BANK_LABEL.COLLEGE} icon={<Wallet />} />
@@ -227,7 +227,7 @@ export default function Payments() {
       <SectionTitle title="Approved, waiting for payment" note={approved.length ? 'Oldest approval first' : undefined} />
       {approved.length === 0 ? (
         <Card>
-          <Empty icon={<CircleCheck />} title="Nothing is waiting for payment" body="Bills arrive here as soon as the Principal approves them. Until then there is nothing to pay." />
+          <Empty icon={<CircleCheck />} title="Nothing is waiting for payment" body="Payments arrive here as soon as the Principal approves them. Until then there is nothing to pay." />
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -260,10 +260,10 @@ export default function Payments() {
           rowKey={b => b.id}
           pageSize={10}
           search={b => `${b.payment!.voucherNo} ${b.billNo} ${b.vendor} ${b.payment!.mode} ${b.payment!.ref} ${headName(s, b.headId)}`}
-          placeholder="Search voucher, bill or vendor"
+          placeholder="Search voucher, payment or vendor"
           onRowClick={b => setVoucherId(b.id)}
           toolbar={paid.length > 0 ? <Button size="sm" variant="soft" icon={<Download />} onClick={exportHistory}>Export</Button> : undefined}
-          empty={<Empty icon={<ReceiptText />} title="No payments yet" body="Once you pay an approved bill, its voucher is listed here and the amount appears in the ledger." />}
+          empty={<Empty icon={<ReceiptText />} title="No payments yet" body="Once you pay an approved payment, its voucher is listed here and the amount appears in the ledger." />}
         />
       </Card>
 

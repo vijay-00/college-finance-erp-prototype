@@ -113,8 +113,8 @@ export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail
     }
     return {
       kicker, tone: 'amber', label: 'Spent', value: inr(f.spent), sub: `${Math.round(f.spentPct)}% of this year's funds`, title: 'Where it went', rows, action,
-      empty: college ? 'Nothing has been spent yet. Spending appears here when the Accountant pays an approved bill.' : 'Nothing has been spent yet. Spending appears here when the Principal approves a hostel expense.',
-      note: college ? 'Only bills that are fully paid are counted here. Approved bills not yet paid are shown under Balance.' : 'Every hostel expense is approved by the Principal before it is counted here.',
+      empty: college ? 'Nothing has been spent yet. Spending appears here when the Accountant pays an approved payment.' : 'Nothing has been spent yet. Spending appears here when the Principal approves a hostel expense.',
+      note: college ? 'Only payments that are fully paid are counted here. Approved payments not yet paid are shown under Balance.' : 'Every hostel expense is approved by the Principal before it is counted here.',
     };
   }
   if (part === 'balance') {
@@ -122,8 +122,8 @@ export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail
     if (college) {
       const approved = sum(s.bills.filter(b => b.status === 'Approved').map(b => b.amount));
       const waiting = f.pending - approved;
-      rows.push({ label: 'Approved bills, not yet paid', value: inr(approved), pct: pct(approved, f.balance) });
-      rows.push({ label: 'Bills waiting for verification or approval', value: inr(waiting), pct: pct(waiting, f.balance) });
+      rows.push({ label: 'Approved payments, not yet paid', value: inr(approved), pct: pct(approved, f.balance) });
+      rows.push({ label: 'Payments waiting for verification or approval', value: inr(waiting), pct: pct(waiting, f.balance) });
       rows.push({ label: 'Free to use', value: inr(f.available), pct: pct(f.available, f.balance) });
     } else {
       rows.push({ label: "Waiting for the Principal's approval", value: inr(f.pending), pct: pct(f.pending, f.balance) });
@@ -172,10 +172,10 @@ export function headDetail(s: S, h: HeadRow, role: Role): Detail {
     rows: [
       { label: 'Budget approved', value: inr(h.allocated), pct: 100 },
       { label: 'Paid', value: inr(h.paid), pct: pct(h.paid, h.allocated) },
-      { label: 'Reserved for bills in progress', value: inr(h.committed), pct: pct(h.committed, h.allocated) },
+      { label: 'Reserved for payments in progress', value: inr(h.committed), pct: pct(h.committed, h.allocated) },
       { label: 'Left to use', value: inr(h.available), pct: pct(Math.max(0, h.available), h.allocated) },
     ],
-    note: lastPaid ? `Last payment: ${inr(lastPaid.amount)} to ${lastPaid.vendor} on ${fmtDate(lastPaid.payment!.date)}.` : h.committed > 0 ? 'Bills are in progress under this head, but none has been paid yet.' : 'No bill has been raised under this head yet.',
+    note: lastPaid ? `Last payment: ${inr(lastPaid.amount)} to ${lastPaid.vendor} on ${fmtDate(lastPaid.payment!.date)}.` : h.committed > 0 ? 'Payments are in progress under this head, but none has been paid yet.' : 'No payment has been raised under this head yet.',
     action: budgetPage(role),
   };
 }
@@ -210,10 +210,10 @@ export function availableBudgetDetail(s: S, role: Role): Detail {
     rows: [
       { label: 'Approved budget', value: inr(approved), pct: approved > 0 ? 100 : 0 },
       { label: '− Paid', value: inr(paid), pct: pct(paid, approved) },
-      { label: '− Reserved for bills in progress', value: inr(committed), pct: pct(committed, approved) },
+      { label: '− Reserved for payments in progress', value: inr(committed), pct: pct(committed, approved) },
       { label: '= Available', value: inr(available), pct: pct(Math.max(0, available), approved) },
     ],
-    note: 'A bill reserves budget as soon as it is submitted, so the same money cannot be promised twice.', action: budgetPage(role),
+    note: 'A payment reserves budget as soon as it is submitted, so the same money cannot be promised twice.', action: budgetPage(role),
   };
 }
 
@@ -224,13 +224,13 @@ export function billDetail(s: S, b: Bill, action: Go): Detail {
   const rows: DetailRow[] = [
     { label: 'Budget head', value: headName(s, b.headId) },
     { label: 'Invoice number', value: b.invoiceNo || '—' },
-    { label: 'Bill date', value: fmtDate(b.date) },
+    { label: 'Payment date', value: fmtDate(b.date) },
     { label: 'Tax included', value: inr(b.tax) },
   ];
-  if (b.status !== 'Paid') rows.push({ label: 'Left in this head after this bill', value: inr(head.available - b.amount) });
+  if (b.status !== 'Paid') rows.push({ label: 'Left in this head after this payment', value: inr(head.available - b.amount) });
   return {
-    kicker: `Bill · ${b.status}`, tone: b.status === 'Returned' || b.status === 'Rejected' ? 'rose' : b.status === 'Approved' ? 'sky' : b.status === 'Paid' ? 'leaf' : 'amber',
-    label: b.vendor, value: inr(b.amount), sub: `${b.billNo} · ${b.description}`, title: 'About this bill', rows,
+    kicker: `Payment · ${b.status}`, tone: b.status === 'Returned' || b.status === 'Rejected' ? 'rose' : b.status === 'Approved' ? 'sky' : b.status === 'Paid' ? 'leaf' : 'amber',
+    label: b.vendor, value: inr(b.amount), sub: `${b.billNo} · ${b.description}`, title: 'About this payment', rows,
     note: ev ? `${ev.action} on ${fmtDate(ev.at)}${ev.remarks ? `: ${ev.remarks}` : '.'}` : undefined, action,
   };
 }
@@ -239,7 +239,7 @@ export function billDetail(s: S, b: Bill, action: Go): Detail {
 export function billsDetail(kicker: string, label: string, sub: string, tone: DetailTone, list: Bill[], empty: string, note: string | undefined, action: Go): Detail {
   const rows: DetailRow[] = list.slice(0, 5).map(b => ({ label: b.vendor, sub: `${b.billNo} · ${b.description}`, value: inr(b.amount) }));
   if (list.length > 5) rows.push({ label: `and ${list.length - 5} more`, value: inr(sum(list.slice(5).map(b => b.amount))) });
-  return { kicker, tone, label, value: inr(sum(list.map(b => b.amount))), sub: `${plural(list.length, 'bill')} · ${sub}`, title: 'Bills here now', rows, empty, note, action };
+  return { kicker, tone, label, value: inr(sum(list.map(b => b.amount))), sub: `${plural(list.length, 'bill')} · ${sub}`, title: 'Payments here now', rows, empty, note, action };
 }
 
 export function purchasesDetail(s: S, list: Purchase[], role: Role): Detail {
@@ -341,7 +341,7 @@ export function journalDetail(s: S, j: Journal, role: Role): Detail {
 }
 export function auditDetail(label: string, sub: string, tone: DetailTone, events: AuditEvent[], empty: string, role: Role): Detail {
   return {
-    kicker: 'Your bill verification', tone, label, value: String(events.length), sub, title: 'Most recent',
+    kicker: 'Your payment verification', tone, label, value: String(events.length), sub, title: 'Most recent',
     rows: events.slice(-5).reverse().map(a => ({ label: a.detail || a.entityId, sub: a.action, value: fmtDate(a.at) })), empty,
     action: to(role, 'history', 'Open approval history'),
   };
@@ -364,7 +364,7 @@ export function approvalDetail(s: S, item: ApprovalItem): Detail {
         rows: [
           { label: 'Budget head', value: headName(s, b.headId) },
           { label: 'Left in this head now', value: inr(h.available) },
-          { label: 'Left after this bill', value: inr(h.available - b.amount) },
+          { label: 'Left after this payment', value: inr(h.available - b.amount) },
           { label: 'Verified by the Superintendent', value: verified ? fmtDate(verified.at) : '—' },
         ],
         note: `Invoice ${b.invoiceNo || 'not given'}. Tax of ${inr(b.tax)} is included.${verified?.remarks ? ` Superintendent's remarks: ${verified.remarks}` : ''}`,

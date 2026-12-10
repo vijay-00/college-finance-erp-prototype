@@ -51,6 +51,20 @@ export interface Student {
 }
 export interface Collection {
   id: string; receiptNo: string; studentId: string; date: string; amount: number; mode: string; description: string;
+  /** Receipt head it was collected under; hostel fees when absent. */
+  headId?: string; document?: string;
+}
+
+/**
+ * A kind of money coming in. The desks can add as many as they need.
+ * 'grant' is the government sanction (kept as a Sanction underneath, because budgets are prepared against it),
+ * 'fees' is money collected from a hostel student (kept as a Collection, so each student's dues stay known),
+ * 'other' is everything else.
+ */
+export interface ReceiptHead { id: string; fund: Fund; name: string; kind: 'grant' | 'fees' | 'other'; account: string }
+export interface Receipt {
+  id: string; receiptNo: string; fund: Fund; headId: string; date: string; from: string; amount: number; mode: string;
+  refNo: string; description: string; document?: string; status: 'Draft' | 'Posted'; history: HistoryEvent[];
 }
 export type ExpenseStatus = 'Pending Principal Approval' | 'Approved' | 'Returned' | 'Rejected';
 export const EXPENSE_CATEGORIES = ['Food and Groceries', 'Vegetables', 'Milk', 'Gas', 'Kitchen Supplies', 'Cleaning Supplies', 'Maintenance', 'Electricity', 'Water', 'Other Expenses'] as const;
@@ -109,6 +123,8 @@ export interface Data {
   tenders: Tender[];
   students: Student[];
   collections: Collection[];
+  receiptHeads: ReceiptHead[];
+  receipts: Receipt[];
   expenses: HostelExpense[];
   journals: Journal[];
   bankLines: BankLine[];

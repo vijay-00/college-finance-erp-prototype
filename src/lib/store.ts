@@ -7,7 +7,7 @@ import type {
   Bid, BudgetLine, Data, Fund, HistoryEvent, JournalKind, JournalLine, PurchaseItem, Quotation, Res, Role, ScenarioId,
 } from './types';
 import { ROLE_LABEL } from './types';
-import { ACC, BANK_OF, SCENARIOS, buildScenario, expenseAccount } from './seed';
+import { ACC, BANK_OF, HOSTEL_FEES_HEAD, SCENARIOS, buildScenario, expenseAccount } from './seed';
 import { accountBalance, budgetTotal, fundSummary, headRow, lowestBid, purchaseQuote } from './selectors';
 import { addDays, inr, nextQuarterStart, quarterOf } from './format';
 
@@ -20,7 +20,8 @@ export interface PurchaseInput { headId: string; title: string; justification: s
 export interface VendorInput { name: string; category: string; gstin: string; phone: string; city: string }
 export interface TenderInput { title: string; description: string; headId: string; estimate: number; deadline: string; eligibility: string }
 export interface StudentInput { roll: string; name: string; dept: string; year: 1 | 2 | 3 | 4; hostel: string; room: string; phone: string; joined: string; active: boolean }
-export interface CollectionInput { studentId: string; amount: number; mode: string; description: string }
+export interface CollectionInput { studentId: string; amount: number; mode: string; description: string; headId?: string; document?: string }
+export interface ReceiptInput { fund: Fund; headId: string; date: string; from: string; amount: number; mode: string; refNo: string; description: string; document?: string }
 export interface ExpenseInput { category: string; description: string; amount: number; vendor: string; document?: string; remarks: string }
 
 interface Session { role: Role | null; today: string; scenario: ScenarioId }
@@ -35,6 +36,11 @@ export interface Actions {
   markRead(id: string): void;
   markAllRead(): void;
   uploadDocument(name: string, category: string, linkedTo: string): Res;
+  // Receipts: the Accountant for the College account, the Warden for the Hostel account
+  /** Adds a receipt head. `fromStudents` (hostel only) means each receipt under it is collected from a student. */
+  addReceiptHead(fund: Fund, name: string, fromStudents?: boolean): Res;
+  saveReceipt(input: ReceiptInput, id?: string): Res;
+  postReceipt(id: string): Res;
   // Accountant
   saveSanction(input: SanctionInput, id?: string): Res;
   postSanction(id: string): Res;
@@ -153,6 +159,56 @@ export const useStore = create<State>()(persist(immer((set) => {
       return ok(id);
     }),
 
+    // ───────── Receipts other than the government grant and student fees ─────────
+    addReceiptHead: (fund, name, fromStudents) => act(fund === 'COLLEGE' ? 'ACCOUNTANT' : 'WARDEN', s => {
+      const n = name.trim();
+      if (!n) return fail('Enter a name for the receipt head.');
+      if (s.receiptHeads.some(h => h.fund === fund && h.name.toLowerCase() === n.toLowerCase())) return fail(`"${n}" is already a receipt head.`);
+      const id = uid(s, 'RH');
+      const used = s.receiptHeads.map(h => +h.account).filter(c => c >= 4300 && c < 4400);
+      s.receiptHeads.push({ id, fund, name: n, kind: fund === 'HOSTEL' && fromStudents ? 'fees' : 'other', account: String(Math.max(4300, ...used) + 1) });
+      s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Receipt head added', entity: 'Receipt head', entityId: id, detail: n });
+      return ok(id);
+    }),
+    saveReceipt: (input, id) => act(input.fund === 'COLLEGE' ? 'ACCOUNTANT' : 'WARDEN', s => {
+      const head = s.receiptHeads.find(h => h.id === input.headId && h.fund === input.fund);
+      if (!head) return fail('Choose a receipt head.');
+      if (head.kind !== 'other') return fail(head.kind === 'grant' ? 'Record a government grant with its sanction order details.' : 'Choose the student who is paying.');
+      if (!input.from.trim()) return fail('Say who the money was received from.');
+      if (!(input.amount > 0)) return fail('Amount must be more than zero.');
+      if (id) {
+        const r = s.receipts.find(y => y.id === id);
+        if (!r) return fail('Receipt not found.');
+        if (r.status !== 'Draft') return fail('A recorded receipt cannot be edited.');
+        Object.assign(r, input);
+        ev(s, 'Receipt', id, r.history, 'Draft updated');
+        return ok(id);
+      }
+      const nid = uid(s, 'RC');
+      const prefix = input.fund === 'COLLEGE' ? 'RC/26-27/' : 'HR/26-27/';
+      const receiptNo = nextNo(prefix, [...s.receipts.map(r => r.receiptNo), ...s.collections.map(c => c.receiptNo)]);
+      s.receipts.push({ id: nid, receiptNo, status: 'Draft', history: [], ...input, date: input.date || s.today });
+      ev(s, 'Receipt', nid, s.receipts[s.receipts.length - 1].history, 'Draft saved');
+      return ok(nid);
+    }),
+    postReceipt: id => act(null, s => {
+      const r = s.receipts.find(y => y.id === id);
+      if (!r) return fail('Receipt not found.');
+      const owner: Role = r.fund === 'COLLEGE' ? 'ACCOUNTANT' : 'WARDEN';
+      if (s.role !== owner) return fail(`Only the ${ROLE_LABEL[owner]} can do this.`);
+      if (r.status !== 'Draft') return fail('This receipt is already recorded.');
+      const head = s.receiptHeads.find(h => h.id === r.headId);
+      if (!head) return fail('The receipt head was not found.');
+      r.status = 'Posted';
+      post(s, 'Receipt', r.fund, `${r.receiptNo} · ${head.name} · ${r.from}`, 'Receipt', id, [
+        { account: BANK_OF[r.fund], debit: r.amount, credit: 0 }, { account: head.account, debit: 0, credit: r.amount },
+      ]);
+      ev(s, 'Receipt', id, r.history, 'Receipt recorded and posted', inr(r.amount));
+      notify(s, 'PRINCIPAL', 'New receipt recorded', `${head.name} · ${inr(r.amount)} from ${r.from} was posted to the ${r.fund === 'COLLEGE' ? 'college' : 'hostel'} account.`, '/principal/receipts');
+      notify(s, owner, 'Receipt recorded', `${r.receiptNo} · ${inr(r.amount)} is in the ledger.`, owner === 'ACCOUNTANT' ? '/accountant/receipts' : '/warden/receipts');
+      return ok(id);
+    }),
+
     // ───────── Accountant: government sanctions ─────────
     saveSanction: (input, id) => act('ACCOUNTANT', s => {
       if (!input.refNo.trim()) return fail('Enter the sanction reference number.');
@@ -181,8 +237,8 @@ export const useStore = create<State>()(persist(immer((set) => {
         { account: ACC.COLLEGE_BANK, debit: x.amount, credit: 0 }, { account: ACC.SANCTION, debit: 0, credit: x.amount },
       ]);
       ev(s, 'Sanction', id, x.history, 'Sanction recorded and posted', inr(x.amount));
-      notify(s, 'PRINCIPAL', 'New government sanction recorded', `Q${x.quarter} sanction of ${inr(x.amount)} was posted to the college account.`, '/principal/sanctions');
-      notify(s, 'ACCOUNTANT', 'Government sanction recorded', `${x.refNo} · ${inr(x.amount)} is in the college account ledger.`, '/accountant/sanctions');
+      notify(s, 'PRINCIPAL', 'New government sanction recorded', `Q${x.quarter} sanction of ${inr(x.amount)} was posted to the college account.`, '/principal/receipts');
+      notify(s, 'ACCOUNTANT', 'Government sanction recorded', `${x.refNo} · ${inr(x.amount)} is in the college account ledger.`, '/accountant/receipts');
       return ok(id);
     }),
 
@@ -190,51 +246,51 @@ export const useStore = create<State>()(persist(immer((set) => {
     saveBill: (input, id) => act('ACCOUNTANT', s => {
       if (!input.headId) return fail('Choose a budget head.');
       if (!input.vendor.trim()) return fail('Enter the vendor name.');
-      if (!input.description.trim()) return fail('Describe what the bill is for.');
-      if (!(input.amount > 0)) return fail('Bill amount must be more than zero.');
+      if (!input.description.trim()) return fail('Describe what the payment is for.');
+      if (!(input.amount > 0)) return fail('Payment amount must be more than zero.');
       const row = headRow(s, input.headId, id);
       if (row.allocated <= 0) return fail(`${row.name} has no approved budget yet. The Principal must approve a budget for this head first.`);
-      if (input.amount > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}. This bill is for ${inr(input.amount)}.`);
-      if (input.invoiceNo.trim() && s.bills.some(b => b.id !== id && b.status !== 'Rejected' && b.vendor.trim().toLowerCase() === input.vendor.trim().toLowerCase() && b.invoiceNo.trim().toLowerCase() === input.invoiceNo.trim().toLowerCase())) return fail('This vendor invoice number is already on another bill.');
+      if (input.amount > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}. This payment is for ${inr(input.amount)}.`);
+      if (input.invoiceNo.trim() && s.bills.some(b => b.id !== id && b.status !== 'Rejected' && b.vendor.trim().toLowerCase() === input.vendor.trim().toLowerCase() && b.invoiceNo.trim().toLowerCase() === input.invoiceNo.trim().toLowerCase())) return fail('This vendor invoice number is already on another payment.');
       if (id) {
         const b = s.bills.find(y => y.id === id);
-        if (!b) return fail('Bill not found.');
-        if (b.status !== 'Draft' && b.status !== 'Returned') return fail('Only a draft or returned bill can be edited.');
+        if (!b) return fail('Payment not found.');
+        if (b.status !== 'Draft' && b.status !== 'Returned') return fail('Only a draft or returned payment can be edited.');
         Object.assign(b, input);
-        ev(s, 'Bill', id, b.history, 'Bill updated');
+        ev(s, 'Payment', id, b.history, 'Payment updated');
         return ok(id);
       }
       const nid = uid(s, 'B');
-      s.bills.push({ id: nid, billNo: nextNo('TPG/B/26-27/', s.bills.map(b => b.billNo)), fy: s.fy, status: 'Draft', history: [], ...input });
-      ev(s, 'Bill', nid, s.bills[s.bills.length - 1].history, 'Draft saved');
+      s.bills.push({ id: nid, billNo: nextNo('TPG/P/26-27/', s.bills.map(b => b.billNo)), fy: s.fy, status: 'Draft', history: [], ...input });
+      ev(s, 'Payment', nid, s.bills[s.bills.length - 1].history, 'Draft saved');
       return ok(nid);
     }),
     submitBill: id => act('ACCOUNTANT', s => {
       const b = s.bills.find(y => y.id === id);
-      if (!b) return fail('Bill not found.');
-      if (b.status !== 'Draft' && b.status !== 'Returned') return fail('This bill has already been submitted.');
+      if (!b) return fail('Payment not found.');
+      if (b.status !== 'Draft' && b.status !== 'Returned') return fail('This payment has already been submitted.');
       const row = headRow(s, b.headId, id);
       if (row.allocated <= 0) return fail(`${row.name} has no approved budget.`);
       if (b.amount > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}.`);
       const again = b.status === 'Returned';
       b.status = 'Pending Verification';
-      ev(s, 'Bill', id, b.history, again ? 'Corrected and resubmitted for verification' : 'Submitted for verification');
-      notify(s, 'SUPERINTENDENT', 'New bill awaiting verification', `${b.billNo} · ${b.vendor} · ${inr(b.amount)}`, '/superintendent/bills');
+      ev(s, 'Payment', id, b.history, again ? 'Corrected and resubmitted for verification' : 'Submitted for verification');
+      notify(s, 'SUPERINTENDENT', 'New payment awaiting verification', `${b.billNo} · ${b.vendor} · ${inr(b.amount)}`, '/superintendent/payments');
       return ok(id);
     }),
     payBill: (id, payment) => act('ACCOUNTANT', s => {
       const b = s.bills.find(y => y.id === id);
-      if (!b) return fail('Bill not found.');
-      if (b.status !== 'Approved') return fail('Only a bill approved by the Principal can be paid.');
+      if (!b) return fail('Payment not found.');
+      if (b.status !== 'Approved') return fail('Only a payment approved by the Principal can be paid.');
       if (!payment.ref.trim()) return fail('Enter the bank transaction reference.');
       if (accountBalance(s, ACC.COLLEGE_BANK) < b.amount) return fail('The college account does not have enough balance for this payment.');
       const head = s.heads.find(h => h.id === b.headId)!;
-      const j = post(s, 'Payment', 'COLLEGE', `${b.billNo} · ${b.vendor} · ${b.description}`, 'Bill', id, [
+      const j = post(s, 'Payment', 'COLLEGE', `${b.billNo} · ${b.vendor} · ${b.description}`, 'Payment', id, [
         { account: expenseAccount(head.code), debit: b.amount, credit: 0 }, { account: ACC.COLLEGE_BANK, debit: 0, credit: b.amount },
       ]);
       b.status = 'Paid';
       b.payment = { date: s.today, mode: payment.mode, ref: payment.ref.trim(), voucherNo: j.voucherNo };
-      ev(s, 'Bill', id, b.history, 'Payment processed and posted', `Voucher ${j.voucherNo} · ${payment.mode} · ${payment.ref.trim()}`);
+      ev(s, 'Payment', id, b.history, 'Payment processed and posted', `Voucher ${j.voucherNo} · ${payment.mode} · ${payment.ref.trim()}`);
       notify(s, 'ACCOUNTANT', 'Payment completed', `${b.billNo} · ${inr(b.amount)} paid to ${b.vendor}. Voucher ${j.voucherNo}.`, '/accountant/payments');
       notify(s, 'PRINCIPAL', 'Payment completed', `${b.billNo} · ${inr(b.amount)} was paid and posted to the ledger.`, '/principal/ledger');
       return ok(id);
@@ -456,25 +512,25 @@ export const useStore = create<State>()(persist(immer((set) => {
     }),
     verifyBill: (id, decision, remarks) => act('SUPERINTENDENT', s => {
       const b = s.bills.find(y => y.id === id);
-      if (!b) return fail('Bill not found.');
-      if (b.status !== 'Pending Verification') return fail('This bill is not waiting for verification.');
+      if (!b) return fail('Payment not found.');
+      if (b.status !== 'Pending Verification') return fail('This payment is not waiting for verification.');
       const r = needRemarks(decision, remarks);
       if (r) return fail(r);
       if (decision === 'approve') {
         const row = headRow(s, b.headId, id);
-        if (b.amount > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}. Return the bill instead.`);
+        if (b.amount > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}. Return the payment instead.`);
         b.status = 'Pending Principal Approval';
-        ev(s, 'Bill', id, b.history, 'Verified and forwarded to Principal', remarks);
-        notify(s, 'PRINCIPAL', 'Bill awaiting approval', `${b.billNo} · ${b.vendor} · ${inr(b.amount)}`, '/principal/approvals?tab=bills');
-        notify(s, 'ACCOUNTANT', 'Bill verified', `${b.billNo} was verified and sent to the Principal.`, '/accountant/bills');
+        ev(s, 'Payment', id, b.history, 'Verified and forwarded to Principal', remarks);
+        notify(s, 'PRINCIPAL', 'Payment awaiting approval', `${b.billNo} · ${b.vendor} · ${inr(b.amount)}`, '/principal/approvals?tab=bills');
+        notify(s, 'ACCOUNTANT', 'Payment verified', `${b.billNo} was verified and sent to the Principal.`, '/accountant/payments');
       } else if (decision === 'return') {
         b.status = 'Returned';
-        ev(s, 'Bill', id, b.history, 'Returned for correction', remarks);
-        notify(s, 'ACCOUNTANT', 'Bill returned', `${b.billNo}: ${remarks}`, '/accountant/bills');
+        ev(s, 'Payment', id, b.history, 'Returned for correction', remarks);
+        notify(s, 'ACCOUNTANT', 'Payment returned', `${b.billNo}: ${remarks}`, '/accountant/payments');
       } else {
         b.status = 'Rejected';
-        ev(s, 'Bill', id, b.history, 'Rejected', remarks);
-        notify(s, 'ACCOUNTANT', 'Bill rejected', `${b.billNo}: ${remarks}`, '/accountant/bills');
+        ev(s, 'Payment', id, b.history, 'Rejected', remarks);
+        notify(s, 'ACCOUNTANT', 'Payment rejected', `${b.billNo}: ${remarks}`, '/accountant/payments');
       }
       return ok(id);
     }),
@@ -525,7 +581,7 @@ export const useStore = create<State>()(persist(immer((set) => {
       if (decision === 'approve') {
         b.status = 'Approved';
         ev(s, 'Budget', id, b.history, 'Approved', remarks);
-        notify(s, 'ACCOUNTANT', 'Budget approved', `${b.title} · ${inr(budgetTotal(b))} is now available for bills.`, '/accountant/budget');
+        notify(s, 'ACCOUNTANT', 'Budget approved', `${b.title} · ${inr(budgetTotal(b))} is now available for payments.`, '/accountant/budget');
         notify(s, 'SUPERINTENDENT', 'Budget approved', `${b.title} was approved by the Principal.`, '/superintendent/budgets');
       } else {
         b.status = decision === 'return' ? 'Returned' : 'Rejected';
@@ -536,19 +592,19 @@ export const useStore = create<State>()(persist(immer((set) => {
     }),
     decideBill: (id, decision, remarks) => act('PRINCIPAL', s => {
       const b = s.bills.find(y => y.id === id);
-      if (!b) return fail('Bill not found.');
-      if (b.status !== 'Pending Principal Approval') return fail('This bill is not waiting for your approval.');
+      if (!b) return fail('Payment not found.');
+      if (b.status !== 'Pending Principal Approval') return fail('This payment is not waiting for your approval.');
       const r = needRemarks(decision, remarks);
       if (r) return fail(r);
       if (decision === 'approve') {
         b.status = 'Approved';
-        ev(s, 'Bill', id, b.history, 'Approved', remarks);
-        notify(s, 'ACCOUNTANT', 'Bill approved', `${b.billNo} · ${inr(b.amount)} is ready for payment.`, '/accountant/payments');
+        ev(s, 'Payment', id, b.history, 'Approved', remarks);
+        notify(s, 'ACCOUNTANT', 'Payment approved', `${b.billNo} · ${inr(b.amount)} is ready for payment.`, '/accountant/payments');
       } else {
         b.status = decision === 'return' ? 'Returned' : 'Rejected';
-        ev(s, 'Bill', id, b.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
-        notify(s, 'ACCOUNTANT', decision === 'return' ? 'Bill returned' : 'Bill rejected', `${b.billNo}: ${remarks}`, '/accountant/bills');
-        notify(s, 'SUPERINTENDENT', decision === 'return' ? 'Bill returned by Principal' : 'Bill rejected by Principal', `${b.billNo}: ${remarks}`, '/superintendent/history');
+        ev(s, 'Payment', id, b.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
+        notify(s, 'ACCOUNTANT', decision === 'return' ? 'Payment returned' : 'Payment rejected', `${b.billNo}: ${remarks}`, '/accountant/payments');
+        notify(s, 'SUPERINTENDENT', decision === 'return' ? 'Payment returned by Principal' : 'Payment rejected by Principal', `${b.billNo}: ${remarks}`, '/superintendent/history');
       }
       return ok(id);
     }),
@@ -624,14 +680,16 @@ export const useStore = create<State>()(persist(immer((set) => {
       const st = s.students.find(x => x.id === input.studentId);
       if (!st) return fail('Choose the student who is paying.');
       if (!(input.amount > 0)) return fail('Amount must be more than zero.');
+      const head = s.receiptHeads.find(h => h.id === (input.headId ?? HOSTEL_FEES_HEAD) && h.fund === 'HOSTEL' && h.kind === 'fees');
+      if (!head) return fail('Choose a receipt head that is collected from students.');
       const id = uid(s, 'C');
-      const receiptNo = nextNo('HR/26-27/', s.collections.map(c => c.receiptNo));
-      s.collections.push({ id, receiptNo, studentId: st.id, date: s.today, amount: input.amount, mode: input.mode, description: input.description.trim() || 'Hostel fee' });
-      post(s, 'Receipt', 'HOSTEL', `${receiptNo} · ${st.name} · ${input.description.trim() || 'Hostel fee'}`, 'Collection', id, [
-        { account: ACC.HOSTEL_BANK, debit: input.amount, credit: 0 }, { account: ACC.HOSTEL_FEES, debit: 0, credit: input.amount },
+      const receiptNo = nextNo('HR/26-27/', [...s.collections.map(c => c.receiptNo), ...s.receipts.map(r => r.receiptNo)]);
+      s.collections.push({ id, receiptNo, studentId: st.id, date: s.today, amount: input.amount, mode: input.mode, description: input.description.trim() || head.name, headId: head.id, document: input.document });
+      post(s, 'Receipt', 'HOSTEL', `${receiptNo} · ${st.name} · ${input.description.trim() || head.name}`, 'Collection', id, [
+        { account: ACC.HOSTEL_BANK, debit: input.amount, credit: 0 }, { account: head.account, debit: 0, credit: input.amount },
       ]);
       s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Hostel collection recorded', entity: 'Collection', entityId: id, detail: `${receiptNo} · ${st.name} · ${inr(input.amount)}` });
-      notify(s, 'WARDEN', 'Collection recorded', `${receiptNo} · ${inr(input.amount)} from ${st.name}.`, '/warden/collections');
+      notify(s, 'WARDEN', 'Collection recorded', `${receiptNo} · ${inr(input.amount)} from ${st.name}.`, '/warden/receipts');
       return ok(id);
     }),
     submitExpense: (input, id) => act('WARDEN', s => {
@@ -660,8 +718,8 @@ export const useStore = create<State>()(persist(immer((set) => {
   };
 }), {
   // Bump the key whenever the meaning of saved data changes, so a browser never replays stale demo state.
-  name: 'tpgit.erp.v5',
-  version: 5,
+  name: 'tpgit.erp.v6',
+  version: 6,
   // actions are not serialisable; everything else is the saved demo state
   partialize: s => Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v !== 'function')) as unknown as State,
 }));

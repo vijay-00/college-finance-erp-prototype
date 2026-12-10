@@ -66,13 +66,13 @@ export default function BudgetOverview() {
 
   return (
     <>
-      <PageHeader title="Budget overview" subtitle="The approved budget for each head, and how much of it is still free for new bills. This view is read-only." />
+      <PageHeader title="Budget overview" subtitle="The approved budget for each head, and how much of it is still free for new payments. This view is read-only." />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat solid tone="brand" label="Approved budget" value={inr(approved)} sub={`${rows.length} ${rows.length === 1 ? 'head' : 'heads'} with an allocation`} icon={<PieChart />} />
         <Stat tone="leaf" label="Paid" value={inr(paid)} sub={`${pct(paid, approved)}% of the approved budget`} icon={<BadgeIndianRupee />} />
-        <Stat tone="amber" label="Committed" value={inr(committed)} sub="Bills submitted or approved, not yet paid" icon={<Hourglass />} />
-        <Stat tone="sky" label="Available" value={inr(available)} sub="Free for new bills" icon={<Wallet />} />
+        <Stat tone="amber" label="Committed" value={inr(committed)} sub="Payments submitted or approved, not yet paid" icon={<Hourglass />} />
+        <Stat tone="sky" label="Available" value={inr(available)} sub="Free for new payments" icon={<Wallet />} />
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-12">
@@ -128,7 +128,7 @@ export default function BudgetOverview() {
       </div>
 
       <Card className="mt-4">
-        <CardTitle title="Head-wise position" note={unfunded > 0 ? `${unfunded} ${unfunded === 1 ? 'head has' : 'heads have'} no approved allocation and cannot be billed` : 'Paid comes from the ledger. Committed is bills in progress.'} />
+        <CardTitle title="Head-wise position" note={unfunded > 0 ? `${unfunded} ${unfunded === 1 ? 'head has' : 'heads have'} no approved allocation and cannot be billed` : 'Paid comes from the ledger. Committed is payments in progress.'} />
         <DataTable
           rows={rows}
           columns={columns}
@@ -137,7 +137,7 @@ export default function BudgetOverview() {
           search={r => `${r.code} ${r.name}`}
           placeholder="Search a budget head"
           toolbar={rows.length > 0 ? <Button size="sm" variant="soft" icon={<Download />} onClick={exportCsv}>Export</Button> : undefined}
-          empty={<Empty icon={<PieChart />} title="No head has an approved allocation" body="Bills can be raised only after the Principal approves a budget. Ask the Superintendent to submit one once the sanction is posted." />}
+          empty={<Empty icon={<PieChart />} title="No head has an approved allocation" body="Payments can be raised only after the Principal approves a budget. Ask the Superintendent to submit one once the sanction is posted." />}
         />
       </Card>
 

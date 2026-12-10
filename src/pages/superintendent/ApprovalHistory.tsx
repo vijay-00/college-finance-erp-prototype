@@ -7,7 +7,7 @@ import type { AuditEvent, HistoryEvent } from '../../lib/types';
 import { Button, Card, CardTitle, DataTable, Empty, KeyValue, Modal, Pill, Stat, StatusPill, Timeline, cx, type Column, type Tone } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
 
-const ENTITIES = ['Bill', 'Budget', 'Purchase', 'Tender', 'Budget head'] as const;
+const ENTITIES = ['Payment', 'Budget', 'Purchase', 'Tender', 'Budget head'] as const;
 type Filter = 'All' | (typeof ENTITIES)[number];
 const ENTITY_TONE: Record<string, Tone> = { Bill: 'brand', Budget: 'sky', Purchase: 'amber', Tender: 'leaf', 'Budget head': 'neutral' };
 const isVerified = (a: string) => /verified/i.test(a);
@@ -19,7 +19,7 @@ interface Detail { title: string; note?: string; status?: string; facts: [string
 
 /** What an audit entry points at, in words the office uses: its number and its title. */
 function describe(s: State, a: AuditEvent): { ref: string; title: string } {
-  if (a.entity === 'Bill') { const b = s.bills.find(x => x.id === a.entityId); return b ? { ref: b.billNo, title: `${b.vendor} · ${b.description}` } : { ref: a.entityId, title: '' }; }
+  if (a.entity === 'Payment') { const b = s.bills.find(x => x.id === a.entityId); return b ? { ref: b.billNo, title: `${b.vendor} · ${b.description}` } : { ref: a.entityId, title: '' }; }
   if (a.entity === 'Budget') { const b = s.budgets.find(x => x.id === a.entityId); return b ? { ref: b.refNo, title: b.title } : { ref: a.entityId, title: '' }; }
   if (a.entity === 'Purchase') { const p = s.purchases.find(x => x.id === a.entityId); return p ? { ref: p.reqNo, title: p.title } : { ref: a.entityId, title: '' }; }
   if (a.entity === 'Tender') { const t = s.tenders.find(x => x.id === a.entityId); return t ? { ref: t.refNo, title: t.title } : { ref: a.entityId, title: '' }; }
@@ -29,10 +29,10 @@ function describe(s: State, a: AuditEvent): { ref: string; title: string } {
 
 function detailOf(s: State, a: AuditEvent): Detail {
   const own: HistoryEvent[] = [{ at: a.at, by: a.by, action: a.action, remarks: a.detail || undefined }];
-  if (a.entity === 'Bill') {
+  if (a.entity === 'Payment') {
     const b = s.bills.find(x => x.id === a.entityId);
-    if (b) return { title: `Bill ${b.billNo}`, note: b.description, status: b.status, history: b.history, whole: true, facts: [
-      ['Vendor', b.vendor], ['Budget head', `${headName(s, b.headId)}${b.subhead ? ` · ${b.subhead}` : ''}`], ['Bill date', fmtDate(b.date)],
+    if (b) return { title: `Payment ${b.billNo}`, note: b.description, status: b.status, history: b.history, whole: true, facts: [
+      ['Vendor', b.vendor], ['Budget head', `${headName(s, b.headId)}${b.subhead ? ` · ${b.subhead}` : ''}`], ['Payment date', fmtDate(b.date)],
       ['Invoice number', b.invoiceNo || '—'], ['Amount', <span className="num">{inr(b.amount)}</span>], ['Supporting document', b.document ?? 'Not attached'],
     ] };
   }
@@ -107,7 +107,7 @@ export default function ApprovalHistory() {
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat tone="brand" solid icon={<ListChecks />} label="Actions recorded" value={all.length} sub={all.length ? `Latest on ${fmtDate(all[0].audit.at)}` : 'Nothing recorded yet'} />
-        <Stat tone="leaf" icon={<BadgeCheck />} label="Verified and forwarded" value={verified} sub="Bills, purchases and tenders" />
+        <Stat tone="leaf" icon={<BadgeCheck />} label="Verified and forwarded" value={verified} sub="Payments, purchases and tenders" />
         <Stat tone="rose" icon={<CornerUpLeft />} label="Returned or rejected" value={sentBack} sub="Sent back with remarks" />
         <Stat tone="sky" icon={<Send />} label="Budget submissions" value={submitted} sub="Sent to the Principal" />
       </div>
@@ -133,7 +133,7 @@ export default function ApprovalHistory() {
           search={r => `${r.audit.action} ${r.audit.entity} ${r.ref} ${r.title} ${r.audit.detail} ${fmtDate(r.audit.at)}`}
           placeholder="Search action, reference or remarks"
           onRowClick={r => setOpen(r.audit)}
-          empty={<Empty icon={<History />} title={all.length ? 'Nothing matches' : 'No actions recorded yet'} body={all.length ? 'Try another filter or search word.' : 'Bills you verify and budgets you submit are recorded here as you work.'} />}
+          empty={<Empty icon={<History />} title={all.length ? 'Nothing matches' : 'No actions recorded yet'} body={all.length ? 'Try another filter or search word.' : 'Payments you verify and budgets you submit are recorded here as you work.'} />}
         />
       </Card>
 

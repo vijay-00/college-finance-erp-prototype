@@ -26,9 +26,9 @@ const CATALOGUE: Entry[] = [
   { id: 'sanctions', title: 'Government sanction report', blurb: 'Sanction orders received, quarter by quarter', group: 'Budget', icon: Landmark, roles: OFFICE },
   { id: 'headwise', title: 'Head-wise budget report', blurb: 'Allocated, paid, committed and available', group: 'Budget', icon: PieChart, roles: OFFICE },
   { id: 'bve', title: 'Budget vs expenditure', blurb: 'Approved budget against money paid, with a chart', group: 'Budget', icon: BarChart3, roles: OFFICE },
-  { id: 'bills', title: 'Bills register', blurb: 'Every bill, by status and budget head', group: 'Bills and payments', icon: FileText, roles: OFFICE },
-  { id: 'outstanding', title: 'Outstanding bills', blurb: 'Bills raised but not yet paid', group: 'Bills and payments', icon: Hourglass, roles: OFFICE },
-  { id: 'payments', title: 'Payment report', blurb: 'Paid bills with voucher and bank reference', group: 'Bills and payments', icon: BadgeIndianRupee, roles: ACCOUNTS },
+  { id: 'bills', title: 'Payments register', blurb: 'Every payment, by status and budget head', group: 'Payments and payments', icon: FileText, roles: OFFICE },
+  { id: 'outstanding', title: 'Outstanding payments', blurb: 'Payments raised but not yet paid', group: 'Payments and payments', icon: Hourglass, roles: OFFICE },
+  { id: 'payments', title: 'Payment report', blurb: 'Paid payments with voucher and bank reference', group: 'Payments and payments', icon: BadgeIndianRupee, roles: ACCOUNTS },
   { id: 'funds', title: 'General fund summary', blurb: 'College and Hostel accounts, four figures each', group: 'Funds', icon: Wallet, roles: ACCOUNTS },
   { id: 'collections', title: 'Hostel collection report', blurb: 'Hostel fee receipts from students', group: 'Hostel', icon: HandCoins, roles: ACCOUNTS },
   { id: 'hostelExpenses', title: 'Hostel expense report', blurb: 'Hostel expenses by category and status', group: 'Hostel', icon: ReceiptIndianRupee, roles: ACCOUNTS },
@@ -62,7 +62,7 @@ const deskOf = (b: Bill) => (b.status === 'Pending Verification' ? 'Superintende
 
 function recordLabel(s: State, a: AuditEvent): string {
   switch (a.entity) {
-    case 'Bill': return s.bills.find(x => x.id === a.entityId)?.billNo ?? a.entityId;
+    case 'Payment': return s.bills.find(x => x.id === a.entityId)?.billNo ?? a.entityId;
     case 'Sanction': return s.sanctions.find(x => x.id === a.entityId)?.refNo ?? a.entityId;
     case 'Budget': return s.budgets.find(x => x.id === a.entityId)?.refNo ?? a.entityId;
     case 'Purchase': return s.purchases.find(x => x.id === a.entityId)?.reqNo ?? a.entityId;
@@ -201,11 +201,11 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
           return [
             { label: 'Allocated', value: inr(allocated), sub: 'Approved budgets only', tone: 'brand', icon: <PieChart /> },
             { label: 'Paid', value: inr(paid), sub: `${pct(paid, allocated)}% of the allocation`, tone: 'leaf', icon: <BadgeIndianRupee /> },
-            { label: 'Committed', value: inr(committed), sub: 'Bills in the workflow, not yet paid', tone: 'amber', icon: <Hourglass /> },
-            { label: 'Available', value: inr(sum(rs.map(r => r.available))), sub: 'Free to raise new bills', tone: 'brand', solid: true, icon: <Wallet /> },
+            { label: 'Committed', value: inr(committed), sub: 'Payments in the workflow, not yet paid', tone: 'amber', icon: <Hourglass /> },
+            { label: 'Available', value: inr(sum(rs.map(r => r.available))), sub: 'Free to raise new payments', tone: 'brand', solid: true, icon: <Wallet /> },
           ];
         },
-        note: 'Committed means bills that are submitted, verified or approved but not yet paid. Available is allocated less paid less committed.',
+        note: 'Committed means payments that are submitted, verified or approved but not yet paid. Available is allocated less paid less committed.',
         empty: 'No budget head matches this view.',
       });
     }
@@ -228,13 +228,13 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
           const budget = sum(rs.map(r => r.allocated)), spent = sum(rs.map(r => r.paid));
           return [
             { label: 'Approved budget', value: inr(budget), sub: `${rs.filter(r => r.allocated > 0).length} heads with a budget`, tone: 'brand', icon: <PieChart /> },
-            { label: 'Expenditure', value: inr(spent), sub: 'Bills paid and posted', tone: 'leaf', icon: <BadgeIndianRupee /> },
-            { label: 'Budget not yet spent', value: inr(budget - spent), sub: 'Before bills still in the workflow', tone: 'sky', icon: <Wallet /> },
+            { label: 'Expenditure', value: inr(spent), sub: 'Payments paid and posted', tone: 'leaf', icon: <BadgeIndianRupee /> },
+            { label: 'Budget not yet spent', value: inr(budget - spent), sub: 'Before payments still in the workflow', tone: 'sky', icon: <Wallet /> },
             { label: 'Share of budget spent', value: `${pct(spent, budget)}%`, sub: `As on ${fmtDate(s.today)}`, tone: 'brand', solid: true, icon: <BarChart3 /> },
           ];
         },
         above: rs => <BudgetChart rows={rs} />,
-        note: 'Expenditure is money actually paid. A bill counts only when the Accountant pays it.',
+        note: 'Expenditure is money actually paid. A payment counts only when the Accountant pays it.',
         empty: 'No budget head matches this view.',
       });
     }
@@ -245,8 +245,8 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         rows, rowKey: b => b.id, unit: 'bills',
         filters: { quarter: true, range: true, head: true, selects: [{ slot: 'status', label: 'Status', options: ['Draft', 'Pending Verification', 'Pending Principal Approval', 'Approved', 'Returned', 'Rejected', 'Paid'] }] },
         cols: [
-          { key: 'no', header: 'Bill no', get: b => b.billNo, strong: true },
-          { key: 'date', header: 'Bill date', kind: 'date', get: b => b.date },
+          { key: 'no', header: 'Payment no', get: b => b.billNo, strong: true },
+          { key: 'date', header: 'Payment date', kind: 'date', get: b => b.date },
           { key: 'head', header: 'Budget head', get: b => headName(s, b.headId) },
           { key: 'vendor', header: 'Vendor', get: b => b.vendor },
           { key: 'desc', header: 'Description', get: b => b.description, wide: true },
@@ -256,13 +256,13 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         tiles: rs => {
           const paid = rs.filter(b => b.status === 'Paid'), moving = rs.filter(isCommitted);
           return [
-            { label: 'Bills', value: rs.length, sub: 'In this view', tone: 'brand', icon: <FileText /> },
+            { label: 'Payments', value: rs.length, sub: 'In this view', tone: 'brand', icon: <FileText /> },
             { label: 'Total value', value: inr(sum(rs.map(b => b.amount))), sub: 'All statuses shown', tone: 'sky', icon: <Layers /> },
-            { label: 'Paid', value: inr(sum(paid.map(b => b.amount))), sub: `${paid.length} bills paid`, tone: 'leaf', icon: <BadgeIndianRupee /> },
-            { label: 'In the workflow', value: inr(sum(moving.map(b => b.amount))), sub: `${moving.length} bills not yet paid`, tone: 'amber', icon: <Hourglass /> },
+            { label: 'Paid', value: inr(sum(paid.map(b => b.amount))), sub: `${paid.length} payments paid`, tone: 'leaf', icon: <BadgeIndianRupee /> },
+            { label: 'In the workflow', value: inr(sum(moving.map(b => b.amount))), sub: `${moving.length} payments not yet paid`, tone: 'amber', icon: <Hourglass /> },
           ];
         },
-        empty: 'No bill matches these filters.',
+        empty: 'No payment matches these filters.',
       });
     }
 
@@ -273,8 +273,8 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         rows, rowKey: b => b.id, unit: 'bills',
         filters: { head: true, selects: [{ slot: 'status', label: 'Status', options: ['Draft', 'Pending Verification', 'Pending Principal Approval', 'Approved', 'Returned'] }] },
         cols: [
-          { key: 'no', header: 'Bill no', get: b => b.billNo, strong: true },
-          { key: 'date', header: 'Bill date', kind: 'date', get: b => b.date },
+          { key: 'no', header: 'Payment no', get: b => b.billNo, strong: true },
+          { key: 'date', header: 'Payment date', kind: 'date', get: b => b.date },
           { key: 'head', header: 'Budget head', get: b => headName(s, b.headId) },
           { key: 'vendor', header: 'Vendor', get: b => b.vendor },
           { key: 'amount', header: 'Amount', kind: 'money', get: b => b.amount, total: true, strong: true },
@@ -285,14 +285,14 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         tiles: rs => {
           const approved = rs.filter(b => b.status === 'Approved'), waiting = rs.filter(b => b.status === 'Pending Verification' || b.status === 'Pending Principal Approval');
           return [
-            { label: 'Outstanding amount', value: inr(sum(rs.map(b => b.amount))), sub: `${rs.length} bills not yet paid`, tone: 'amber', solid: true, icon: <Hourglass /> },
+            { label: 'Outstanding amount', value: inr(sum(rs.map(b => b.amount))), sub: `${rs.length} payments not yet paid`, tone: 'amber', solid: true, icon: <Hourglass /> },
             { label: 'Approved, ready to pay', value: inr(sum(approved.map(b => b.amount))), sub: `${approved.length} with the Accountant`, tone: 'sky', icon: <BadgeIndianRupee /> },
             { label: 'Waiting for a decision', value: inr(sum(waiting.map(b => b.amount))), sub: `${waiting.length} with the Superintendent or Principal`, tone: 'amber', icon: <FileText /> },
-            { label: 'Oldest bill', value: rs.length ? `${Math.max(...rs.map(age))} days` : 'None', sub: 'Since the bill date', tone: 'brand', icon: <CalendarClock /> },
+            { label: 'Oldest payment', value: rs.length ? `${Math.max(...rs.map(age))} days` : 'None', sub: 'Since the payment date', tone: 'brand', icon: <CalendarClock /> },
           ];
         },
-        note: 'Rejected bills are closed and are left out. Paid bills are in the payment report.',
-        empty: 'No outstanding bill matches these filters. Every bill in this view is paid.',
+        note: 'Rejected payments are closed and are left out. Paid payments are in the payment report.',
+        empty: 'No outstanding payment matches these filters. Every payment in this view is paid.',
       });
     }
 
@@ -306,7 +306,7 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         cols: [
           { key: 'paid', header: 'Payment date', kind: 'date', get: b => b.payment?.date ?? '' },
           { key: 'voucher', header: 'Voucher no', get: b => b.payment?.voucherNo ?? '', strong: true },
-          { key: 'no', header: 'Bill no', get: b => b.billNo, nowrap: true },
+          { key: 'no', header: 'Payment no', get: b => b.billNo, nowrap: true },
           { key: 'vendor', header: 'Paid to', get: b => b.vendor },
           { key: 'head', header: 'Budget head', get: b => headName(s, b.headId) },
           { key: 'mode', header: 'Mode', get: b => b.payment?.mode ?? '' },
@@ -499,7 +499,7 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         tiles: rs => [
           { label: 'Events', value: rs.length, sub: 'In this view', tone: 'brand', solid: true, icon: <ShieldCheck /> },
           { label: 'Desks involved', value: new Set(rs.map(a => a.by)).size, sub: 'of the four desks', tone: 'sky', icon: <Users /> },
-          { label: 'Records touched', value: new Set(rs.map(a => `${a.entity}|${a.entityId}`)).size, sub: 'Bills, budgets, receipts and more', tone: 'leaf', icon: <Layers /> },
+          { label: 'Records touched', value: new Set(rs.map(a => `${a.entity}|${a.entityId}`)).size, sub: 'Payments, budgets, receipts and more', tone: 'leaf', icon: <Layers /> },
           { label: 'Latest event', value: rs.length ? fmtDate(rs[0].at) : 'None', sub: rs.length ? rs[0].action : 'Nothing recorded in this view', tone: 'brand', icon: <CalendarClock /> },
         ],
         note: 'The audit trail is written by the system each time a desk acts. It cannot be edited.',

@@ -76,14 +76,14 @@ export default function AccountantDashboard() {
   const spentPct = Math.round(f.spentPct);
   const fund = (part: FundPart) => () => fundDetail(s, 'COLLEGE', part, 'ACCOUNTANT');
   const stage = (label: string, where: string, tone: DetailTone, list: Bill[], to: string, open: string, empty: string, note: string) => () =>
-    billsDetail('Bill pipeline', label, where, tone, list, empty, note, { label: open, to });
+    billsDetail('Payment pipeline', label, where, tone, list, empty, note, { label: open, to });
 
   // Wall-clock hour is used only to choose the greeting; every business date on this page comes from the demo clock.
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const waiting: string[] = [];
-  if (pipe.approved.count) waiting.push(`${pipe.approved.count} approved ${pipe.approved.count === 1 ? 'bill is' : 'bills are'} ready for payment`);
-  if (pipe.returned.count) waiting.push(`${pipe.returned.count} ${pipe.returned.count === 1 ? 'bill has' : 'bills have'} come back to you`);
+  if (pipe.approved.count) waiting.push(`${pipe.approved.count} approved ${pipe.approved.count === 1 ? 'payment is' : 'payments are'} ready for payment`);
+  if (pipe.returned.count) waiting.push(`${pipe.returned.count} ${pipe.returned.count === 1 ? 'payment has' : 'payments have'} come back to you`);
   const subtitle = `${fmtDay(s.today)} · ${waiting.length ? waiting.join(' and ') : 'Nothing is waiting on your desk'}`;
 
   const peak = flow.reduce((best, m) => (m.outMonth > best.outMonth ? m : best), flow[0]);
@@ -93,7 +93,7 @@ export default function AccountantDashboard() {
     <>
       <PageHeader title={`${greeting}, ${ROLE_PERSON.ACCOUNTANT}`} subtitle={subtitle}>
         <Button variant="soft" className="!bg-white hover:!bg-brand-tint" icon={<Landmark />} onClick={() => nav('/accountant/sanctions?new=1')}>Record sanction</Button>
-        <Button icon={<FilePlus2 />} onClick={() => nav('/accountant/bills?new=1')}>New bill</Button>
+        <Button icon={<FilePlus2 />} onClick={() => nav('/accountant/bills?new=1')}>New payment</Button>
       </PageHeader>
 
       {/* the college account as one sum */}
@@ -109,29 +109,29 @@ export default function AccountantDashboard() {
         <Op>−</Op>
         <Figure label="Spent" value={f.spent} sub={`${spentPct}% of this year's funds`} className="bg-amber-tint text-ink" detail={fund('spent')} />
         <Op>=</Op>
-        <Figure label="Balance" value={f.balance} sub={f.pending > 0 ? `${inr(f.available)} free after bills in progress` : `${100 - spentPct}% still available`} className="bg-brand text-white [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white" detail={fund('balance')} />
+        <Figure label="Balance" value={f.balance} sub={f.pending > 0 ? `${inr(f.available)} free after payments in progress` : `${100 - spentPct}% still available`} className="bg-brand text-white [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white" detail={fund('balance')} />
       </div>
 
       {/* bill pipeline */}
       <Card className="mt-4">
         <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
           <div className="mr-auto">
-            <h3 className="text-[19px] font-semibold tracking-tight">Bill pipeline</h3>
-            <div className="mt-0.5 text-[13.5px] text-body">Where every unpaid bill is sitting right now. A bill reaches the ledger only when you pay it.</div>
+            <h3 className="text-[19px] font-semibold tracking-tight">Payment pipeline</h3>
+            <div className="mt-0.5 text-[13.5px] text-body">Where every unpaid payment is sitting right now. A payment reaches the ledger only when you pay it.</div>
           </div>
           <Link to="/accountant/budget" className="flex items-center gap-2 rounded-full bg-ground px-4 py-2 text-[13px] text-body transition hover:bg-brand-tint">
             <PieChart className="h-4 w-4 text-brand" />Approved budget<b className="num font-display text-[14.5px] font-semibold text-ink">{inr(budget)}</b>
           </Link>
           <Link to="/accountant/bills" className="flex items-center gap-2 rounded-full bg-ground px-4 py-2 text-[13px] text-body transition hover:bg-brand-tint">
-            <FileText className="h-4 w-4 text-brand" />Bills created<b className="num font-display text-[14.5px] font-semibold text-ink">{s.bills.length}</b>
+            <FileText className="h-4 w-4 text-brand" />Payments created<b className="num font-display text-[14.5px] font-semibold text-ink">{s.bills.length}</b>
           </Link>
         </div>
         <div className="five-up">
-          <Stage detail={stage('Drafts', 'with you, not yet submitted', 'brand', pipe.draft.list, '/accountant/bills?tab=draft', 'Open drafts', 'No draft is waiting. A bill you save without submitting stays here.', 'A draft does not reserve budget until you submit it.')} label="Drafts" where="With you, not yet submitted" count={pipe.draft.count} amount={pipe.draft.amount} tone="brand" />
-          <Stage detail={stage('Awaiting verification', 'with the Superintendent', 'amber', pipe.verify.list, '/accountant/bills?tab=verification', 'Open these bills', 'No bill is with the Superintendent.', 'These bills already reserve budget under their heads.')} label="Awaiting verification" where="With the Superintendent" count={pipe.verify.count} amount={pipe.verify.amount} tone="amber" />
-          <Stage detail={stage('Awaiting Principal', 'verified, final approval due', 'amber', pipe.principal.list, '/accountant/bills?tab=principal', 'Open these bills', 'No bill is with the Principal.', 'The Superintendent has verified these. The Principal decides next.')} label="Awaiting Principal" where="Verified, final approval due" count={pipe.principal.count} amount={pipe.principal.amount} tone="amber" />
-          <Stage detail={stage('Approved, waiting for payment', 'ready for you to pay', 'sky', pipe.approved.list, '/accountant/payments', 'Open payments', 'No payment is due. Bills arrive here when the Principal approves them.', 'Paying a bill posts it to the ledger and reduces the balance.')} label="Approved, waiting for payment" where="Ready for you to pay" count={pipe.approved.count} amount={pipe.approved.amount} tone="sky" />
-          <Stage detail={stage('Returned', 'back with you for correction', 'rose', pipe.returned.list, '/accountant/bills?tab=returned', 'Open returned bills', 'Nothing has been returned.', 'Correct each bill using the remarks and send it again.')} label="Returned" where="Back with you for correction" count={pipe.returned.count} amount={pipe.returned.amount} tone="rose" />
+          <Stage detail={stage('Drafts', 'with you, not yet submitted', 'brand', pipe.draft.list, '/accountant/bills?tab=draft', 'Open drafts', 'No draft is waiting. A payment you save without submitting stays here.', 'A draft does not reserve budget until you submit it.')} label="Drafts" where="With you, not yet submitted" count={pipe.draft.count} amount={pipe.draft.amount} tone="brand" />
+          <Stage detail={stage('Awaiting verification', 'with the Superintendent', 'amber', pipe.verify.list, '/accountant/bills?tab=verification', 'Open these payments', 'No payment is with the Superintendent.', 'These payments already reserve budget under their heads.')} label="Awaiting verification" where="With the Superintendent" count={pipe.verify.count} amount={pipe.verify.amount} tone="amber" />
+          <Stage detail={stage('Awaiting Principal', 'verified, final approval due', 'amber', pipe.principal.list, '/accountant/bills?tab=principal', 'Open these payments', 'No payment is with the Principal.', 'The Superintendent has verified these. The Principal decides next.')} label="Awaiting Principal" where="Verified, final approval due" count={pipe.principal.count} amount={pipe.principal.amount} tone="amber" />
+          <Stage detail={stage('Approved, waiting for payment', 'ready for you to pay', 'sky', pipe.approved.list, '/accountant/payments', 'Open payments', 'No payment is due. Payments arrive here when the Principal approves them.', 'Paying a payment posts it to the ledger and reduces the balance.')} label="Approved, waiting for payment" where="Ready for you to pay" count={pipe.approved.count} amount={pipe.approved.amount} tone="sky" />
+          <Stage detail={stage('Returned', 'back with you for correction', 'rose', pipe.returned.list, '/accountant/bills?tab=returned', 'Open returned payments', 'Nothing has been returned.', 'Correct each payment using the remarks and send it again.')} label="Returned" where="Back with you for correction" count={pipe.returned.count} amount={pipe.returned.amount} tone="rose" />
         </div>
       </Card>
 
@@ -139,20 +139,20 @@ export default function AccountantDashboard() {
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Card className="flex flex-col">
           <CardTitle title="Returned to you" note="Correct these and send them again">
-            <Link to="/accountant/bills?tab=returned" className="text-[13px] font-semibold text-brand">Open bills</Link>
+            <Link to="/accountant/bills?tab=returned" className="text-[13px] font-semibold text-brand">Open payments</Link>
           </CardTitle>
           {pipe.returned.count === 0 ? (
             <div className="grid flex-1 place-content-center justify-items-center py-8 text-center">
               <CircleCheck className="h-7 w-7 text-leaf" />
               <div className="mt-2 font-display text-[17px] font-semibold">Nothing has been returned</div>
-              <div className="mt-0.5 max-w-xs text-[13.5px] text-body">If the Superintendent or the Principal sends a bill back, it appears here with their remarks.</div>
+              <div className="mt-0.5 max-w-xs text-[13.5px] text-body">If the Superintendent or the Principal sends a payment back, it appears here with their remarks.</div>
             </div>
           ) : (
             <div className="grid gap-2.5">
               {pipe.returned.list.slice(0, 4).map(b => {
                 const r = lastReturn(b);
                 return (
-                  <Tap key={b.id} chip="none" detail={() => billDetail(s, b, { label: 'Correct this bill', to: '/accountant/bills?tab=returned' })} className="group grid grid-cols-[40px_minmax(0,1fr)_auto] items-start gap-3 rounded-tile bg-rose-tint p-3.5">
+                  <Tap key={b.id} chip="none" detail={() => billDetail(s, b, { label: 'Correct this payment', to: '/accountant/bills?tab=returned' })} className="group grid grid-cols-[40px_minmax(0,1fr)_auto] items-start gap-3 rounded-tile bg-rose-tint p-3.5">
                     <span className="grid h-10 w-10 place-items-center rounded-[14px] bg-rose text-white"><CornerUpLeft className="h-[17px] w-[17px]" /></span>
                     <span className="min-w-0">
                       <span className="block truncate text-[14.5px] font-semibold">{b.vendor}</span>
@@ -178,12 +178,12 @@ export default function AccountantDashboard() {
             <div className="grid flex-1 place-content-center justify-items-center py-8 text-center">
               <BadgeIndianRupee className="h-7 w-7 text-sky" />
               <div className="mt-2 font-display text-[17px] font-semibold">No payments are due</div>
-              <div className="mt-0.5 max-w-xs text-[13.5px] text-body">Bills arrive here as soon as the Principal approves them. Paying a bill posts it to the ledger.</div>
+              <div className="mt-0.5 max-w-xs text-[13.5px] text-body">Payments arrive here as soon as the Principal approves them. Paying a payment posts it to the ledger.</div>
             </div>
           ) : (
             <div className="grid gap-2.5">
               {pipe.approved.list.slice(0, 4).map(b => (
-                <Tap key={b.id} chip="none" detail={() => billDetail(s, b, { label: 'Pay this bill', to: `/accountant/payments?pay=${b.id}` })} className="group grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 rounded-tile bg-sky-tint p-3.5">
+                <Tap key={b.id} chip="none" detail={() => billDetail(s, b, { label: 'Pay this payment', to: `/accountant/payments?pay=${b.id}` })} className="group grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 rounded-tile bg-sky-tint p-3.5">
                   <span className="grid h-10 w-10 place-items-center rounded-[14px] bg-sky text-white"><BadgeIndianRupee className="h-[17px] w-[17px]" /></span>
                   <span className="min-w-0">
                     <span className="block truncate text-[14.5px] font-semibold">{b.vendor}</span>
@@ -249,7 +249,7 @@ export default function AccountantDashboard() {
             <Link to="/accountant/budget" className="text-[13px] font-semibold text-brand">All heads</Link>
           </CardTitle>
           {heads.length === 0 ? (
-            <div className="py-10 text-center text-sm text-body">No budget has been approved yet. The Superintendent prepares it and the Principal approves it. Bills can be raised after that.</div>
+            <div className="py-10 text-center text-sm text-body">No budget has been approved yet. The Superintendent prepares it and the Principal approves it. Payments can be raised after that.</div>
           ) : (
             <div className="grid gap-1">
               {heads.map(h => {
@@ -274,7 +274,7 @@ export default function AccountantDashboard() {
             <Link to="/accountant/ledger" className="text-[13px] font-semibold text-brand">General ledger</Link>
           </CardTitle>
           {recent.length === 0 ? (
-            <div className="py-10 text-center text-sm text-body">The ledger is empty. Entries appear when a sanction is posted or a bill is paid.</div>
+            <div className="py-10 text-center text-sm text-body">The ledger is empty. Entries appear when a sanction is posted or a payment is paid.</div>
           ) : (
             <div className="grid gap-1">
               {recent.map(j => {
