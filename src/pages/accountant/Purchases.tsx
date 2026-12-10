@@ -1,11 +1,12 @@
-// Purchase management. The Accountant drafts a requisition with items and vendor quotations, recommends
+// Purchase management. The Assistant drafts a requisition with items and vendor quotations, recommends
 // a vendor, sends it for verification, and after approval issues the purchase order and records the goods.
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Building2, ClipboardList, CornerUpLeft, Download, FilePen, Hourglass, Info, PackageCheck, Pencil, Plus, Send, ShoppingCart, Store, Tags, Trash2, Truck } from 'lucide-react';
 import { useStore, type PurchaseInput } from '../../lib/store';
-import { ROLE_LABEL, type Purchase, type PurchaseItem, type Quotation, type Vendor } from '../../lib/types';
-import { headName, headRow, purchaseQuote, purchaseTotal, vendorName } from '../../lib/selectors';
+import { ROLE_LABEL, type BudgetHead, type Purchase, type PurchaseItem, type Quotation, type Vendor } from '../../lib/types';
+import { HEAD_GROUPS } from '../../lib/seed';
+import { headRow, purchaseQuote, purchaseTotal, vendorName } from '../../lib/selectors';
 import { downloadCsv, fmtDate, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
 import { Button, Card, Combo, DataTable, Empty, Field, Input, KeyValue, Modal, MoneyInput, Pill, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
@@ -17,6 +18,8 @@ const blank = (): PurchaseInput => ({ headId: '', title: '', justification: '', 
 const editable = (p: Purchase) => p.status === 'Draft' || p.status === 'Returned';
 const lastSetback = (p: Purchase) => [...p.history].reverse().find(h => /Returned|Rejected/.test(h.action));
 const itemsTotal = (items: PurchaseItem[]) => items.reduce((a, i) => a + i.qty * i.rate, 0);
+/** A Block Grant budget head as the government prints it: code, then name. */
+const headLabel = (d: { heads: BudgetHead[] }, id: string) => { const h = d.heads.find(x => x.id === id); return h ? `${h.code} · ${h.name}` : '—'; };
 const lowestOf = (quotes: Quotation[]) => quotes.filter(q => q.amount > 0).reduce<Quotation | null>((best, q) => (!best || q.amount < best.amount ? q : best), null);
 
 /** Whole-number input (quantity, delivery days). */
@@ -113,15 +116,15 @@ export default function Purchases() {
     if (report(s.submitPurchase(p.id), `${p.reqNo} submitted for verification`)) setDetailId(null);
   };
   const exportCsv = () => downloadCsv(`purchase-requisitions-${s.fy}.csv`, [
-    ['Requisition', 'Date', 'Title', 'Budget head', 'Estimated total', 'Recommended vendor', 'Recommended quotation', 'Purchase order', 'Goods received', 'Status'],
-    ...rows.map(p => [p.reqNo, p.date, p.title, headName(s, p.headId), purchaseTotal(p), p.selectedVendorId ? vendorName(s, p.selectedVendorId) : '', p.selectedVendorId ? purchaseQuote(p) : '', p.poNo ?? '', p.grnDate ?? '', p.status]),
+    ['Requisition', 'Date', 'Title', 'Block Grant budget head', 'Estimated total', 'Recommended vendor', 'Recommended quotation', 'Purchase order', 'Goods received', 'Status'],
+    ...rows.map(p => [p.reqNo, p.date, p.title, headLabel(s, p.headId), purchaseTotal(p), p.selectedVendorId ? vendorName(s, p.selectedVendorId) : '', p.selectedVendorId ? purchaseQuote(p) : '', p.poNo ?? '', p.grnDate ?? '', p.status]),
   ]);
 
   const columns: Column<Purchase>[] = [
     { key: 'no', header: 'Req. no.', sort: p => p.reqNo, render: p => <span className="whitespace-nowrap font-semibold">{p.reqNo}</span> },
     { key: 'date', header: 'Date', sort: p => p.date, render: p => <span className="whitespace-nowrap text-body">{fmtDate(p.date)}</span> },
     { key: 'title', header: 'Title', sort: p => p.title, render: p => <span className="block max-w-[240px] truncate">{p.title}</span> },
-    { key: 'head', header: 'Head', sort: p => headName(s, p.headId), render: p => <span className="whitespace-nowrap text-body">{headName(s, p.headId)}</span> },
+    { key: 'head', header: 'Budget head', sort: p => headLabel(s, p.headId), render: p => <span className="block max-w-[230px] truncate text-body" title={headLabel(s, p.headId)}>{headLabel(s, p.headId)}</span> },
     { key: 'est', header: 'Estimated total', align: 'right', sort: p => purchaseTotal(p), render: p => inr(purchaseTotal(p)) },
     {
       key: 'quote', header: 'Recommended quotation', align: 'right', sort: p => (p.selectedVendorId ? purchaseQuote(p) : 0), render: p => p.selectedVendorId ? (
@@ -174,7 +177,7 @@ export default function Purchases() {
               columns={columns}
               rowKey={p => p.id}
               pageSize={10}
-              search={p => `${p.reqNo} ${p.title} ${headName(s, p.headId)} ${p.status} ${vendorName(s, p.selectedVendorId)} ${p.poNo ?? ''}`}
+              search={p => `${p.reqNo} ${p.title} ${headLabel(s, p.headId)} ${p.status} ${vendorName(s, p.selectedVendorId)} ${p.poNo ?? ''}`}
               placeholder="Search requisition, head or vendor"
               onRowClick={p => setDetailId(p.id)}
               toolbar={rows.length > 0 ? <Button size="sm" variant="soft" icon={<Download />} onClick={exportCsv}>Export</Button> : undefined}
@@ -242,10 +245,14 @@ export default function Purchases() {
             <Field label="Title">
               <Input value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} placeholder="For example, Laboratory stools, 60 nos" />
             </Field>
-            <Field label="Budget head" hint={formHead ? (formHead.allocated > 0 ? `${inr(formHead.available)} available under ${formHead.name}.` : `${formHead.name} has no approved budget, so this cannot be approved yet.`) : undefined}>
+            <Field label="Block Grant budget head" hint={formHead ? (formHead.allocated > 0 ? `${inr(formHead.available)} available under ${formHead.code} · ${formHead.name}.` : `${formHead.code} · ${formHead.name} has no approved budget, so this cannot be approved yet.`) : 'Purchases are paid from the Block Grant, so each one sits on one of its budget heads.'}>
               <Select value={form.headId} onChange={e => setForm(f => ({ ...f, headId: e.target.value }))}>
                 <option value="">Choose a head</option>
-                {s.heads.map(h => { const r = headRow(s, h.id); return <option key={h.id} value={h.id}>{h.code} · {h.name} · {r.allocated > 0 ? `${inrShort(r.available)} available` : 'no approved budget'}</option>; })}
+                {HEAD_GROUPS.map(g => (
+                  <optgroup key={g} label={g}>
+                    {s.heads.filter(h => h.group === g).map(h => { const r = headRow(s, h.id); return <option key={h.id} value={h.id}>{h.code} · {h.name} · {r.allocated > 0 ? `${inrShort(r.available)} available` : 'no approved budget'}</option>; })}
+                  </optgroup>
+                ))}
               </Select>
             </Field>
             <Field label="Justification" className="sm:col-span-2">
@@ -359,7 +366,7 @@ export default function Purchases() {
           ) : undefined
         ) : undefined}
       >
-        {detail && <PurchaseDetail purchase={detail} vendorLabel={id => vendorName(s, id)} head={headName(s, detail.headId)} />}
+        {detail && <PurchaseDetail purchase={detail} vendorLabel={id => vendorName(s, id)} head={headLabel(s, detail.headId)} />}
       </Modal>
     </>
   );
@@ -398,7 +405,7 @@ function PurchaseDetail({ purchase: p, vendorLabel, head }: { purchase: Purchase
 
       <KeyValue cols={3} items={[
         ['Requisition number', p.reqNo],
-        ['Budget head', head],
+        ['Block Grant budget head', head],
         ['Recommended vendor', chosen ? vendorLabel(chosen.vendorId) : 'Not chosen yet'],
       ]} />
       {p.justification && (

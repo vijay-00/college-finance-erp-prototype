@@ -1,20 +1,34 @@
 // Pure read-only calculations over the data. Every figure on screen comes from here,
 // and money figures are always derived from posted journals, never copied from other screens.
-import type { Bill, Budget, Data, Fund, HostelExpense, Journal, Purchase, Tender } from './types';
-import { ACC, BANK_OF, GRANT_HEAD, HOSTEL_FEES_HEAD, expenseAccount } from './seed';
+import type { Account, Bill, Budget, Data, Desk, Fund, HostelExpense, Journal, Purchase, Tender } from './types';
+import { ACC, BLOCK_GRANT, GRANT_HEAD, HOSTEL_FEES_HEAD, MAIN_HOSTEL, expenseAccount } from './seed';
 import { MONTHS, daysBetween, fyMonthIndex } from './format';
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
+// ───────── bank accounts ─────────
+export const accountOf = (d: Data, id: Fund): Account | undefined => d.accounts.find(a => a.id === id);
+/** Ledger code of an account's bank balance. */
+export const bankOf = (d: Data, id: Fund): string => accountOf(d, id)?.bank ?? '';
+export const deskOf = (d: Data, id: Fund): Desk => accountOf(d, id)?.desk ?? 'COLLEGE';
+/** The account's name as shown on screen, for example "Block Grant account". */
+export const accountLabel = (d: Data, id: Fund): string => accountOf(d, id)?.name ?? 'Account';
+export const accountNote = (d: Data, id: Fund): string => accountOf(d, id)?.note ?? '';
+export const accountsOf = (d: Data, desk: Desk): Account[] => d.accounts.filter(a => a.desk === desk);
+/** Only the Block Grant account is spent against budget heads. */
+export const isBudgeted = (id: Fund) => id === BLOCK_GRANT;
+
+/** Name of a ledger account. */
 export function accountName(d: Data, code: string): string {
+  const bank = d.accounts.find(a => a.bank === code);
+  if (bank) return bank.name;
+  const opening = d.accounts.find(a => a.openingCode === code);
+  if (opening) return `${opening.name} · opening balance`;
   const fixed: Record<string, string> = {
-    [ACC.COLLEGE_BANK]: 'College bank account',
-    [ACC.HOSTEL_BANK]: 'Hostel bank account',
-    [ACC.OPENING_COLLEGE]: 'College fund · opening balance',
-    [ACC.OPENING_HOSTEL]: 'Hostel fund · opening balance',
     [ACC.BANK_INTEREST]: 'Bank interest received',
     [ACC.BANK_CHARGES]: 'Bank charges',
     [ACC.HOSTEL_EXPENSE]: 'Hostel payments',
+    [ACC.OTHER_PAYMENTS]: 'Payments from other accounts',
   };
   if (fixed[code]) return fixed[code];
   const receiptHead = d.receiptHeads.find(h => h.account === code);
@@ -32,17 +46,16 @@ export function accountBalance(d: Data, code: string): number {
 
 export interface FundSummary {
   fund: Fund; opening: number; moneyIn: number; spent: number; balance: number;
-  /** Hostel: expenses waiting for the Principal. College: bills submitted, verified or approved but not yet paid. */
+  /** Payments already promised from this account but not yet paid: with the Superintendent or the Principal, or approved. */
   pending: number;
   /** balance − pending: what can still be committed without overspending. */
   available: number;
   spentPct: number;
 }
 export function fundSummary(d: Data, fund: Fund): FundSummary {
-  const bank = BANK_OF[fund];
+  const bank = bankOf(d, fund);
   let opening = 0, moneyIn = 0, spent = 0;
   for (const j of d.journals) {
-    if (j.fund !== fund) continue;
     for (const l of j.lines) {
       if (l.account !== bank) continue;
       if (j.kind === 'Opening') opening += l.debit - l.credit;
@@ -50,24 +63,36 @@ export function fundSummary(d: Data, fund: Fund): FundSummary {
     }
   }
   const balance = opening + moneyIn - spent;
-  const pending = fund === 'HOSTEL'
-    ? sum(d.expenses.filter(e => e.status === 'Pending Principal Approval').map(e => e.amount))
-    : sum(d.bills.filter(isCommitted).map(b => b.amount));
+  // money already promised from this account: hostel payments with the Principal, and college payments on their way to being paid
+  const pending = sum(d.expenses.filter(e => e.fund === fund && e.status === 'Pending Principal Approval').map(e => e.amount))
+    + sum(d.bills.filter(b => b.fund === fund && isCommitted(b)).map(b => b.amount));
   const total = opening + moneyIn;
   return { fund, opening, moneyIn, spent, balance, pending, available: balance - pending, spentPct: total > 0 ? (spent / total) * 100 : 0 };
 }
+export interface AccountRow extends FundSummary { account: Account }
+/** Every account of a desk (or of both) with its opening balance, receipts, payments and balance. */
+export const accountRows = (d: Data, desk?: Desk): AccountRow[] => d.accounts.filter(a => !desk || a.desk === desk).map(account => ({ account, ...fundSummary(d, account.id) }));
 
 /** A bill that has left the Accountant's desk but is not paid yet reserves budget. */
 export const isCommitted = (b: Bill) => b.status === 'Pending Verification' || b.status === 'Pending Principal Approval' || b.status === 'Approved';
 
-export interface HeadRow { headId: string; code: string; name: string; allocated: number; paid: number; committed: number; available: number; usedPct: number }
-export function headRow(d: Data, headId: string, excludeBillId?: string): HeadRow {
+/**
+ * One budget head. `allocated` is what approved budgets gave it plus budget moved in by the Principal's note orders,
+ * less budget moved out. `reservedOut` is budget in a note waiting for the Principal, which cannot be spent meanwhile.
+ */
+export interface HeadRow { headId: string; code: string; name: string; budgeted: number; movedIn: number; movedOut: number; reservedOut: number; allocated: number; paid: number; committed: number; available: number; usedPct: number }
+export function headRow(d: Data, headId: string, excludeBillId?: string, excludeMoveId?: string): HeadRow {
   const head = d.heads.find(h => h.id === headId)!;
-  const allocated = sum(d.budgets.filter(b => b.status === 'Approved').flatMap(b => b.lines.filter(l => l.headId === headId).map(l => l.amount)));
+  const budgeted = sum(d.budgets.filter(b => b.status === 'Approved').flatMap(b => b.lines.filter(l => l.headId === headId).map(l => l.amount)));
+  const moves = d.reappropriations ?? [];
+  const movedIn = sum(moves.filter(m => m.status === 'Approved' && m.toHeadId === headId).map(m => m.amount));
+  const movedOut = sum(moves.filter(m => m.status === 'Approved' && m.fromHeadId === headId).map(m => m.amount));
+  const reservedOut = sum(moves.filter(m => m.status === 'Submitted' && m.fromHeadId === headId && m.id !== excludeMoveId).map(m => m.amount));
+  const allocated = budgeted + movedIn - movedOut;
   const bills = d.bills.filter(b => b.headId === headId && b.id !== excludeBillId);
   const paid = sum(bills.filter(b => b.status === 'Paid').map(b => b.amount));
   const committed = sum(bills.filter(isCommitted).map(b => b.amount));
-  return { headId, code: head?.code ?? '', name: head?.name ?? headId, allocated, paid, committed, available: allocated - paid - committed, usedPct: allocated > 0 ? ((paid + committed) / allocated) * 100 : 0 };
+  return { headId, code: head?.code ?? '', name: head?.name ?? headId, budgeted, movedIn, movedOut, reservedOut, allocated, paid, committed, available: allocated - paid - committed - reservedOut, usedPct: allocated > 0 ? ((paid + committed + reservedOut) / allocated) * 100 : 0 };
 }
 export const headRows = (d: Data): HeadRow[] => d.heads.map(h => headRow(d, h.id));
 export const budgetTotal = (b: Budget) => sum(b.lines.map(l => l.amount));
@@ -84,15 +109,16 @@ export const studentName = (d: Data, id: string) => d.students.find(s => s.id ==
 /** Date an item last changed hands — used for "days waiting". */
 export const lastEventAt = (x: { history: { at: string }[] }) => x.history[x.history.length - 1]?.at ?? '';
 
-export type ApprovalKind = 'bills' | 'budgets' | 'purchases' | 'tenders' | 'hostel';
+export type ApprovalKind = 'bills' | 'budgets' | 'reapp' | 'purchases' | 'tenders' | 'hostel';
 export interface ApprovalItem { kind: ApprovalKind; kindLabel: string; id: string; title: string; sub: string; amount: number; since: string; daysWaiting: number; stage: string }
 /** Everything sitting on the Principal's desk, oldest first. */
 export function principalQueue(d: Data, today: string): ApprovalItem[] {
   const mk = (kind: ApprovalKind, kindLabel: string, id: string, title: string, sub: string, amount: number, since: string, stage: string): ApprovalItem =>
     ({ kind, kindLabel, id, title, sub, amount, since, daysWaiting: Math.max(0, daysBetween(since, today)), stage });
   const out: ApprovalItem[] = [
-    ...d.bills.filter(b => b.status === 'Pending Principal Approval').map(b => mk('bills', 'Payment', b.id, `Payment ${b.billNo.slice(-4)} · ${headName(d, b.headId)}`, b.vendor, b.amount, lastEventAt(b), 'Verified')),
+    ...d.bills.filter(b => b.status === 'Pending Principal Approval').map(b => mk('bills', 'Payment', b.id, `Payment ${b.billNo.slice(-4)} · ${b.headId ? headName(d, b.headId) : b.category ?? accountLabel(d, b.fund)}`, b.vendor, b.amount, lastEventAt(b), 'Verified')),
     ...d.budgets.filter(b => b.status === 'Submitted').map(b => mk('budgets', 'Budget', b.id, b.title, `${b.lines.length} budget heads`, budgetTotal(b), lastEventAt(b), 'Submitted')),
+    ...(d.reappropriations ?? []).filter(m => m.status === 'Submitted').map(m => mk('reapp', 'Re-appropriation', m.id, `${headName(d, m.fromHeadId)} to ${headName(d, m.toHeadId)}`, 'Budget moved between heads', m.amount, lastEventAt(m), 'Submitted')),
     ...d.purchases.filter(p => p.status === 'Pending Principal Approval').map(p => mk('purchases', 'Purchase', p.id, p.title, `${p.reqNo} · ${p.quotations.length} quotations`, purchaseQuote(p), lastEventAt(p), 'Verified')),
     ...d.tenders.filter(t => t.status === 'Pending Principal Approval').map(t => mk('tenders', 'Tender', t.id, t.title, `${t.refNo} · ${t.bids.length} bids`, lowestBid(t)?.amount ?? t.estimate, lastEventAt(t), 'Verified')),
     ...d.expenses.filter(e => e.status === 'Pending Principal Approval').map(e => mk('hostel', 'Hostel', e.id, e.description, `Warden · ${e.category}`, e.amount, lastEventAt(e), 'Pending')),
@@ -101,7 +127,7 @@ export function principalQueue(d: Data, today: string): ApprovalItem[] {
 }
 export function principalCounts(d: Data, today: string): Record<ApprovalKind, number> & { total: number } {
   const q = principalQueue(d, today);
-  const c = { bills: 0, budgets: 0, purchases: 0, tenders: 0, hostel: 0, total: q.length };
+  const c = { bills: 0, budgets: 0, reapp: 0, purchases: 0, tenders: 0, hostel: 0, total: q.length };
   q.forEach(i => { c[i.kind]++; });
   return c;
 }
@@ -141,10 +167,10 @@ export function trialBalance(d: Data): { rows: TrialRow[]; totals: Omit<TrialRow
 
 /** Cumulative money received and spent on a fund's bank account, month by month up to `today`. */
 export function monthlyFlow(d: Data, fund: Fund, today: string): { month: string; received: number; spent: number; inMonth: number; outMonth: number }[] {
-  const bank = BANK_OF[fund];
+  const bank = bankOf(d, fund);
   const inn = Array(12).fill(0), out = Array(12).fill(0);
   for (const j of d.journals) {
-    if (j.fund !== fund || j.kind === 'Opening') continue;
+    if (j.kind === 'Opening') continue;
     for (const l of j.lines) if (l.account === bank) { inn[fyMonthIndex(j.date)] += l.debit; out[fyMonthIndex(j.date)] += l.credit; }
   }
   const last = fyMonthIndex(today);
@@ -160,38 +186,49 @@ export function hostelByCategory(d: Data): { category: string; amount: number }[
 // ───────── receipts ─────────
 /** One line of the Receipts page, whatever it is kept as underneath (sanction, student collection or other receipt). */
 export interface ReceiptRow {
-  key: string; source: 'sanction' | 'collection' | 'receipt'; id: string; fund: Fund; receiptNo: string; date: string;
+  key: string; source: 'sanction' | 'collection' | 'receipt' | 'transfer'; id: string; fund: Fund; receiptNo: string; date: string;
   headId: string; headName: string; from: string; amount: number; mode: string; refNo: string; description: string;
   document?: string; status: 'Draft' | 'Posted';
 }
-export const receiptHeadName = (d: Data, id: string) => d.receiptHeads.find(h => h.id === id)?.name ?? '—';
+/** Pseudo receipt head for money moved in from another account. */
+export const TRANSFER_HEAD = 'TRANSFER';
+export const receiptHeadName = (d: Data, id: string) => (id === TRANSFER_HEAD ? 'Transfer from another account' : d.receiptHeads.find(h => h.id === id)?.name ?? '—');
+/** Everything received into one account: Block Grant instalments, student receipts, other receipts and transfers in. */
 export function receiptRows(d: Data, fund: Fund): ReceiptRow[] {
   const voucher = (refType: string, refId: string) => d.journals.find(j => j.refType === refType && j.refId === refId)?.voucherNo ?? '';
   const rows: ReceiptRow[] = [];
-  if (fund === 'COLLEGE') {
+  if (fund === BLOCK_GRANT) {
     for (const x of d.sanctions) rows.push({
       key: 'S' + x.id, source: 'sanction', id: x.id, fund, receiptNo: voucher('Sanction', x.id) || 'Not posted yet', date: x.date, headId: GRANT_HEAD, headName: receiptHeadName(d, GRANT_HEAD),
-      from: x.department, amount: x.amount, mode: 'Treasury transfer', refNo: x.refNo, description: x.remarks || `Quarter ${x.quarter} release`, document: x.document, status: x.status,
-    });
-  } else {
-    for (const c of d.collections) rows.push({
-      key: 'C' + c.id, source: 'collection', id: c.id, fund, receiptNo: c.receiptNo, date: c.date, headId: c.headId ?? HOSTEL_FEES_HEAD, headName: receiptHeadName(d, c.headId ?? HOSTEL_FEES_HEAD),
-      from: d.students.find(s => s.id === c.studentId)?.name ?? 'Student', amount: c.amount, mode: c.mode, refNo: '', description: c.description, document: c.document, status: 'Posted',
+      from: x.department, amount: x.amount, mode: 'Treasury transfer', refNo: x.refNo, description: x.remarks || `Instalment ${x.quarter} of the Block Grant`, document: x.document, status: x.status,
     });
   }
+  for (const c of d.collections) if ((c.fund ?? MAIN_HOSTEL) === fund) rows.push({
+    key: 'C' + c.id, source: 'collection', id: c.id, fund, receiptNo: c.receiptNo, date: c.date, headId: c.headId ?? HOSTEL_FEES_HEAD, headName: receiptHeadName(d, c.headId ?? HOSTEL_FEES_HEAD),
+    from: d.students.find(s => s.id === c.studentId)?.name ?? 'Student', amount: c.amount, mode: c.mode, refNo: '', description: c.description, document: c.document, status: 'Posted',
+  });
   for (const r of d.receipts) if (r.fund === fund) rows.push({
     key: 'R' + r.id, source: 'receipt', id: r.id, fund, receiptNo: r.receiptNo, date: r.date, headId: r.headId, headName: receiptHeadName(d, r.headId),
     from: r.from, amount: r.amount, mode: r.mode, refNo: r.refNo, description: r.description, document: r.document, status: r.status,
   });
+  for (const x of d.transfers) if (x.to === fund) rows.push({
+    key: 'T' + x.id, source: 'transfer', id: x.id, fund, receiptNo: x.transferNo, date: x.date, headId: TRANSFER_HEAD, headName: receiptHeadName(d, TRANSFER_HEAD),
+    from: accountLabel(d, x.from), amount: x.amount, mode: 'Account transfer', refNo: x.refNo, description: x.description, document: x.document, status: 'Posted',
+  });
   return rows.sort((a, b) => b.date.localeCompare(a.date) || b.receiptNo.localeCompare(a.receiptNo));
 }
-/** Posted receipts of one account, totalled by receipt head (heads with nothing received are included, at zero). */
+/** Receipt heads that can be used on an account: the heads of its desk; the government grant only on the Block Grant account. */
+export const receiptHeadsFor = (d: Data, fund: Fund) => d.receiptHeads.filter(h => h.desk === deskOf(d, fund) && (h.kind !== 'grant' || fund === BLOCK_GRANT));
+/** Posted receipts of one account, totalled by receipt head (heads with nothing received are included, at zero). Transfers in are a line of their own when there are any. */
 export function receiptsByHead(d: Data, fund: Fund): { headId: string; name: string; kind: string; amount: number; count: number }[] {
   const rows = receiptRows(d, fund).filter(r => r.status === 'Posted');
-  return d.receiptHeads.filter(h => h.fund === fund).map(h => {
+  const out = receiptHeadsFor(d, fund).map(h => {
     const mine = rows.filter(r => r.headId === h.id);
-    return { headId: h.id, name: h.name, kind: h.kind, amount: sum(mine.map(r => r.amount)), count: mine.length };
+    return { headId: h.id, name: h.name, kind: h.kind as string, amount: sum(mine.map(r => r.amount)), count: mine.length };
   });
+  const moved = rows.filter(r => r.source === 'transfer');
+  if (moved.length) out.push({ headId: TRANSFER_HEAD, name: 'Transfers from other accounts', kind: 'transfer', amount: sum(moved.map(r => r.amount)), count: moved.length });
+  return out;
 }
 
 /**
@@ -200,7 +237,7 @@ export function receiptsByHead(d: Data, fund: Fund): { headId: string; name: str
  */
 export interface RpLine { account: string; label: string; amount: number; count: number }
 export function receiptsPaymentsAccount(d: Data, fund: Fund, upTo?: string): { opening: number; receipts: RpLine[]; totalReceipts: number; payments: RpLine[]; totalPayments: number; closing: number } {
-  const bank = BANK_OF[fund];
+  const bank = bankOf(d, fund);
   let opening = 0;
   const rec = new Map<string, RpLine>(), pay = new Map<string, RpLine>();
   const add = (m: Map<string, RpLine>, account: string, amount: number, label?: string) => {
@@ -208,15 +245,19 @@ export function receiptsPaymentsAccount(d: Data, fund: Fund, upTo?: string): { o
     line.amount += amount; line.count += 1; m.set(account, line);
   };
   for (const j of d.journals) {
-    if (j.fund !== fund || (upTo && j.date > upTo)) continue;
-    if (j.kind === 'Opening') { opening += sum(j.lines.filter(l => l.account === bank).map(l => l.debit - l.credit)); continue; }
+    if (upTo && j.date > upTo) continue;
     if (!j.lines.some(l => l.account === bank)) continue;
+    if (j.kind === 'Opening') { opening += sum(j.lines.filter(l => l.account === bank).map(l => l.debit - l.credit)); continue; }
     for (const l of j.lines) {
       if (l.account === bank) continue;
-      if (l.credit > 0) add(rec, l.account, l.credit);
-      // every hostel payment goes to one ledger account, so the payment head (its category) is what the line is named after
-      const category = l.account === ACC.HOSTEL_EXPENSE && j.refType === 'Expense' ? d.expenses.find(e => e.id === j.refId)?.category : undefined;
-      if (l.debit > 0) add(pay, category ? `${l.account}:${category}` : l.account, l.debit, category);
+      // money moved between two accounts: the other side is another bank account
+      const other = d.accounts.find(a => a.bank === l.account);
+      if (l.credit > 0) add(rec, l.account, l.credit, other ? `Transfer from ${other.name}` : undefined);
+      // hostel payments, and payments from the other college accounts, each go to one ledger account,
+      // so the payment head is what the line is named after
+      const category = l.account === ACC.HOSTEL_EXPENSE && j.refType === 'Expense' ? d.expenses.find(e => e.id === j.refId)?.category
+        : l.account === ACC.OTHER_PAYMENTS && j.refType === 'Payment' ? d.bills.find(b => b.id === j.refId)?.category : undefined;
+      if (l.debit > 0) add(pay, category ? `${l.account}:${category}` : l.account, l.debit, category ?? (other ? `Transfer to ${other.name}` : undefined));
     }
   }
   const receipts = [...rec.values()].sort((a, b) => a.account.localeCompare(b.account));
@@ -231,17 +272,17 @@ export const isPendingExpense = (e: HostelExpense) => e.status === 'Pending Prin
 export interface ReconSummary { bankBalance: number; bookBalance: number; matched: number; unmatchedBank: number; unmatchedBook: number; difference: number }
 /** Statement balance = opening + every statement line. Book balance comes from the ledger. */
 export function reconciliation(d: Data, fund: Fund): ReconSummary & { unmatchedBookJournals: Journal[] } {
-  const bank = BANK_OF[fund];
+  const bank = bankOf(d, fund);
   const lines = d.bankLines.filter(l => l.fund === fund);
-  const opening = sum(d.journals.filter(j => j.fund === fund && j.kind === 'Opening').flatMap(j => j.lines.filter(l => l.account === bank).map(l => l.debit - l.credit)));
+  const opening = sum(d.journals.filter(j => j.kind === 'Opening').flatMap(j => j.lines.filter(l => l.account === bank).map(l => l.debit - l.credit)));
   const matchedIds = new Set(lines.map(l => l.matchedJournalId).filter(Boolean));
-  const unmatchedBookJournals = d.journals.filter(j => j.fund === fund && j.kind !== 'Opening' && j.lines.some(l => l.account === bank) && !matchedIds.has(j.id));
+  const unmatchedBookJournals = d.journals.filter(j => j.kind !== 'Opening' && j.lines.some(l => l.account === bank) && !matchedIds.has(j.id));
   const bankBalance = opening + sum(lines.map(l => l.amount));
   const bookBalance = accountBalance(d, bank);
   return { bankBalance, bookBalance, matched: lines.filter(l => l.matchedJournalId).length, unmatchedBank: lines.filter(l => !l.matchedJournalId).length, unmatchedBook: unmatchedBookJournals.length, difference: bankBalance - bookBalance, unmatchedBookJournals };
 }
-/** Amount a journal moved on its fund's bank account (positive = money in). */
-export const bankAmount = (j: Journal) => sum(j.lines.filter(l => l.account === BANK_OF[j.fund]).map(l => l.debit - l.credit));
+/** Amount a journal moved on one account's bank balance (positive = money in). Without `fund` it is the journal's own account. */
+export const bankAmount = (d: Data, j: Journal, fund: Fund = j.fund) => sum(j.lines.filter(l => l.account === bankOf(d, fund)).map(l => l.debit - l.credit));
 
 export interface Check { label: string; ok: boolean; detail: string }
 /** The books are checked after every change. A failed check is a bug, not a warning. */
@@ -251,25 +292,28 @@ export function checks(d: Data): Check[] {
   add('Every journal entry balances', d.journals.every(j => sum(j.lines.map(l => l.debit)) === sum(j.lines.map(l => l.credit))));
   const tb = trialBalance(d).totals;
   add('Trial balance: total debits equal total credits', tb.closingDebit === tb.closingCredit && tb.periodDebit === tb.periodCredit, `${tb.closingDebit} / ${tb.closingCredit}`);
-  const col = fundSummary(d, 'COLLEGE'), hos = fundSummary(d, 'HOSTEL');
-  add('College: opening + sanctioned − spent = bank book balance', col.balance === accountBalance(d, ACC.COLLEGE_BANK));
-  add('Hostel: opening + collection − spent = bank book balance', hos.balance === accountBalance(d, ACC.HOSTEL_BANK));
-  add('No bank account is overdrawn', col.balance >= 0 && hos.balance >= 0);
-  add('Sanction ledger equals posted sanctions', -accountBalance(d, ACC.SANCTION) === sanctionTotal(d));
+  const all = accountRows(d);
+  const bad = (xs: AccountRow[]) => xs.map(x => x.account.name).join(', ');
+  add('Every account: opening + receipts − payments = bank book balance', all.every(x => x.balance === accountBalance(d, x.account.bank)), bad(all.filter(x => x.balance !== accountBalance(d, x.account.bank))));
+  add('Each account has its own ledger code', new Set(d.accounts.flatMap(a => [a.bank, a.openingCode])).size === d.accounts.length * 2);
+  add('No bank account is overdrawn', all.every(x => x.balance >= 0), bad(all.filter(x => x.balance < 0)));
+  add('Block Grant ledger equals posted instalments', -accountBalance(d, ACC.SANCTION) === sanctionTotal(d));
   add('Hostel fee ledger equals receipts issued', -sum(d.receiptHeads.filter(h => h.kind === 'fees').map(h => accountBalance(d, h.account))) === collectionTotal(d));
   const rows = headRows(d);
+  add('Budget moved between heads leaves the Block Grant budget total unchanged', sum(rows.map(r => r.movedIn)) === sum(rows.map(r => r.movedOut)));
   add('No budget head is overspent (paid + committed ≤ approved)', rows.every(r => r.paid + r.committed <= r.allocated), rows.filter(r => r.paid + r.committed > r.allocated).map(r => r.name).join(', '));
-  add('Every payment in the workflow sits on an approved budget head', d.bills.filter(b => b.status !== 'Draft' && b.status !== 'Rejected' && b.status !== 'Returned').every(b => headRow(d, b.headId).allocated > 0));
+  add('Every Block Grant payment in the workflow sits on an approved budget head', d.bills.filter(b => b.fund === BLOCK_GRANT && b.status !== 'Draft' && b.status !== 'Rejected' && b.status !== 'Returned').every(b => headRow(d, b.headId).allocated > 0));
   const posted = (refType: string, id: string) => d.journals.filter(j => j.refType === refType && j.refId === id).length;
   add('Paid payments are posted exactly once; unpaid payments are not posted', d.bills.every(b => posted('Payment', b.id) === (b.status === 'Paid' ? 1 : 0)));
   add('Head expenditure in the ledger equals paid payments', d.heads.every(h => accountBalance(d, expenseAccount(h.code)) === headRow(d, h.id).paid));
-  add('Posted sanctions are in the ledger exactly once; drafts are not', d.sanctions.every(s => posted('Sanction', s.id) === (s.status === 'Posted' ? 1 : 0)));
+  add('Posted instalments are in the ledger exactly once; drafts are not', d.sanctions.every(s => posted('Sanction', s.id) === (s.status === 'Posted' ? 1 : 0)));
   add('Approved hostel expenses are posted once; pending, returned and rejected are not', d.expenses.every(e => posted('Expense', e.id) === (e.status === 'Approved' ? 1 : 0)));
-  add('Hostel expenses waiting for approval do not exceed the hostel balance', hos.pending <= hos.balance);
+  add('Payments waiting to be paid do not exceed the balance of their account', all.every(x => x.pending <= x.balance), bad(all.filter(x => x.pending > x.balance)));
+  add('Every transfer is in the ledger exactly once, between two different accounts', d.transfers.every(x => posted('Transfer', x.id) === 1 && x.from !== x.to));
   add('Every hostel receipt is in the ledger exactly once', d.collections.every(x => posted('Collection', x.id) === 1) && d.receipts.every(x => posted('Receipt', x.id) + (x.bankLineId ? posted('BankLine', x.bankLineId) : 0) === (x.status === 'Posted' ? 1 : 0)));
   const uniq = (xs: string[]) => new Set(xs).size === xs.length;
   add('Payment, receipt and voucher numbers are unique', uniq(d.bills.map(b => b.billNo)) && uniq([...d.collections.map(x => x.receiptNo), ...d.receipts.map(x => x.receiptNo)]) && uniq(d.journals.map(j => j.voucherNo)));
   add('Only approved budgets count towards allocations', d.budgets.filter(b => b.status !== 'Approved').every(b => b.history.every(h => h.action !== 'Approved') || b.status === 'Approved'));
-  add('A bank statement line is matched to at most one book entry', uniq(d.bankLines.map(l => l.matchedJournalId).filter((x): x is string => !!x)));
+  add('A bank statement line is matched to at most one book entry', uniq(d.bankLines.filter(l => l.matchedJournalId).map(l => `${l.fund}:${l.matchedJournalId}`)));
   return c;
 }

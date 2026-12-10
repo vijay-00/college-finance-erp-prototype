@@ -15,7 +15,7 @@ const ROLE_ICON: Record<Role, JSX.Element> = { ACCOUNTANT: <BadgeIndianRupee />,
 interface Row extends AuditEvent { order: number; reference: string }
 
 /** Entities whose stored name is older than the word the desks now use. Shown with today's word; filtered by the stored one. */
-const ENTITY_LABEL: Record<string, string> = { 'Hostel expense': 'Hostel payment', Collection: 'Hostel receipt' };
+const ENTITY_LABEL: Record<string, string> = { 'Hostel expense': 'Hostel payment', Collection: 'Hostel receipt', Sanction: 'Block Grant instalment' };
 const entityLabel = (entity: string) => ENTITY_LABEL[entity] ?? entity;
 
 const actionTone = (action: string): Tone =>
@@ -47,12 +47,15 @@ export default function AuditTrail() {
     s.vendors.forEach(x => m.set(`Vendor|${x.id}`, x.name));
     s.students.forEach(x => m.set(`Student|${x.id}`, x.roll));
     s.documents.forEach(x => m.set(`Document|${x.id}`, x.name));
-    s.heads.forEach(x => m.set(`Budget head|${x.id}`, `Head ${x.code}`));
+    s.heads.forEach(x => m.set(`Budget head|${x.id}`, `${x.code} · ${x.name}`));
+    // an account is named, never shown by its id; a bank statement is imported into one account
+    s.accounts.forEach(x => { m.set(`Account|${x.id}`, x.name); m.set(`Bank statement|${x.id}`, x.name); });
+    s.transfers.forEach(x => m.set(`Transfer|${x.id}`, x.transferNo));
     return m;
-  }, [s.bills, s.budgets, s.sanctions, s.purchases, s.tenders, s.expenses, s.collections, s.receipts, s.receiptHeads, s.vendors, s.students, s.documents, s.heads]);
+  }, [s.bills, s.budgets, s.sanctions, s.purchases, s.tenders, s.expenses, s.collections, s.receipts, s.receiptHeads, s.vendors, s.students, s.documents, s.heads, s.accounts, s.transfers]);
 
   const all: Row[] = useMemo(() => s.audit
-    .map((a, order) => ({ ...a, order, reference: references.get(`${a.entity}|${a.entityId}`) ?? (a.entity === 'Bank statement' ? (a.entityId === 'COLLEGE' ? 'College account' : a.entityId === 'HOSTEL' ? 'Hostel account' : 'Statement line') : a.entityId) }))
+    .map((a, order) => ({ ...a, order, reference: references.get(`${a.entity}|${a.entityId}`) ?? (a.entity === 'Bank statement' ? 'Statement line' : a.entityId) }))
     .sort((x, y) => y.at.localeCompare(x.at) || y.order - x.order), [s.audit, references]);
 
   const entities = useMemo(() => [...new Set(all.map(a => a.entity))].sort(), [all]);
@@ -138,7 +141,7 @@ export default function AuditTrail() {
           rowKey={a => a.id}
           pageSize={12}
           empty={all.length === 0
-            ? <Empty icon={<ShieldCheck />} title="No events yet" body="The trail fills in as the Accountant, Superintendent, Warden and you work in the system." />
+            ? <Empty icon={<ShieldCheck />} title="No events yet" body="The trail fills in as the Assistant, Superintendent, Warden and you work in the system." />
             : <Empty icon={<Search />} title="No event matches" body="Try a different role, entity or search word."><Button size="sm" variant="soft" onClick={clear}>Clear filters</Button></Empty>}
         />
 

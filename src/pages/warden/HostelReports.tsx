@@ -2,10 +2,12 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Download, FileBarChart, HandCoins, ReceiptIndianRupee, Scale, Users } from 'lucide-react';
 import { useStore } from '../../lib/store';
-import { fundSummary, monthlyFlow, receiptRows } from '../../lib/selectors';
+import { accountLabel, accountRows, receiptRows } from '../../lib/selectors';
+import { accountsFlow, accountsTotal } from '../../lib/details';
 import { MONTHS, downloadCsv, fmtDate, fyMonthIndex, fyStart, inr, inrShort, pct } from '../../lib/format';
 import type { ExpenseStatus } from '../../lib/types';
 import { PageHeader } from '../../layout/PageHeader';
+import { HostelAccountsCard } from '../../components/FundsWidget';
 import { Button, Card, Empty, Field, HEX, Input, Select, StatusPill, cx, toast } from '../../ui';
 
 const HOSTELS = ['Boys Hostel A', 'Boys Hostel B', 'Girls Hostel'];
@@ -17,7 +19,7 @@ const REPORTS: { id: ReportId; title: string; body: string; icon: ReactNode }[] 
   { id: 'collection', title: 'Receipts report', body: 'Money received, by receipt head, by month or receipt by receipt', icon: <HandCoins /> },
   { id: 'expense', title: 'Payments report', body: 'Hostel payments by payment head, status and date', icon: <ReceiptIndianRupee /> },
   { id: 'students', title: 'Student-wise statement', body: 'What each student has paid and when they last paid', icon: <Users /> },
-  { id: 'summary', title: 'Monthly summary', body: 'Receipts, payments and closing balance of the hostel account, month by month', icon: <Scale /> },
+  { id: 'summary', title: 'Monthly summary', body: 'Receipts, payments and closing balance of all hostel accounts together, month by month', icon: <Scale /> },
 ];
 
 // One structure feeds both the table on screen and the CSV, so the export is exactly what is shown.
@@ -86,21 +88,24 @@ export default function HostelReports() {
   const badRange = !!from && !!to && from > to;
   const rangeText = `${from ? fmtDate(from) : 'the start'} to ${to ? fmtDate(to) : 'today'}`;
 
+  // The hostel keeps several accounts; every report here covers all of them.
+  const accounts = useMemo(() => accountRows(s, 'HOSTEL'), [s]);
+
   // ───────── receipts report ─────────
-  // Every posted hostel receipt under every receipt head: from students (kept as collections) and from anyone else.
+  // Every posted hostel receipt in every hostel account, under every receipt head: from students (kept as collections) and from anyone else.
   // A receipt that is not from a student belongs to no hostel, so choosing one hostel leaves it out.
-  const receiptHeads = useMemo(() => s.receiptHeads.filter(h => h.fund === 'HOSTEL'), [s.receiptHeads]);
+  const receiptHeads = useMemo(() => s.receiptHeads.filter(h => h.desk === 'HOSTEL'), [s.receiptHeads]);
   const collections = useMemo(
     () => {
       const collectionById = new Map(s.collections.map(c => [c.id, c]));
-      return receiptRows(s, 'HOSTEL')
+      return accounts.flatMap(a => receiptRows(s, a.account.id))
         .filter(r => r.status === 'Posted' && inRange(r.date) && (receiptHead === 'All' || r.headId === receiptHead))
-        .map(r => ({ ...r, student: r.source === 'collection' ? studentById.get(collectionById.get(r.id)?.studentId ?? '') : undefined }))
+        .map(r => ({ ...r, account: accountLabel(s, r.fund), student: r.source === 'collection' ? studentById.get(collectionById.get(r.id)?.studentId ?? '') : undefined }))
         .filter(r => hostel === 'All' || r.student?.hostel === hostel)
-        .reverse(); // oldest first, as a report reads
+        .sort((a, b) => a.date.localeCompare(b.date) || a.receiptNo.localeCompare(b.receiptNo)); // oldest first, as a report reads
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [s, studentById, from, to, hostel, receiptHead],
+    [s, accounts, studentById, from, to, hostel, receiptHead],
   );
   const collectionSum = collections.reduce((a, c) => a + c.amount, 0);
   const collectionStudents = new Set(collections.filter(c => c.student).map(c => c.student!.id)).size;
@@ -124,11 +129,12 @@ export default function HostelReports() {
     }), [s.students, s.collections, hostel]);
 
   // ───────── monthly summary ─────────
-  const f = useMemo(() => fundSummary(s, 'HOSTEL'), [s]);
+  // all hostel accounts added up
+  const f = useMemo(() => accountsTotal(accounts), [accounts]);
   const flow = useMemo(() => {
     const y0 = +s.fy.slice(0, 4);
-    return monthlyFlow(s, 'HOSTEL', s.today).map((m, i) => ({ ...m, label: `${m.month} ${i < 9 ? y0 : y0 + 1}`, closing: f.opening + m.received - m.spent }));
-  }, [s, f.opening]);
+    return accountsFlow(s, accounts.map(a => a.account.id)).map((m, i) => ({ ...m, label: `${m.month} ${i < 9 ? y0 : y0 + 1}`, closing: f.opening + m.received - m.spent }));
+  }, [s, accounts, f.opening]);
 
   const sheet: Sheet = useMemo(() => {
     if (report === 'collection') {
@@ -154,9 +160,9 @@ export default function HostelReports() {
         };
       }
       return {
-        headers: [{ label: 'Receipt no' }, { label: 'Date' }, { label: 'Receipt head' }, { label: 'Received from' }, { label: 'Student ID' }, { label: 'Hostel' }, { label: 'Room' }, { label: 'Description', wrap: true }, { label: 'Mode' }, { label: 'Document' }, { label: 'Amount', right: true }],
-        rows: collections.map(c => [c.receiptNo, fmtDate(c.date), c.headName, c.from || '—', c.student?.roll ?? '—', c.student?.hostel ?? '—', c.student?.room ?? '—', c.description, c.mode, c.document ?? 'Not attached', money(c.amount)]),
-        footer: ['Total', '', '', '', '', '', '', '', '', receiptCount, money(collectionSum)],
+        headers: [{ label: 'Receipt no' }, { label: 'Date' }, { label: 'Account' }, { label: 'Receipt head' }, { label: 'Received from' }, { label: 'Student ID' }, { label: 'Hostel' }, { label: 'Room' }, { label: 'Description', wrap: true }, { label: 'Mode' }, { label: 'Document' }, { label: 'Amount', right: true }],
+        rows: collections.map(c => [c.receiptNo, fmtDate(c.date), c.account, c.headName, c.from || '—', c.student?.roll ?? '—', c.student?.hostel ?? '—', c.student?.room ?? '—', c.description, c.mode, c.document ?? 'Not attached', money(c.amount)]),
+        footer: ['Total', '', '', '', '', '', '', '', '', '', receiptCount, money(collectionSum)],
       };
     }
     if (report === 'expense') {
@@ -170,9 +176,9 @@ export default function HostelReports() {
         };
       }
       return {
-        headers: [{ label: 'Payment no' }, { label: 'Date' }, { label: 'Payment head' }, { label: 'Description', wrap: true }, { label: 'Vendor' }, { label: 'Document' }, { label: 'Status' }, { label: 'Amount', right: true }],
-        rows: expenses.map(e => [e.expNo, fmtDate(e.date), e.category, e.description, e.vendor || '—', e.document ?? 'Not attached', { status: e.status }, money(e.amount)]),
-        footer: ['Total', '', '', '', '', '', `${expenses.length} ${expenses.length === 1 ? 'payment' : 'payments'}`, money(expenseSum)],
+        headers: [{ label: 'Payment no' }, { label: 'Date' }, { label: 'Account' }, { label: 'Payment head' }, { label: 'Description', wrap: true }, { label: 'Vendor' }, { label: 'Document' }, { label: 'Status' }, { label: 'Amount', right: true }],
+        rows: expenses.map(e => [e.expNo, fmtDate(e.date), accountLabel(s, e.fund), e.category, e.description, e.vendor || '—', e.document ?? 'Not attached', { status: e.status }, money(e.amount)]),
+        footer: ['Total', '', '', '', '', '', '', `${expenses.length} ${expenses.length === 1 ? 'payment' : 'payments'}`, money(expenseSum)],
       };
     }
     if (report === 'students') {
@@ -188,7 +194,7 @@ export default function HostelReports() {
       rows: flow.map(m => [m.label, money(m.inMonth), money(m.outMonth), money(m.inMonth - m.outMonth), money(m.closing)]),
       footer: ['Total', money(last?.received ?? 0), money(last?.spent ?? 0), money((last?.received ?? 0) - (last?.spent ?? 0)), money(last?.closing ?? f.opening)],
     };
-  }, [report, collectionView, expenseView, collections, collectionStudents, collectionSum, expenses, expenseSum, statement, flow, studentById, f.opening]);
+  }, [report, collectionView, expenseView, collections, collectionStudents, collectionSum, expenses, expenseSum, statement, flow, studentById, f.opening, s.accounts]);
 
   const meta = REPORTS.find(r => r.id === report)!;
   const filename = report === 'collection' ? `hostel-receipts-${collectionView === 'head' ? 'by-head' : collectionView === 'month' ? 'by-month' : 'list'}-${from}-to-${to}.csv`
@@ -225,7 +231,7 @@ export default function HostelReports() {
 
   return (
     <div>
-      <PageHeader title="Hostel reports" subtitle="Hostel account only. Every report can be exported exactly as it is shown." />
+      <PageHeader title="Hostel reports" subtitle={`${accounts.length === 1 ? 'The hostel account' : `All ${accounts.length} hostel accounts`}. Every report can be exported exactly as it is shown.`} />
 
       {/* pick a report */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -250,7 +256,7 @@ export default function HostelReports() {
               {report === 'collection' && `Receipts dated ${rangeText}${receiptHead === 'All' ? '' : ` · ${receiptHeads.find(h => h.id === receiptHead)?.name ?? 'one receipt head'}`}${hostel === 'All' ? '' : ` · students of ${hostel} only`}`}
               {report === 'expense' && `Payments dated ${rangeText} · ${status === 'All' ? 'every status' : status}${category === 'All' ? '' : ` · ${category}`}`}
               {report === 'students' && `Every student on the register${hostel === 'All' ? '' : ` in ${hostel}`} · as on ${fmtDate(s.today)}`}
-              {report === 'summary' && `Hostel account from ${fmtDate(start)} to ${fmtDate(s.today)}`}
+              {report === 'summary' && `${accounts.length === 1 ? accountLabel(s, accounts[0].account.id) : `All ${accounts.length} hostel accounts together`}, from ${fmtDate(start)} to ${fmtDate(s.today)}`}
             </div>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -308,7 +314,7 @@ export default function HostelReports() {
         </div>
 
         {report === 'expense' && status !== 'Approved' && (
-          <p className="mb-4 rounded-2xl bg-sky-tint px-4 py-3 text-[13px] text-ink">Only approved payments are posted to the hostel account. Pending and returned payments are not posted yet, and rejected payments never are.</p>
+          <p className="mb-4 rounded-2xl bg-sky-tint px-4 py-3 text-[13px] text-ink">Only approved payments are posted to the hostel account they are paid from. Pending and returned payments are not posted yet, and rejected payments never are.</p>
         )}
 
         {report === 'summary' && flow.some(m => m.inMonth > 0 || m.outMonth > 0) && (
@@ -373,6 +379,9 @@ export default function HostelReports() {
           </div>
         )}
       </Card>
+
+      {/* each hostel account, with a way into its own statement */}
+      <HostelAccountsCard className="mt-4" />
     </div>
   );
 }

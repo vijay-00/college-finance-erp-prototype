@@ -1,18 +1,20 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Award, Gavel, Hourglass, Megaphone, Send, TriangleAlert } from 'lucide-react';
 import { useStore, type Decision } from '../../lib/store';
-import { headName, headRow, lastEventAt, lowestBid, vendorName } from '../../lib/selectors';
+import { headRow, lastEventAt, lowestBid, vendorName } from '../../lib/selectors';
 import { daysBetween, fmtDate, inr } from '../../lib/format';
-import type { Tender } from '../../lib/types';
+import type { BudgetHead, Tender } from '../../lib/types';
 import { Button, Card, CardTitle, DataTable, DecisionPanel, Empty, KeyValue, Modal, Pill, SectionTitle, Stat, StatusPill, Timeline, cx, report, type Column } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+/** A Block Grant budget head as the government prints it: code, then name. */
+const headLabel = (d: { heads: BudgetHead[] }, id: string) => { const h = d.heads.find(x => x.id === id); return h ? `${h.code} · ${h.name}` : '—'; };
 const waitingLabel = (days: number) => (days <= 0 ? 'Came in today' : days === 1 ? 'Waiting 1 day' : `Waiting ${days} days`);
 const TH = 'whitespace-nowrap bg-ground px-3.5 py-2.5 text-[11.5px] font-bold uppercase tracking-wider text-mute first:rounded-l-xl last:rounded-r-xl';
 const DONE: Record<Decision, string> = {
   approve: 'Comparative statement verified and sent to the Principal',
-  return: 'Tender returned to the Accountant',
+  return: 'Tender returned to the Assistant',
   reject: 'Tender rejected',
 };
 /** Signed difference from the estimate, e.g. "− ₹1,14,000 (4.8% below)". */
@@ -46,7 +48,7 @@ function TenderBody({ tender: t, onDone }: { tender: Tender; onDone: () => void 
   const decide = (decision: Decision, remarks: string) => { if (report(s.verifyTender(t.id, decision, remarks), DONE[decision])) onDone(); };
   const facts: [string, ReactNode][] = [
     ['Tender reference', <span className="num">{t.refNo}</span>],
-    ['Budget head', `${row.code} · ${row.name}`],
+    ['Block Grant budget head', `${row.code} · ${row.name}`],
     ['Published', t.published ? fmtDate(t.published) : 'Not published'],
     ['Bid deadline', fmtDate(t.deadline)],
     ['Bids received', `${t.bids.length} · ${qualified.length} technically qualified`],
@@ -81,7 +83,7 @@ function TenderBody({ tender: t, onDone }: { tender: Tender; onDone: () => void 
             <Line label="Lowest qualified bid (L1)" value={l1 ? inr(l1.amount) : 'No qualified bid'} />
             {l1 && <Line label={l1.amount <= t.estimate ? 'Saving against estimate' : 'Excess over estimate'} value={inr(Math.abs(t.estimate - l1.amount))} strong tone={l1.amount <= t.estimate ? 'leaf' : 'rose'} />}
             <div className="my-1 h-0.5 rounded-full bg-white/70" />
-            <Line label={`Available under ${row.name}`} value={inr(row.available)} />
+            <Line label={`Available under ${row.code} · ${row.name}`} value={inr(row.available)} />
           </div>
           <div className="rounded-tile bg-brand-tint p-4">
             <div className="flex items-center gap-2 text-[13px] font-semibold text-body"><Award className="h-4 w-4 text-brand" />{t.awardedVendorId ? 'Awarded to' : 'Recommended bidder'}</div>
@@ -94,7 +96,7 @@ function TenderBody({ tender: t, onDone }: { tender: Tender; onDone: () => void 
                   {scored && <Pill tone="sky">Technical score {recommended.technicalScore}</Pill>}
                 </div>
               </>
-            ) : <div className="mt-1.5 text-[14px] text-body">The Accountant recommends a bidder when the evaluation is sent for review.</div>}
+            ) : <div className="mt-1.5 text-[14px] text-body">The Assistant recommends a bidder when the evaluation is sent for review.</div>}
           </div>
           {recommended && recRank > 1 && l1 && (
             <div className="flex items-start gap-3 rounded-2xl bg-amber-tint px-4 py-3 text-[13.5px] text-amber-deep">
@@ -176,7 +178,7 @@ export default function TenderReview() {
   const columns: Column<Tender>[] = [
     { key: 'ref', header: 'Tender ref', render: t => <span className="num font-semibold">{t.refNo}</span>, sort: t => t.refNo },
     { key: 'title', header: 'Title', render: t => <span className="font-medium">{t.title}</span>, sort: t => t.title },
-    { key: 'head', header: 'Budget head', render: t => <span className="text-body">{headName(s, t.headId)}</span>, sort: t => headName(s, t.headId) },
+    { key: 'head', header: 'Budget head', render: t => <span className="text-body">{headLabel(s, t.headId)}</span>, sort: t => headLabel(s, t.headId) },
     { key: 'deadline', header: 'Bid deadline', render: t => fmtDate(t.deadline), sort: t => t.deadline },
     { key: 'bids', header: 'Bids', align: 'right', render: t => t.bids.length, sort: t => t.bids.length },
     { key: 'estimate', header: 'Estimate', align: 'right', render: t => <span className="font-semibold">{inr(t.estimate)}</span>, sort: t => t.estimate },
@@ -191,13 +193,13 @@ export default function TenderReview() {
         <Stat tone="amber" solid={m.queue.length > 0} icon={<Hourglass />} label="Awaiting review" value={m.queue.length} sub={m.queue.length ? `Estimate ${inr(sum(m.queue.map(t => t.estimate)))}` : 'Your queue is clear'} />
         <Stat tone="sky" icon={<Send />} label="With the Principal" value={m.withPrincipal.length} sub={m.withPrincipal.length ? inr(sum(m.withPrincipal.map(tenderValue))) : 'Nothing forwarded and waiting'} />
         <Stat tone="leaf" icon={<Award />} label="Awarded this year" value={m.awarded.length} sub={m.awarded.length ? inr(sum(m.awarded.map(tenderValue))) : 'None awarded yet'} />
-        <Stat tone="brand" icon={<Megaphone />} label="Open or under evaluation" value={m.openBids.length} sub={m.openBids.length ? 'With the Accountant' : 'No tender is open'} />
+        <Stat tone="brand" icon={<Megaphone />} label="Open or under evaluation" value={m.openBids.length} sub={m.openBids.length ? 'With the Assistant' : 'No tender is open'} />
       </div>
 
       <SectionTitle title="Waiting for you" note={m.queue.length ? 'Oldest first' : undefined} />
       {m.queue.length === 0 ? (
         <Card>
-          <Empty icon={<Gavel />} title="No tenders to review" body="When the Accountant completes a bid evaluation and sends it for review, the comparative statement appears here." />
+          <Empty icon={<Gavel />} title="No tenders to review" body="When the Assistant completes a bid evaluation and sends it for review, the comparative statement appears here." />
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -213,7 +215,7 @@ export default function TenderReview() {
                 <div className="mt-2.5 truncate font-display text-[18px] font-semibold tracking-tight">{t.title}</div>
                 <div className="mt-0.5 line-clamp-2 min-h-[40px] text-[13.5px] leading-5 text-body">{t.description}</div>
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                  <Pill tone="brand">{headName(s, t.headId)}</Pill>
+                  <Pill tone="brand">{headLabel(s, t.headId)}</Pill>
                   <Pill>{t.bids.length} bids · {t.bids.filter(b => b.qualified).length} qualified</Pill>
                   <Pill tone="sky">Recommended · {vendorName(s, t.recommendedVendorId)}</Pill>
                 </div>
@@ -240,10 +242,10 @@ export default function TenderReview() {
           rows={m.others}
           columns={columns}
           rowKey={t => t.id}
-          search={t => `${t.refNo} ${t.title} ${headName(s, t.headId)} ${t.status}`}
+          search={t => `${t.refNo} ${t.title} ${headLabel(s, t.headId)} ${t.status}`}
           placeholder="Search tender or head"
           onRowClick={t => setOpenId(t.id)}
-          empty={<Empty title="No other tenders" body="Tenders the Accountant publishes, and those already decided, are listed here." />}
+          empty={<Empty title="No other tenders" body="Tenders the Assistant publishes, and those already decided, are listed here." />}
         />
       </Card>
 

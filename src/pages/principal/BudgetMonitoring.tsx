@@ -1,4 +1,4 @@
-// Budget monitoring for the Principal: the approved budget against what has been paid and what is committed
+// Budget monitoring for the Principal: the approved Block Grant budget against what has been paid and what is committed
 // to payments still in the pipeline, head by head, with every payment entered under a head. Read-only.
 import { useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart as RePieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -9,6 +9,7 @@ import { downloadCsv, fmtDate, inr, inrShort } from '../../lib/format';
 import type { Bill } from '../../lib/types';
 import { Button, Card, CardTitle, DataTable, Empty, HEX, Modal, Progress, Stat, StatusPill, cx, type Column } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
+import { HeadPositionTable, chartHeads, groupHeads, headTotals, shortHead } from '../superintendent/Budgets';
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const toneOf = (p: number) => (p >= 90 ? 'rose' : p >= 70 ? 'amber' : 'brand') as 'rose' | 'amber' | 'brand';
@@ -54,15 +55,16 @@ export default function BudgetMonitoring() {
     const ranked = [...funded].sort((a, b) => b.allocated - a.allocated);
     const top = ranked.slice(0, 6);
     const rest = ranked.slice(6);
-    const slices: Slice[] = top.map((r, i) => ({ key: r.headId, name: r.name, value: r.allocated, headId: r.headId, colour: SHARE_COLOURS[i] }));
+    const slices: Slice[] = top.map((r, i) => ({ key: r.headId, name: `${r.code} · ${r.name}`, value: r.allocated, headId: r.headId, colour: SHARE_COLOURS[i] }));
     if (rest.length) slices.push({ key: 'rest', name: `${rest.length} other ${rest.length === 1 ? 'head' : 'heads'}`, value: sum(rest.map(r => r.allocated)), colour: SHARE_COLOURS[6] });
     return {
       rows, approved, paid, committed, slices,
-      available: approved - paid - committed,
-      used: approved > 0 ? ((paid + committed) / approved) * 100 : 0,
+      // what each head has left, so budget held in a re-appropriation note waiting for your order is not counted as free
+      available: sum(rows.map(r => r.available)),
+      used: approved > 0 ? ((approved - sum(rows.map(r => r.available))) / approved) * 100 : 0,
       budgets: s.budgets.filter(b => b.status === 'Approved').length,
       high: funded.filter(r => r.usedPct >= 90).length,
-      chart: rows.filter(r => r.allocated > 0 || r.paid > 0).map(r => ({ headId: r.headId, name: r.name, Budget: r.allocated, Paid: r.paid })),
+      chart: chartHeads(rows),
     };
   }, [s]);
 
@@ -72,19 +74,6 @@ export default function BudgetMonitoring() {
   const billCommitted = sum(bills.filter(isCommitted).map(b => b.amount));
   const billOther = sum(bills.map(b => b.amount)) - billPaid - billCommitted;
 
-  const headCols: Column<HeadRow>[] = [
-    { key: 'head', header: 'Financial head', render: r => <span><span className="num mr-2.5 rounded-lg bg-brand-tint px-2 py-1 text-[11.5px] font-bold text-brand">{r.code}</span><span className="font-medium">{r.name}</span></span>, sort: r => r.code },
-    { key: 'allocated', header: 'Allocated', align: 'right', render: r => inr(r.allocated), sort: r => r.allocated },
-    { key: 'paid', header: 'Paid', align: 'right', render: r => inr(r.paid), sort: r => r.paid },
-    { key: 'committed', header: 'Committed', align: 'right', render: r => <span className={r.committed ? 'text-amber-deep' : 'text-mute'}>{inr(r.committed)}</span>, sort: r => r.committed },
-    { key: 'available', header: 'Available', align: 'right', render: r => <span className={cx('font-semibold', r.available < 0 && 'text-rose-deep')}>{inr(r.available)}</span>, sort: r => r.available },
-    { key: 'used', header: 'Utilisation', width: '200px', sort: r => r.usedPct, render: r => (
-      <div className="flex items-center gap-2.5">
-        <Progress value={r.usedPct} tone={toneOf(r.usedPct)} className="w-28 !h-2.5" />
-        <span className="num w-10 text-right text-[13px] font-semibold">{Math.round(r.usedPct)}%</span>
-      </div>
-    ) },
-  ];
   const billCols: Column<Bill>[] = [
     { key: 'no', header: 'Payment no.', render: b => <span className="num whitespace-nowrap font-semibold">{b.billNo}</span>, sort: b => b.billNo },
     { key: 'date', header: 'Date', render: b => <span className="whitespace-nowrap">{fmtDate(b.date)}</span>, sort: b => b.date },
@@ -93,19 +82,25 @@ export default function BudgetMonitoring() {
     { key: 'status', header: 'Status', render: b => <StatusPill status={b.status} />, sort: b => b.status },
   ];
 
-  const exportCsv = () => downloadCsv(`budget-monitoring-${s.fy}.csv`, [
-    ['Code', 'Financial head', 'Allocated', 'Paid', 'Committed', 'Available', 'Utilisation %'],
-    ...m.rows.map(r => [r.code, r.name, r.allocated, r.paid, r.committed, r.available, Math.round(r.usedPct)]),
-    ['', 'Total', m.approved, m.paid, m.committed, m.available, Math.round(m.used)],
-  ]);
-  const exportBills = () => head && downloadCsv(`payments-${head.code}-${head.name.replace(/\s+/g, '-').toLowerCase()}.csv`, [
+  const exportCsv = () => {
+    const line = (label: string, xs: HeadRow[]) => { const t = headTotals(xs); return ['', '', label, t.moved, t.allocated, t.paid, t.committed, t.available, Math.round(t.usedPct)]; };
+    downloadCsv(`block-grant-budget-monitoring-${s.fy}.csv`, [
+      ['Group', 'Code', 'Financial head', 'Moved (+/-)', 'Allocated', 'Paid', 'Committed', 'Available', 'Utilisation %'],
+      ...groupHeads(s.heads, m.rows, r => r.headId).flatMap(g => [
+        ...g.items.map(r => [g.group, r.code, r.name, r.movedIn - r.movedOut, r.allocated, r.paid, r.committed, r.available, Math.round(r.usedPct)]),
+        line(`${g.group} total`, g.items),
+      ]),
+      line('Grand total', m.rows),
+    ]);
+  };
+  const exportBills = () => head && downloadCsv(`payments-${`${head.code} ${head.name}`.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}.csv`, [
     ['Payment number', 'Payment date', 'Vendor', 'Description', 'Amount', 'Status'],
     ...bills.map(b => [b.billNo, fmtDate(b.date), b.vendor, b.description, b.amount, b.status]),
   ]);
 
   return (
     <div>
-      <PageHeader title="Budget monitoring" subtitle="The approved budget against what has been paid and what is still in the pipeline, head by head. Read-only.">
+      <PageHeader title="Budget monitoring" subtitle="The approved Block Grant budget against what has been paid and what is still in the pipeline, head by head. Read-only.">
         <Button variant="soft" className="!bg-white" icon={<Download />} onClick={exportCsv}>Export CSV</Button>
       </PageHeader>
 
@@ -119,19 +114,19 @@ export default function BudgetMonitoring() {
 
       <div className="mt-4 grid grid-cols-12 gap-4">
         <Card className="col-span-12 xl:col-span-8">
-          <CardTitle title="Budget and actual, by head" note="Select a head to see its payments">
+          <CardTitle title="Budget and actual, by head" note={m.chart.others > 0 ? `The eight largest heads by budget; the other ${m.chart.others} are added together as Other heads. Select a head to see its payments.` : 'Select a head to see its payments'}>
             <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><span className="h-2.5 w-2.5 rounded-full bg-brand" />Budget</span>
             <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><span className="h-2.5 w-2.5 rounded-full bg-coral" />Paid</span>
           </CardTitle>
-          {m.chart.length === 0 ? (
+          {m.chart.bars.length === 0 ? (
             <Empty icon={<PieChart />} title="No approved budget yet" body="When you approve the Superintendent's budget in the Approval centre, each head appears here." />
           ) : (
-            <div className="h-[350px]">
+            <div className="h-[370px]">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={m.chart} margin={{ top: 8, right: 4, left: 4, bottom: 0 }} barGap={3} barCategoryGap="22%" style={{ cursor: 'pointer' }}
-                  onClick={st => { const id = st?.activePayload?.[0]?.payload?.headId; if (typeof id === 'string') setHeadId(id); }}>
+                <BarChart data={m.chart.bars} margin={{ top: 8, right: 4, left: 20, bottom: 0 }} barGap={3} barCategoryGap="22%" style={{ cursor: 'pointer' }}
+                  onClick={st => { const id = st?.activePayload?.[0]?.payload?.headId; if (typeof id === 'string' && id) setHeadId(id); }}>
                   <CartesianGrid stroke={HEX.grid} vertical={false} />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} interval={0} angle={-28} textAnchor="end" height={78} tick={{ fontSize: 11.5, fill: HEX.body }} />
+                  <XAxis dataKey="name" axisLine={false} tickLine={false} interval={0} angle={-28} textAnchor="end" height={104} tick={{ fontSize: 11.5, fill: HEX.body }} tickFormatter={(v: string) => shortHead(v)} />
                   <YAxis axisLine={false} tickLine={false} width={74} tick={{ fontSize: 12, fill: HEX.body }} tickFormatter={(v: number) => inrShort(v)} />
                   <Tooltip content={<ChartTip />} cursor={{ fill: '#F4F3F8' }} />
                   <Bar dataKey="Budget" fill={HEX.brand} radius={[8, 8, 0, 0]} maxBarSize={22} />
@@ -188,19 +183,11 @@ export default function BudgetMonitoring() {
       </div>
 
       <Card className="mt-4">
-        <CardTitle title="Head-wise position" note="Select a row to see every payment entered under that head" />
-        <DataTable<HeadRow>
-          rows={m.rows}
-          columns={headCols}
-          rowKey={r => r.headId}
-          pageSize={12}
-          search={r => `${r.code} ${r.name}`}
-          placeholder="Search financial head"
-          onRowClick={r => setHeadId(r.headId)}
-        />
+        <CardTitle title="Head-wise position" note="Allocated includes budget moved by your note orders. Select a row to see every payment entered under that head." />
+        <HeadPositionTable rows={m.rows} heads={s.heads} onRowClick={r => setHeadId(r.headId)} />
       </Card>
 
-      <Modal open={!!head} onClose={() => setHeadId(null)} wide title={head?.name ?? ''} note={head ? `Financial head ${head.code} · ${bills.length} ${bills.length === 1 ? 'payment' : 'payments'} this year` : undefined}
+      <Modal open={!!head} onClose={() => setHeadId(null)} wide title={head ? `${head.code} · ${head.name}` : ''} note={head ? `${s.heads.find(h => h.id === head.headId)?.group ?? 'Financial head'} · ${bills.length} ${bills.length === 1 ? 'payment' : 'payments'} this year` : undefined}
         footer={<>{bills.length > 0 && <Button variant="soft" icon={<Download />} onClick={exportBills}>Export payments</Button>}<Button variant="soft" onClick={() => setHeadId(null)}>Close</Button></>}>
         {head && (
           <div className="space-y-5">
@@ -224,7 +211,7 @@ export default function BudgetMonitoring() {
               pageSize={6}
               search={b => `${b.billNo} ${b.vendor} ${b.description} ${b.status}`}
               placeholder="Search payment or vendor"
-              empty={<Empty title="No payments under this head yet" body={head.allocated > 0 ? 'The Accountant has not entered a payment under this head this year.' : 'This head has no approved budget, so no payment can be entered under it.'} />}
+              empty={<Empty title="No payments under this head yet" body={head.allocated > 0 ? 'The Assistant has not entered a payment under this head this year.' : 'This head has no approved budget, so no payment can be entered under it.'} />}
             />
             {bills.length > 0 && (
               <div className="grid grid-cols-1 gap-x-6 rounded-tile bg-ground px-4 py-2 md:grid-cols-3">

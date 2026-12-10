@@ -16,10 +16,10 @@ export const showDetail = (d: Detail) => useDetail.getState().show(d);
 
 const TOP: Record<DetailTone, string> = {
   sky: 'bg-sky-tint', leaf: 'bg-leaf-tint', amber: 'bg-amber-tint', brand: 'bg-brand-tint', rose: 'bg-rose-tint', sun: 'bg-sun', neutral: 'bg-ground',
-  brandSolid: 'bg-brand text-white', leafSolid: 'bg-leaf text-white',
+  brandSolid: 'bg-brand text-white', leafSolid: 'bg-leaf text-white', skySolid: 'bg-sky text-white',
 };
 const BAR: Record<DetailTone, string> = {
-  sky: 'bg-sky', leaf: 'bg-leaf', amber: 'bg-amber', brand: 'bg-brand', rose: 'bg-rose', sun: 'bg-brand', neutral: 'bg-brand', brandSolid: 'bg-brand', leafSolid: 'bg-leaf',
+  sky: 'bg-sky', leaf: 'bg-leaf', amber: 'bg-amber', brand: 'bg-brand', rose: 'bg-rose', sun: 'bg-brand', neutral: 'bg-brand', brandSolid: 'bg-brand', leafSolid: 'bg-leaf', skySolid: 'bg-sky',
 };
 
 /** Small round arrow that tells you a tile can be clicked. */
@@ -47,13 +47,17 @@ function Body({ d, onClose }: { d: Detail; onClose: () => void }) {
   const nav = useNavigate();
   const [returning, setReturning] = useState(false);
   const [remarks, setRemarks] = useState('');
-  const solid = d.tone === 'brandSolid' || d.tone === 'leafSolid';
+  const solid = d.tone === 'brandSolid' || d.tone === 'leafSolid' || d.tone === 'skySolid';
   const decide = (decision: 'approve' | 'return') => {
     if (!d.decide) return;
     const { kind, id } = d.decide;
-    const run = kind === 'bills' ? s.decideBill : kind === 'budgets' ? s.decideBudget : kind === 'purchases' ? s.decidePurchase : kind === 'tenders' ? s.decideTender : s.decideExpense;
-    if (report(run(id, decision, remarks), decision === 'approve' ? 'Approved' : 'Returned for correction')) onClose();
+    const run = kind === 'bills' ? s.decideBill : kind === 'budgets' ? s.decideBudget : kind === 'reapp' ? s.decideReappropriation : kind === 'purchases' ? s.decidePurchase : kind === 'tenders' ? s.decideTender : s.decideExpense;
+    const res = run(id, decision, remarks);
+    // an ordered re-appropriation note now carries its note order number
+    const no = kind === 'reapp' && decision === 'approve' && res.ok ? useStore.getState().reappropriations.find(x => x.id === id)?.noteOrderNo : undefined;
+    if (report(res, no ? `Ordered by note order No. ${no}` : decision === 'approve' ? 'Approved' : 'Returned for correction')) onClose();
   };
+  const approveLabel = d.decide?.kind === 'reapp' ? 'Order' : 'Approve';
   const go = () => { if (d.action) { onClose(); nav(d.action.to); } };
 
   return (
@@ -102,7 +106,7 @@ function Body({ d, onClose }: { d: Detail; onClose: () => void }) {
       <div className="flex flex-wrap items-center justify-end gap-2 px-2.5 pb-2 pt-3.5">
         {d.decide && !returning && (
           <>
-            <Button variant="success" icon={<Check />} onClick={() => decide('approve')}>Approve</Button>
+            <Button variant="success" icon={<Check />} onClick={() => decide('approve')}>{approveLabel}</Button>
             <Button variant="warn" icon={<CornerUpLeft />} onClick={() => setReturning(true)}>Return</Button>
           </>
         )}

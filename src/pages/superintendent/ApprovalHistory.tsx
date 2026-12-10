@@ -3,26 +3,50 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { BadgeCheck, CornerUpLeft, Download, History, ListChecks, Send } from 'lucide-react';
 import { useStore, type State } from '../../lib/store';
-import { budgetTotal, headName, headRow, purchaseQuote, vendorName } from '../../lib/selectors';
+import { accountLabel, budgetTotal, headRow, isBudgeted, purchaseQuote, vendorName } from '../../lib/selectors';
+import { INSTALMENT } from '../../lib/seed';
 import { downloadCsv, fmtDate, inr } from '../../lib/format';
-import type { AuditEvent, HistoryEvent } from '../../lib/types';
+import type { AuditEvent, Bill, HistoryEvent } from '../../lib/types';
 import { Button, Card, CardTitle, DataTable, Empty, KeyValue, Modal, Pill, Stat, StatusPill, Timeline, cx, type Column, type Tone } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
 
-const ENTITIES = ['Payment', 'Budget', 'Purchase', 'Tender', 'Budget head'] as const;
+const ENTITIES = ['Payment', 'Budget', 'Re-appropriation', 'Purchase', 'Tender', 'Budget head'] as const;
 type Filter = 'All' | (typeof ENTITIES)[number];
-const ENTITY_TONE: Record<string, Tone> = { Payment: 'brand', Budget: 'sky', Purchase: 'amber', Tender: 'leaf', 'Budget head': 'neutral' };
+const ENTITY_TONE: Record<string, Tone> = { Payment: 'brand', Budget: 'sky', 'Re-appropriation': 'sky', Purchase: 'amber', Tender: 'leaf', 'Budget head': 'neutral' };
+const NOTE_STATUS_LABEL: Record<string, string> = { Submitted: 'Waiting for the Principal', Approved: 'Ordered', Returned: 'Returned', Rejected: 'Rejected' };
 const isVerified = (a: string) => /verified/i.test(a);
 const isSentBack = (a: string) => /^(Returned|Rejected)/.test(a);
-const actionDot = (a: string) => (isSentBack(a) ? 'bg-rose' : isVerified(a) ? 'bg-leaf' : /submitted/i.test(a) ? 'bg-sky' : 'bg-brand');
+/** An audit remark as words: a bare amount (as the demo records a note put up) is shown in rupees. */
+const remarkOf = (a: AuditEvent) => (/^\d+$/.test(a.detail) ? inr(+a.detail) : a.detail);
+const actionDot =(a: string) => (isSentBack(a) ? 'bg-rose' : isVerified(a) ? 'bg-leaf' : /submitted/i.test(a) ? 'bg-sky' : 'bg-brand');
 
 interface Row { audit: AuditEvent; order: number; ref: string; title: string }
 interface Detail { title: string; note?: string; status?: string; facts: [string, ReactNode][]; history: HistoryEvent[]; whole: boolean }
+
+/** A budget head as the government prints it: code, then name. */
+function budgetHead(s: State, headId: string): string {
+  const h = s.heads.find(x => x.id === headId);
+  return h ? `${h.code} · ${h.name}` : 'Not set';
+}
+/**
+ * The head a payment sits on: its budget head (Block Grant account) or its payment head (any other account).
+ * A subhead is added only when the budget head has more than the one 'General' subhead.
+ */
+function paymentHead(s: State, b: Bill): string {
+  const h = s.heads.find(x => x.id === b.headId);
+  if (!h) return b.category || 'Not chosen';
+  const sub = b.subhead && !(h.subheads.length === 1 && h.subheads[0] === 'General') ? ` · ${b.subhead}` : '';
+  return `${h.code} · ${h.name}${sub}`;
+}
 
 /** What an audit entry points at, in words the office uses: its number and its title. */
 function describe(s: State, a: AuditEvent): { ref: string; title: string } {
   if (a.entity === 'Payment') { const b = s.bills.find(x => x.id === a.entityId); return b ? { ref: b.billNo, title: `${b.vendor} · ${b.description}` } : { ref: a.entityId, title: '' }; }
   if (a.entity === 'Budget') { const b = s.budgets.find(x => x.id === a.entityId); return b ? { ref: b.refNo, title: b.title } : { ref: a.entityId, title: '' }; }
+  if (a.entity === 'Re-appropriation') {
+    const m = (s.reappropriations ?? []).find(x => x.id === a.entityId);
+    return m ? { ref: m.noteOrderNo ? `No. ${m.noteOrderNo}` : `Note of ${fmtDate(m.date)}`, title: `${budgetHead(s, m.fromHeadId)} to ${budgetHead(s, m.toHeadId)}` } : { ref: a.entityId, title: '' };
+  }
   if (a.entity === 'Purchase') { const p = s.purchases.find(x => x.id === a.entityId); return p ? { ref: p.reqNo, title: p.title } : { ref: a.entityId, title: '' }; }
   if (a.entity === 'Tender') { const t = s.tenders.find(x => x.id === a.entityId); return t ? { ref: t.refNo, title: t.title } : { ref: a.entityId, title: '' }; }
   if (a.entity === 'Budget head') { const h = s.heads.find(x => x.id === a.entityId); return { ref: h ? `Head ${h.code}` : a.entityId, title: h?.name ?? a.detail }; }
@@ -34,28 +58,38 @@ function detailOf(s: State, a: AuditEvent): Detail {
   if (a.entity === 'Payment') {
     const b = s.bills.find(x => x.id === a.entityId);
     if (b) return { title: `Payment ${b.billNo}`, note: b.description, status: b.status, history: b.history, whole: true, facts: [
-      ['Vendor', b.vendor], ['Budget head', `${headName(s, b.headId)}${b.subhead ? ` · ${b.subhead}` : ''}`], ['Payment date', fmtDate(b.date)],
+      [isBudgeted(b.fund) ? 'Vendor' : 'Paid to', b.vendor], ['Paid from', accountLabel(s, b.fund)],
+      [isBudgeted(b.fund) ? 'Budget head' : 'Payment head', paymentHead(s, b)], ['Payment date', fmtDate(b.date)],
       ['Invoice number', b.invoiceNo || '—'], ['Amount', <span className="num">{inr(b.amount)}</span>], ['Supporting document', b.document ?? 'Not attached'],
     ] };
   }
   if (a.entity === 'Budget') {
     const b = s.budgets.find(x => x.id === a.entityId);
     if (b) return { title: b.title, note: `${b.refNo} · FY ${b.fy}`, status: b.status, history: b.history, whole: true, facts: [
-      ['Kind', b.kind], ['Quarter', `Q${b.quarter}`], ['Government sanction', b.sanctionRef || '—'],
+      ['Kind', b.kind], ['Instalment', INSTALMENT[b.quarter]], ['Sanction order number', b.sanctionRef || '—'],
       ['Heads allocated', `${b.lines.length}`], ['Total', <span className="num">{inr(budgetTotal(b))}</span>],
+    ] };
+  }
+  if (a.entity === 'Re-appropriation') {
+    const m = (s.reappropriations ?? []).find(x => x.id === a.entityId);
+    // the full history carries the Principal's decision: ordered with its note order number, returned or rejected
+    if (m) return { title: 'Re-appropriation note', note: `${budgetHead(s, m.fromHeadId)} to ${budgetHead(s, m.toHeadId)}`, status: NOTE_STATUS_LABEL[m.status], history: m.history, whole: true, facts: [
+      ['From head', budgetHead(s, m.fromHeadId)], ['To head', budgetHead(s, m.toHeadId)], ['Amount', <span className="num">{inr(m.amount)}</span>],
+      ['Note put up on', fmtDate(m.date)], ['Note order', m.noteOrderNo ? `No. ${m.noteOrderNo} · ${fmtDate(m.orderDate ?? m.date)}` : 'Not ordered'],
+      ['Note file', m.document ?? 'Not attached'], ['Reason', m.reason],
     ] };
   }
   if (a.entity === 'Purchase') {
     const p = s.purchases.find(x => x.id === a.entityId);
     if (p) return { title: `Purchase ${p.reqNo}`, note: p.title, status: p.status, history: p.history, whole: true, facts: [
-      ['Budget head', headName(s, p.headId)], ['Requisition date', fmtDate(p.date)], ['Recommended vendor', vendorName(s, p.selectedVendorId)],
+      ['Budget head', budgetHead(s, p.headId)], ['Requisition date', fmtDate(p.date)], ['Recommended vendor', vendorName(s, p.selectedVendorId)],
       ['Quotations', `${p.quotations.length}`], ['Value', <span className="num">{inr(purchaseQuote(p))}</span>], ['Purchase order', p.poNo ?? 'Not issued'],
     ] };
   }
   if (a.entity === 'Tender') {
     const t = s.tenders.find(x => x.id === a.entityId);
     if (t) return { title: `Tender ${t.refNo}`, note: t.title, status: t.status, history: t.history, whole: true, facts: [
-      ['Budget head', headName(s, t.headId)], ['Bid deadline', fmtDate(t.deadline)], ['Bids received', `${t.bids.length}`],
+      ['Budget head', budgetHead(s, t.headId)], ['Bid deadline', fmtDate(t.deadline)], ['Bids received', `${t.bids.length}`],
       ['Recommended bidder', vendorName(s, t.recommendedVendorId)], ['Estimate', <span className="num">{inr(t.estimate)}</span>], ['Work order', t.poNo ?? 'Not issued'],
     ] };
   }
@@ -63,8 +97,9 @@ function detailOf(s: State, a: AuditEvent): Detail {
     const h = s.heads.find(x => x.id === a.entityId);
     if (h) {
       const r = headRow(s, h.id);
-      return { title: h.name, note: `Financial head ${h.code}`, history: own, whole: false, facts: [
-        ['Code', h.code], ['Subheads', h.subheads.join(', ')], ['Allocated', <span className="num">{r.allocated > 0 ? inr(r.allocated) : 'No budget yet'}</span>],
+      const subs: [string, ReactNode][] = h.subheads.length === 1 && h.subheads[0] === 'General' ? [] : [['Subheads', h.subheads.join(', ')]];
+      return { title: `${h.code} · ${h.name}`, note: `Budget head · ${h.group}`, history: own, whole: false, facts: [
+        ['Code', h.code], ['Group', h.group], ...subs, ['Allocated', <span className="num">{r.allocated > 0 ? inr(r.allocated) : 'No budget yet'}</span>],
         ['Available', <span className="num">{inr(r.available)}</span>],
       ] };
     }
@@ -95,7 +130,7 @@ export default function ApprovalHistory() {
     { key: 'action', header: 'Action', render: r => <span className="flex items-center gap-2.5"><span className={cx('h-2 w-2 flex-none rounded-full', actionDot(r.audit.action))} /><span className="font-medium">{r.audit.action}</span></span>, sort: r => r.audit.action },
     { key: 'entity', header: 'Entity', render: r => <Pill tone={ENTITY_TONE[r.audit.entity] ?? 'neutral'}>{r.audit.entity}</Pill>, sort: r => r.audit.entity },
     { key: 'ref', header: 'Reference', render: r => <div className="max-w-[300px]"><div className="num truncate font-semibold">{r.ref}</div>{r.title && <div className="truncate text-[12.5px] text-body">{r.title}</div>}</div>, sort: r => r.ref },
-    { key: 'detail', header: 'Remarks', render: r => <div className="max-w-[280px] truncate text-body">{r.audit.entity === 'Budget head' ? '—' : r.audit.detail || '—'}</div> },
+    { key: 'detail', header: 'Remarks', render: r => <div className="max-w-[280px] truncate text-body">{r.audit.entity === 'Budget head' ? '—' : remarkOf(r.audit) || '—'}</div> },
   ];
 
   const exportCsv = () => downloadCsv(`superintendent-approval-history-${s.fy}.csv`, [
@@ -147,7 +182,7 @@ export default function ApprovalHistory() {
               <div className="min-w-0">
                 <div className="text-[13px] font-semibold text-body">Your action on {fmtDate(open.at)}</div>
                 <div className="mt-0.5 font-display text-[17px] font-semibold leading-tight">{open.action}</div>
-                {open.detail && open.entity !== 'Budget head' && <div className="mt-1 text-[13.5px] text-body">{open.detail}</div>}
+                {open.detail && open.entity !== 'Budget head' && <div className="mt-1 text-[13.5px] text-body">{remarkOf(open)}</div>}
               </div>
               {detail.status && <div className="ml-auto flex-none"><StatusPill status={detail.status} /></div>}
             </div>

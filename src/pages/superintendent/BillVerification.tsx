@@ -1,9 +1,11 @@
-// Payment verification: the Superintendent's first-level check of every payment the Accountant submits,
+// Payment verification: the Superintendent's first-level check of every payment the Assistant submits,
 // before it goes to the Principal. Shown at /superintendent/payments.
+// A payment from the Block Grant account is checked against its budget head; a payment from any other
+// college account has a payment head instead and is checked against what is free in that account.
 import { useMemo, useState } from 'react';
 import { Check, CornerUpLeft, FileCheck2, Hourglass, Paperclip, Send, TriangleAlert, X } from 'lucide-react';
-import { useStore, type Decision } from '../../lib/store';
-import { headName, headRow, lastEventAt } from '../../lib/selectors';
+import { useStore, type Decision, type State } from '../../lib/store';
+import { accountLabel, fundSummary, headRow, isBudgeted, isCommitted, lastEventAt } from '../../lib/selectors';
 import { daysBetween, fmtDate, inr } from '../../lib/format';
 import type { Bill, HistoryEvent } from '../../lib/types';
 import { Button, Card, CardTitle, DataTable, Empty, Field, KeyValue, Modal, Pill, SectionTitle, Stat, StatusPill, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
@@ -14,11 +16,37 @@ const waitingLabel = (days: number) => (days <= 0 ? 'Came in today' : days === 1
 const actionTone = (action: string) => (/^Verified/.test(action) ? 'sky' : 'rose') as 'sky' | 'rose';
 const DONE: Record<Decision, string> = {
   approve: 'Payment verified and sent to the Principal',
-  return: 'Payment returned to the Accountant for correction',
+  return: 'Payment returned to the Assistant for correction',
   reject: 'Payment rejected',
 };
 
 interface Handled { bill: Bill; last: HistoryEvent }
+
+/** The head a payment sits on: its budget head (Block Grant account) or its payment head (any other account). */
+function headText(s: State, b: Bill): string {
+  const h = s.heads.find(x => x.id === b.headId);
+  return h ? `${h.code} · ${h.name}` : b.category || 'Not chosen';
+}
+/** The subhead worth showing: nothing for a payment head, and nothing when the budget head only has 'General'. */
+function subheadText(s: State, b: Bill): string {
+  const h = s.heads.find(x => x.id === b.headId);
+  return h && b.subhead && !(h.subheads.length === 1 && h.subheads[0] === 'General') ? b.subhead : '';
+}
+/**
+ * What a payment has to fit into: the budget of its head (Block Grant account), or the free balance of the
+ * account it is paid from (any other account). While the payment is on its way to being paid it is itself
+ * counted as committed, so `leaveOut` takes it out to show the position it lands on.
+ */
+function position(s: State, b: Bill, leaveOut: boolean) {
+  const head = s.heads.find(h => h.id === b.headId);
+  if (isBudgeted(b.fund) && head) {
+    const row = headRow(s, head.id, leaveOut ? b.id : undefined);
+    return { kind: 'budget' as const, row, available: row.available };
+  }
+  const f = fundSummary(s, b.fund);
+  const waiting = f.pending - (leaveOut && isCommitted(b) ? b.amount : 0);
+  return { kind: 'account' as const, f, waiting, available: f.balance - waiting };
+}
 
 function BudgetLine({ label, value, strong, tone }: { label: string; value: string; strong?: boolean; tone?: 'rose' | 'leaf' }) {
   return (
@@ -37,16 +65,24 @@ function BillBody({ bill, onDone }: { bill: Bill; onDone: () => void }) {
   const pending = bill.status === 'Pending Verification';
   // While the payment is in the pipeline it is itself part of "committed", so leave it out to show the position it lands on.
   const committedNow = pending || bill.status === 'Pending Principal Approval' || bill.status === 'Approved';
-  const row = headRow(s, bill.headId, committedNow ? bill.id : undefined);
-  const after = row.available - bill.amount;
+  const pos = position(s, bill, committedNow);
+  const budget = pos.kind === 'budget' ? pos.row : null;
+  const after = pos.available - bill.amount;
   const short = committedNow && after < 0;
+  const account = accountLabel(s, bill.fund);
+  const head = headText(s, bill);
+  const sub = subheadText(s, bill);
 
   const checklist: { id: string; title: string; detail: string }[] = [
-    { id: 'head', title: 'Correct budget head', detail: `The payment belongs under ${row.name}${bill.subhead ? ` · ${bill.subhead}` : ''}.` },
-    { id: 'amount', title: 'Amount accuracy', detail: `${inr(bill.amount)} agrees with the vendor invoice${bill.tax ? `, tax of ${inr(bill.tax)} included` : ''}.` },
-    { id: 'description', title: 'Description', detail: 'The description says clearly what was bought or what work was done.' },
+    budget
+      ? { id: 'head', title: 'Correct budget head', detail: `The payment belongs under ${head}${sub ? ` · ${sub}` : ''}.` }
+      : { id: 'head', title: 'Correct account and payment head', detail: `The payment is rightly made from ${account}, under ${head}.` },
+    { id: 'amount', title: 'Amount accuracy', detail: `${inr(bill.amount)} agrees with the ${budget ? 'vendor invoice' : 'supporting document'}${bill.tax ? `, tax of ${inr(bill.tax)} included` : ''}.` },
+    { id: 'description', title: 'Description', detail: budget ? 'The description says clearly what was bought or what work was done.' : 'The description says clearly what the payment is for.' },
     { id: 'documents', title: 'Supporting document', detail: bill.document ? `${bill.document} is attached and agrees with the payment.` : 'No document is attached. Tick this only if none is needed for this payment.' },
-    { id: 'budget', title: 'Budget availability', detail: `${inr(row.available)} is available under ${row.name}; this payment needs ${inr(bill.amount)}.` },
+    budget
+      ? { id: 'budget', title: 'Budget availability', detail: `${inr(budget.available)} is available under ${budget.name}; this payment needs ${inr(bill.amount)}.` }
+      : { id: 'budget', title: 'Money in the account', detail: `${inr(pos.available)} is free in ${account}; this payment needs ${inr(bill.amount)}.` },
   ];
   const ticked = checklist.filter(c => ticks[c.id]).length;
   const all = ticked === checklist.length;
@@ -71,9 +107,10 @@ function BillBody({ bill, onDone }: { bill: Bill; onDone: () => void }) {
           <KeyValue items={[
             ['Payment number', <span className="num">{bill.billNo}</span>],
             ['Payment date', fmtDate(bill.date)],
-            ['Budget head', `${row.code} · ${row.name}`],
-            ['Subhead', bill.subhead || '—'],
-            ['Vendor', bill.vendor],
+            ['Paid from', account],
+            [budget ? 'Budget head' : 'Payment head', head],
+            ...(sub ? [['Subhead', sub] as [string, string]] : []),
+            [budget ? 'Vendor' : 'Paid to', bill.vendor],
             ['Invoice number', bill.invoiceNo || '—'],
           ]} />
           <div>
@@ -88,28 +125,40 @@ function BillBody({ bill, onDone }: { bill: Bill; onDone: () => void }) {
             </div>
           </div>
           <div>
-            <div className="text-xs font-semibold text-mute">Accountant's remarks</div>
+            <div className="text-xs font-semibold text-mute">Assistant's remarks</div>
             <div className="mt-1 text-[14.5px] text-ink">{bill.remarks || 'No remarks.'}</div>
           </div>
         </div>
 
         <div className="col-span-12 space-y-4 md:col-span-5">
+          {/* Budget of the head for a Block Grant payment; balance and free amount of the account for any other. */}
           <div className={cx('rounded-tile p-4', short ? 'bg-rose-tint' : 'bg-sky-tint')}>
-            <div className="mb-1 font-display text-[16px] font-semibold">Budget for {row.name}</div>
-            <BudgetLine label="Allocated" value={inr(row.allocated)} />
-            <BudgetLine label="Paid" value={inr(row.paid)} />
-            <BudgetLine label={committedNow ? 'Committed by other payments' : 'Committed'} value={inr(row.committed)} />
-            <BudgetLine label="Available" value={inr(row.available)} strong />
+            {pos.kind === 'budget' ? (
+              <>
+                <div className="mb-1 font-display text-[16px] font-semibold">Budget for {head}</div>
+                <BudgetLine label="Allocated" value={inr(pos.row.allocated)} />
+                <BudgetLine label="Paid" value={inr(pos.row.paid)} />
+                <BudgetLine label={committedNow ? 'Committed by other payments' : 'Committed'} value={inr(pos.row.committed)} />
+                <BudgetLine label="Available" value={inr(pos.row.available)} strong />
+              </>
+            ) : (
+              <>
+                <div className="mb-1 font-display text-[16px] font-semibold">{account}</div>
+                <BudgetLine label="Balance" value={inr(pos.f.balance)} />
+                <BudgetLine label={committedNow ? 'Other payments waiting to be paid' : 'Payments waiting to be paid'} value={inr(pos.waiting)} />
+                <BudgetLine label="Free to spend" value={inr(pos.available)} strong />
+              </>
+            )}
             {committedNow && <>
               <div className="my-1 h-0.5 rounded-full bg-white/70" />
               <BudgetLine label="This payment" value={inr(bill.amount)} />
-              <BudgetLine label="Left after this payment" value={inr(after)} strong tone={after < 0 ? 'rose' : 'leaf'} />
+              <BudgetLine label={budget ? 'Left after this payment' : 'Free after this payment'} value={inr(after)} strong tone={after < 0 ? 'rose' : 'leaf'} />
             </>}
           </div>
           {short && (
             <div className="flex items-start gap-3 rounded-2xl bg-rose-tint px-4 py-3 text-[13.5px] text-rose-deep">
               <TriangleAlert className="mt-0.5 h-4 w-4 flex-none" />
-              <span>The head is short by {inr(-after)}. This payment cannot be forwarded. Return it to the Accountant.</span>
+              <span>{budget ? 'The head' : account} is short by {inr(-after)}. This payment cannot be forwarded. Return it to the Assistant.</span>
             </div>
           )}
           <div className="rounded-tile bg-ground p-4">
@@ -145,7 +194,7 @@ function BillBody({ bill, onDone }: { bill: Bill; onDone: () => void }) {
 
           <div className="rounded-tile bg-ground p-4">
             <Field label="Verification remarks" hint="Required when you return or reject. The Principal sees them when you forward.">
-              <Textarea className="!bg-white" value={remarks} onChange={e => setRemarks(e.target.value)} placeholder="What did you check, or what should the Accountant correct?" />
+              <Textarea className="!bg-white" value={remarks} onChange={e => setRemarks(e.target.value)} placeholder="What did you check, or what should the Assistant correct?" />
             </Field>
             <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
               {!all && <span className="mr-auto text-[13px] text-body">Tick all five checks to forward the payment.</span>}
@@ -186,8 +235,9 @@ export default function BillVerification() {
 
   const columns: Column<Handled>[] = [
     { key: 'no', header: 'Payment no.', render: h => <span className="num font-semibold">{h.bill.billNo}</span>, sort: h => h.bill.billNo },
-    { key: 'vendor', header: 'Vendor', render: h => <div className="max-w-[240px]"><div className="truncate font-medium">{h.bill.vendor}</div><div className="truncate text-[12.5px] text-body">{h.bill.description}</div></div>, sort: h => h.bill.vendor },
-    { key: 'head', header: 'Budget head', render: h => <span className="text-body">{headName(s, h.bill.headId)}</span>, sort: h => headName(s, h.bill.headId) },
+    { key: 'vendor', header: 'Paid to', render: h => <div className="max-w-[230px]"><div className="truncate font-medium">{h.bill.vendor}</div><div className="truncate text-[12.5px] text-body">{h.bill.description}</div></div>, sort: h => h.bill.vendor },
+    { key: 'account', header: 'Account', render: h => <span title={accountLabel(s, h.bill.fund)} className="block max-w-[160px] truncate text-body">{accountLabel(s, h.bill.fund)}</span>, sort: h => accountLabel(s, h.bill.fund) },
+    { key: 'head', header: 'Head', render: h => <span title={headText(s, h.bill)} className="block max-w-[190px] truncate text-body">{headText(s, h.bill)}</span>, sort: h => headText(s, h.bill) },
     { key: 'amount', header: 'Amount', align: 'right', render: h => <span className="font-semibold">{inr(h.bill.amount)}</span>, sort: h => h.bill.amount },
     { key: 'action', header: 'Your action', render: h => <Pill tone={actionTone(h.last.action)}>{/^Verified/.test(h.last.action) ? 'Verified and forwarded' : h.last.action}</Pill>, sort: h => h.last.action },
     { key: 'on', header: 'On', render: h => fmtDate(h.last.at), sort: h => h.last.at },
@@ -196,7 +246,7 @@ export default function BillVerification() {
 
   return (
     <div>
-      <PageHeader title="Payment verification" subtitle="Your first-level check of every payment the Accountant submits, before it goes to the Principal." />
+      <PageHeader title="Payment verification" subtitle="Your first-level check of every payment the Assistant submits, before it goes to the Principal." />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat tone="amber" solid={m.queue.length > 0} icon={<Hourglass />} label="Awaiting verification" value={m.queue.length} sub={m.queue.length ? `${m.queue.length === 1 ? 'payment' : 'payments'} at your desk` : 'Your queue is clear'} />
@@ -208,13 +258,14 @@ export default function BillVerification() {
       <SectionTitle title="Waiting for you" note={m.queue.length ? 'Oldest first' : undefined} />
       {m.queue.length === 0 ? (
         <Card>
-          <Empty icon={<FileCheck2 />} title="No payments to verify" body="When the Accountant submits a payment it appears here. You will also get a notification." />
+          <Empty icon={<FileCheck2 />} title="No payments to verify" body="When the Assistant submits a payment it appears here. You will also get a notification." />
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
           {m.queue.map(b => {
-            const row = headRow(s, b.headId, b.id);
-            const fits = b.amount <= row.available;
+            const pos = position(s, b, true);
+            const fits = b.amount <= pos.available;
+            const sub = subheadText(s, b);
             return (
               <div key={b.id} role="button" tabIndex={0} onClick={() => setOpenId(b.id)} onKeyDown={e => { if (e.key === 'Enter') setOpenId(b.id); }}
                 className="flex cursor-pointer flex-col rounded-[26px] bg-white p-5 transition hover:bg-[#FAF9FD]">
@@ -225,9 +276,12 @@ export default function BillVerification() {
                 <div className="mt-2.5 truncate font-display text-[18px] font-semibold tracking-tight">{b.vendor}</div>
                 <div className="mt-0.5 line-clamp-2 min-h-[40px] text-[13.5px] leading-5 text-body">{b.description}</div>
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                  <Pill tone="brand">{row.name}</Pill>
-                  {b.subhead && <Pill>{b.subhead}</Pill>}
-                  <Pill tone={fits ? 'leaf' : 'rose'}>{fits ? 'Budget available' : 'Budget short'}</Pill>
+                  <Pill tone="sky">{accountLabel(s, b.fund)}</Pill>
+                  <Pill tone="brand">{headText(s, b)}</Pill>
+                  {sub && <Pill>{sub}</Pill>}
+                  {pos.kind === 'budget'
+                    ? <Pill tone={fits ? 'leaf' : 'rose'}>{fits ? 'Budget available' : 'Budget short'}</Pill>
+                    : <Pill tone={fits ? 'leaf' : 'rose'}>{fits ? 'Money available' : 'Account short'}</Pill>}
                 </div>
                 <div className="mt-auto flex items-end gap-3 pt-4">
                   <div>
@@ -248,8 +302,8 @@ export default function BillVerification() {
           rows={m.handled}
           columns={columns}
           rowKey={h => h.bill.id}
-          search={h => `${h.bill.billNo} ${h.bill.vendor} ${h.bill.description} ${headName(s, h.bill.headId)} ${h.last.action} ${h.bill.status}`}
-          placeholder="Search payment, vendor or head"
+          search={h => `${h.bill.billNo} ${h.bill.vendor} ${h.bill.description} ${headText(s, h.bill)} ${accountLabel(s, h.bill.fund)} ${h.last.action} ${h.bill.status}`}
+          placeholder="Search payment, name, account or head"
           onRowClick={h => setOpenId(h.bill.id)}
           empty={<Empty title="Nothing handled yet" body="Payments you verify, return or reject are listed here with their history." />}
         />
@@ -257,7 +311,7 @@ export default function BillVerification() {
 
       <Modal open={!!open} onClose={() => setOpenId(null)} wide
         title={open ? (openPending ? `Verify payment ${open.billNo}` : `Payment ${open.billNo}`) : ''}
-        note={open ? `${open.vendor} · ${headName(s, open.headId)}` : undefined}
+        note={open ? `${open.vendor} · ${headText(s, open)} · ${accountLabel(s, open.fund)}` : undefined}
         footer={open && !openPending ? <Button variant="soft" onClick={() => setOpenId(null)}>Close</Button> : undefined}>
         {open && <BillBody key={open.id} bill={open} onDone={() => setOpenId(null)} />}
       </Modal>

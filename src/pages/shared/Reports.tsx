@@ -1,6 +1,6 @@
 // Reports and exports. Every figure is worked out from the store through the selectors;
 // "Export CSV" writes exactly the rows the filters and the search leave on screen.
-import { useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
@@ -8,46 +8,61 @@ import {
   ReceiptIndianRupee, Search, ShieldCheck, ShoppingCart, Users, Wallet, type LucideIcon,
 } from 'lucide-react';
 import { useStore, type State } from '../../lib/store';
-import { ROLE_LABEL, type AuditEvent, type Bill, type Fund, type HostelExpense, type Purchase, type Role, type Tender } from '../../lib/types';
-import { fundSummary, headName, headRows, isCommitted, lowestBid, monthlyFlow, purchaseQuote, receiptRows, vendorName, type HeadRow, type ReceiptRow } from '../../lib/selectors';
-import { BANK_LABEL, FUND_LABEL } from '../../lib/seed';
+import { ROLE_LABEL, type Account, type AuditEvent, type Bill, type BudgetHead, type Desk, type HostelExpense, type Purchase, type Role, type Tender } from '../../lib/types';
+import {
+  TRANSFER_HEAD, accountLabel, accountNote, accountOf, accountRows, accountsOf, deskOf, fundSummary, headRows, isCommitted, lowestBid, monthlyFlow, purchaseQuote,
+  receiptHeadName, receiptRows, vendorName, type AccountRow, type HeadRow, type ReceiptRow,
+} from '../../lib/selectors';
+import { BLOCK_GRANT, HEAD_GROUPS } from '../../lib/seed';
 import { daysBetween, downloadCsv, fmtDate, fyStart, inr, inrShort, pct, quarterOf } from '../../lib/format';
 import { Button, Card, CardTitle, DataTable, Empty, HEX, Input, Pill, Progress, Select, Stat, StatusPill, cx, type Column, type Tone } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
-type ReportId = 'sanctions' | 'headwise' | 'bve' | 'bills' | 'outstanding' | 'payments' | 'funds' | 'collections' | 'hostelExpenses' | 'purchases' | 'tenders' | 'audit';
+type ReportId = 'accounts' | 'sanctions' | 'headwise' | 'bve' | 'bills' | 'outstanding' | 'payments' | 'funds' | 'collections' | 'hostelExpenses' | 'purchases' | 'tenders' | 'audit';
 interface Entry { id: ReportId; title: string; blurb: string; group: string; icon: LucideIcon; roles: Role[] }
 
 const OFFICE: Role[] = ['ACCOUNTANT', 'SUPERINTENDENT', 'PRINCIPAL'];
 const ACCOUNTS: Role[] = ['ACCOUNTANT', 'PRINCIPAL'];
 const CATALOGUE: Entry[] = [
-  { id: 'sanctions', title: 'College receipts report', blurb: 'Every receipt of the College account, by receipt head', group: 'Receipts and payments', icon: Landmark, roles: OFFICE },
-  { id: 'headwise', title: 'Head-wise budget report', blurb: 'Allocated, paid, committed and available', group: 'Budget', icon: PieChart, roles: OFFICE },
-  { id: 'bve', title: 'Budget vs expenditure', blurb: 'Approved budget against money paid, with a chart', group: 'Budget', icon: BarChart3, roles: OFFICE },
-  { id: 'bills', title: 'Payments register', blurb: 'Every payment, by status and budget head', group: 'Receipts and payments', icon: FileText, roles: OFFICE },
+  { id: 'sanctions', title: 'College receipts report', blurb: 'Every receipt of every college account, by account and receipt head', group: 'Receipts and payments', icon: Landmark, roles: OFFICE },
+  { id: 'headwise', title: 'Head-wise budget report', blurb: 'Block Grant heads: allocated, paid, committed and available', group: 'Budget', icon: PieChart, roles: OFFICE },
+  { id: 'bve', title: 'Budget vs expenditure', blurb: 'Approved Block Grant budget against money paid, with a chart', group: 'Budget', icon: BarChart3, roles: OFFICE },
+  { id: 'bills', title: 'Payments register', blurb: 'Every payment from every college account, by status and head', group: 'Receipts and payments', icon: FileText, roles: OFFICE },
   { id: 'outstanding', title: 'Outstanding payments', blurb: 'Payments raised but not yet paid', group: 'Receipts and payments', icon: Hourglass, roles: OFFICE },
-  { id: 'payments', title: 'Payment report', blurb: 'Payments made, with voucher and bank reference', group: 'Receipts and payments', icon: BadgeIndianRupee, roles: ACCOUNTS },
-  { id: 'funds', title: 'General fund summary', blurb: 'College and Hostel accounts, four figures each', group: 'Funds', icon: Wallet, roles: ACCOUNTS },
-  { id: 'collections', title: 'Hostel receipts report', blurb: 'Every receipt of the Hostel account, by receipt head', group: 'Hostel', icon: HandCoins, roles: ACCOUNTS },
-  { id: 'hostelExpenses', title: 'Hostel payments report', blurb: 'Hostel payments by head and status', group: 'Hostel', icon: ReceiptIndianRupee, roles: ACCOUNTS },
+  { id: 'payments', title: 'Payment report', blurb: 'Payments made from the college accounts, with voucher and bank reference', group: 'Receipts and payments', icon: BadgeIndianRupee, roles: ACCOUNTS },
+  { id: 'accounts', title: 'All accounts summary', blurb: 'Opening balance, receipts, payments and balance of every account', group: 'Funds', icon: Layers, roles: OFFICE },
+  { id: 'funds', title: 'General fund summary', blurb: 'Four figures and the month by month flow, for all accounts or one', group: 'Funds', icon: Wallet, roles: ACCOUNTS },
+  { id: 'collections', title: 'Hostel receipts report', blurb: 'Every receipt of every hostel account, by receipt head', group: 'Hostel', icon: HandCoins, roles: ACCOUNTS },
+  { id: 'hostelExpenses', title: 'Hostel payments report', blurb: 'Hostel payments by account, head and status', group: 'Hostel', icon: ReceiptIndianRupee, roles: ACCOUNTS },
   { id: 'purchases', title: 'Purchase report', blurb: 'Requisitions, quotations and purchase orders', group: 'Procurement', icon: ShoppingCart, roles: OFFICE },
   { id: 'tenders', title: 'Tender report', blurb: 'Tenders, bids received and awards', group: 'Procurement', icon: Gavel, roles: OFFICE },
   { id: 'audit', title: 'Audit trail report', blurb: 'Who did what, and when', group: 'Control', icon: ShieldCheck, roles: ['PRINCIPAL'] },
 ];
 
-interface Filters { quarter: string; from: string; to: string; status: string; extra: string; head: string; q: string }
-const BLANK: Filters = { quarter: 'all', from: '', to: '', status: 'all', extra: 'all', head: 'all', q: '' };
+interface Filters { quarter: string; from: string; to: string; status: string; extra: string; head: string; account: string; q: string }
+const BLANK: Filters = { quarter: 'all', from: '', to: '', status: 'all', extra: 'all', head: 'all', account: 'all', q: '' };
 const QUARTERS: [string, string][] = [['1', 'Q1 · Apr to Jun'], ['2', 'Q2 · Jul to Sep'], ['3', 'Q3 · Oct to Dec'], ['4', 'Q4 · Jan to Mar']];
 
 type Kind = 'text' | 'money' | 'date' | 'status' | 'pct' | 'number';
-interface RCol<R> { key: string; header: string; kind?: Kind; get: (r: R) => string | number; render?: (r: R) => ReactNode; total?: boolean; strong?: boolean; wide?: boolean; nowrap?: boolean }
+interface RCol<R> {
+  key: string; header: string; kind?: Kind; get: (r: R) => string | number; render?: (r: R) => ReactNode; total?: boolean; strong?: boolean; wide?: boolean; nowrap?: boolean;
+  /** For a column that cannot simply be added up (a percentage): its figure for a group of rows, shown on the subtotal and total lines. */
+  sub?: (rows: R[]) => number;
+}
 interface Tile { label: string; value: ReactNode; sub?: string; tone: Tone; icon: ReactNode; solid?: boolean }
 interface SelectSpec { slot: 'status' | 'extra'; label: string; options: string[] }
 interface Built<R> {
   rows: R[]; cols: RCol<R>[]; rowKey: (r: R) => string; unit: string;
-  filters: { quarter?: boolean; range?: boolean; head?: boolean; selects?: SelectSpec[] };
+  /**
+   * head: 'budget' offers the Block Grant budget heads; 'any' also offers the payment heads of the other college accounts.
+   * account: the offices whose accounts can be picked.
+   */
+  filters: { quarter?: boolean; range?: boolean; head?: 'budget' | 'any'; account?: Desk[]; selects?: SelectSpec[] };
+  /** Rows listed under group headings, each with a subtotal, and a grand total at the end (the budget reports). */
+  group?: { of: (r: R) => string; order: string[] };
+  pageSize?: number;
   tiles: (rows: R[]) => Tile[];
   above?: (rows: R[]) => ReactNode;
   csvHead?: (string | number)[][];
@@ -58,7 +73,13 @@ interface Built<R> {
 type AnyBuilt = Built<any>;
 const def = <R,>(b: Built<R>): AnyBuilt => b;
 
-const deskOf = (b: Bill) => (b.status === 'Pending Verification' ? 'Superintendent' : b.status === 'Pending Principal Approval' ? 'Principal' : 'Accountant');
+/** The desk a payment is waiting at. */
+const withDesk = (b: Bill) => (b.status === 'Pending Verification' ? 'Superintendent' : b.status === 'Pending Principal Approval' ? 'Principal' : 'Assistant');
+/** A Block Grant budget head as the government prints it: code, then name. */
+const headLabel = (d: { heads: BudgetHead[] }, id: string) => { const h = d.heads.find(x => x.id === id); return h ? `${h.code} · ${h.name}` : '—'; };
+const OFFICE_LABEL: Record<Desk, string> = { COLLEGE: 'College office', HOSTEL: 'Hostel office' };
+/** Offices whose accounts a desk's reports cover. The Superintendent works on the college's accounts only. */
+const reportDesks = (role: Role | null): Desk[] => (role === 'SUPERINTENDENT' ? ['COLLEGE'] : ['COLLEGE', 'HOSTEL']);
 
 function recordLabel(s: State, a: AuditEvent): string {
   switch (a.entity) {
@@ -73,16 +94,23 @@ function recordLabel(s: State, a: AuditEvent): string {
     case 'Receipt head': return s.receiptHeads.find(x => x.id === a.entityId)?.name ?? a.entityId;
     case 'Student': return s.students.find(x => x.id === a.entityId)?.roll ?? a.entityId;
     case 'Document': return s.documents.find(x => x.id === a.entityId)?.name ?? a.entityId;
-    case 'Budget head': return s.heads.find(x => x.id === a.entityId)?.name ?? a.entityId;
-    case 'Bank statement': return a.entityId === 'COLLEGE' || a.entityId === 'HOSTEL' ? FUND_LABEL[a.entityId as Fund] : 'Statement line';
+    case 'Budget head': return s.heads.some(x => x.id === a.entityId) ? headLabel(s, a.entityId) : a.entityId;
+    case 'Account': return accountOf(s, a.entityId)?.name ?? a.entityId;
+    case 'Transfer': return s.transfers.find(x => x.id === a.entityId)?.transferNo ?? a.entityId;
+    case 'Bank statement': return accountOf(s, a.entityId)?.name ?? 'Statement line';
     default: return a.entityId;
   }
 }
 
-/** The four figures of one fund, in the fixed order used across the product. */
-function FundPanel({ s, fund }: { s: State; fund: Fund }) {
-  const f = fundSummary(s, fund);
-  const hostel = fund === 'HOSTEL';
+interface Figures { opening: number; moneyIn: number; spent: number; balance: number; spentPct: number }
+/** The figures of several accounts added together. */
+function addUp(xs: Figures[]): Figures {
+  const opening = sum(xs.map(x => x.opening)), moneyIn = sum(xs.map(x => x.moneyIn)), spent = sum(xs.map(x => x.spent));
+  return { opening, moneyIn, spent, balance: opening + moneyIn - spent, spentPct: opening + moneyIn > 0 ? (spent / (opening + moneyIn)) * 100 : 0 };
+}
+
+/** The four figures of one account, or of all the accounts of an office, in the fixed order used across the product. */
+function FundPanel({ title, sub, f, hostel }: { title: string; sub: string; f: Figures; hostel: boolean }) {
   const figures: [string, number][] = [
     ['Opening balance', f.opening],
     ['Receipts', f.moneyIn],
@@ -93,8 +121,8 @@ function FundPanel({ s, fund }: { s: State; fund: Fund }) {
       <div className="flex items-center gap-3">
         <span className={cx('grid h-10 w-10 flex-none place-items-center rounded-2xl text-white', hostel ? 'bg-leaf' : 'bg-brand')}><Wallet className="h-[18px] w-[18px]" /></span>
         <div className="min-w-0">
-          <div className="font-display text-[17px] font-semibold leading-tight">{FUND_LABEL[fund]}</div>
-          <div className="text-[12.5px] text-body">{BANK_LABEL[fund]}</div>
+          <div className="font-display text-[17px] font-semibold leading-tight">{title}</div>
+          <div className="text-[12.5px] text-body">{sub}</div>
         </div>
       </div>
       <dl className="mt-4 space-y-2.5">
@@ -117,21 +145,27 @@ function FundPanel({ s, fund }: { s: State; fund: Fund }) {
   );
 }
 
+/** Budget against expenditure for the eight largest heads; the rest are added together as "Other heads" so the chart stays readable. */
 function BudgetChart({ rows }: { rows: HeadRow[] }) {
-  if (rows.length === 0) return null;
-  const data = rows.map(r => ({ name: r.name, Budget: r.allocated, Expenditure: r.paid }));
+  const ranked = rows.filter(r => r.allocated > 0 || r.paid > 0).sort((a, b) => b.allocated - a.allocated || b.paid - a.paid);
+  if (ranked.length === 0) return null;
+  const rest = ranked.slice(8);
+  const data = ranked.slice(0, 8).map(r => ({ name: `${r.code} · ${r.name}`, Budget: r.allocated, Expenditure: r.paid }));
+  if (rest.length) data.push({ name: 'Other heads', Budget: sum(rest.map(r => r.allocated)), Expenditure: sum(rest.map(r => r.paid)) });
+  const short = (v: string) => (v.length > 34 ? v.slice(0, 33).trimEnd() + '…' : v);
   return (
     <div className="mb-5 rounded-tile bg-ground p-4">
       <div className="mb-2 flex flex-wrap items-center gap-4 px-1 text-[13px] font-semibold text-body">
         <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-brand" />Approved budget</span>
         <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-coral" />Expenditure (paid)</span>
+        {rest.length > 0 && <span className="font-normal">The eight largest heads by budget. The other {rest.length} are added together as Other heads.</span>}
       </div>
-      <div style={{ height: rows.length * 44 + 36 }}>
+      <div style={{ height: data.length * 44 + 36 }}>
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} layout="vertical" margin={{ top: 4, right: 16, bottom: 0, left: 0 }} barGap={3} barCategoryGap="24%">
             <CartesianGrid stroke={HEX.grid} horizontal={false} />
             <XAxis type="number" tickFormatter={v => inrShort(Number(v))} tick={{ fontSize: 12, fill: HEX.body }} axisLine={false} tickLine={false} />
-            <YAxis type="category" dataKey="name" width={168} tick={{ fontSize: 12, fill: HEX.body }} axisLine={false} tickLine={false} />
+            <YAxis type="category" dataKey="name" width={236} interval={0} tickFormatter={(v: string) => short(v)} tick={{ fontSize: 12, fill: HEX.body }} axisLine={false} tickLine={false} />
             <Tooltip cursor={{ fill: '#FFFFFF' }} formatter={v => inr(Number(v))} contentStyle={{ border: 'none', borderRadius: 16, background: HEX.ink, color: '#FFFFFF', fontSize: 13 }} itemStyle={{ color: '#FFFFFF' }} labelStyle={{ color: '#FFFFFF', fontWeight: 600 }} />
             <Bar dataKey="Budget" fill={HEX.brand} radius={[0, 8, 8, 0]} maxBarSize={14} />
             <Bar dataKey="Expenditure" fill={HEX.coral} radius={[0, 8, 8, 0]} maxBarSize={14} />
@@ -146,21 +180,67 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
   const inPeriod = (date: string) => (f.quarter === 'all' || String(quarterOf(date)) === f.quarter) && (!f.from || date >= f.from) && (!f.to || date <= f.to);
   const is = (value: string, chosen: string) => chosen === 'all' || value === chosen;
   const onHead = (headId: string) => f.head === 'all' || headId === f.head;
+  const inAccount = (accountId: string) => f.account === 'all' || accountId === f.account;
+  const account = (accountId: string) => accountLabel(s, accountId);
+  /** "the college accounts", or the one account the filter is on. */
+  const fromWhere = (all: string) => (f.account === 'all' ? all : `the ${account(f.account)}`);
+  // A Block Grant payment sits on a budget head; a payment from any other college account sits on a payment head.
+  const billHead = (b: Bill) => (b.fund === BLOCK_GRANT ? headLabel(s, b.headId) : b.category ?? '');
+  const onBillHead = (b: Bill) => f.head === 'all' || (f.head.startsWith('cat:') ? b.fund !== BLOCK_GRANT && b.category === f.head.slice(4) : b.fund === BLOCK_GRANT && b.headId === f.head);
+  const groupOfHead = (r: HeadRow) => s.heads.find(h => h.id === r.headId)?.group ?? 'Non Salary II';
+  const HEAD_NOTE = 'Head shows the budget head for a Block Grant payment and the payment head for a payment from any other account.';
 
   switch (id) {
+    case 'accounts': {
+      const desks = reportDesks(s.role);
+      const all = accountRows(s).filter(x => desks.includes(x.account.desk));
+      const rows = all.filter(x => is(OFFICE_LABEL[x.account.desk], f.extra) && is(x.account.group, f.status));
+      return def<AccountRow>({
+        rows, rowKey: x => x.account.id, unit: 'accounts', pageSize: 40,
+        filters: { selects: [
+          ...(desks.length > 1 ? [{ slot: 'extra' as const, label: 'Office', options: desks.map(d => OFFICE_LABEL[d]) }] : []),
+          { slot: 'status', label: 'Group', options: [...new Set(all.map(x => x.account.group))] },
+        ] },
+        cols: [
+          { key: 'office', header: 'Office', get: x => OFFICE_LABEL[x.account.desk], nowrap: true },
+          { key: 'group', header: 'Group', get: x => x.account.group, nowrap: true },
+          { key: 'account', header: 'Account', get: x => x.account.name, strong: true },
+          { key: 'opening', header: 'Opening balance', kind: 'money', get: x => x.opening, total: true },
+          { key: 'receipts', header: 'Receipts', kind: 'money', get: x => x.moneyIn, total: true },
+          { key: 'payments', header: 'Payments', kind: 'money', get: x => x.spent, total: true },
+          { key: 'balance', header: 'Balance', kind: 'money', get: x => x.balance, total: true, strong: true },
+        ],
+        tiles: rs => {
+          const t = addUp(rs);
+          const college = rs.filter(x => x.account.desk === 'COLLEGE').length;
+          return [
+            { label: 'Balance in these accounts', value: inr(t.balance), sub: desks.length > 1 ? `${college} college and ${rs.length - college} hostel accounts` : `${rs.length} college accounts`, tone: 'brand', solid: true, icon: <Wallet /> },
+            { label: 'Opening balance', value: inr(t.opening), sub: 'At the start of the year', tone: 'sky', icon: <Landmark /> },
+            { label: 'Receipts', value: inr(t.moneyIn), sub: 'Recorded this year', tone: 'leaf', icon: <HandCoins /> },
+            { label: 'Payments', value: inr(t.spent), sub: 'Paid this year', tone: 'amber', icon: <BadgeIndianRupee /> },
+          ];
+        },
+        note: 'Every figure is for the financial year to date, taken from the bank ledger of each account. Money moved between two accounts is a payment of one and a receipt of the other, so it is in both columns; the balance is not affected.',
+        empty: 'No account matches these filters.',
+      });
+    }
+
     case 'sanctions': {
-      // every receipt of the College account, whatever its head: government grant, bank interest and the heads the Accountant added
-      const all = receiptRows(s, 'COLLEGE');
-      const rows = all.filter(x => inPeriod(x.date) && is(x.status, f.status) && is(x.headName, f.extra));
+      // every receipt of every college account, whatever its head: the Block Grant, fees, bank interest and the heads the Assistant added
+      const all = accountsOf(s, 'COLLEGE').filter(a => inAccount(a.id)).flatMap(a => receiptRows(s, a.id));
+      const rows = all.filter(x => inPeriod(x.date) && is(x.status, f.status) && is(x.headName, f.extra))
+        .sort((a, b) => b.date.localeCompare(a.date) || b.receiptNo.localeCompare(a.receiptNo));
+      const movedIn = s.transfers.some(x => deskOf(s, x.to) === 'COLLEGE');
       return def<ReceiptRow>({
         rows, rowKey: x => x.key, unit: 'receipts',
-        filters: { quarter: true, range: true, selects: [
+        filters: { quarter: true, range: true, account: ['COLLEGE'], selects: [
           { slot: 'status', label: 'Status', options: ['Draft', 'Posted'] },
-          { slot: 'extra', label: 'Receipt head', options: s.receiptHeads.filter(h => h.fund === 'COLLEGE').map(h => h.name) },
+          { slot: 'extra', label: 'Receipt head', options: [...s.receiptHeads.filter(h => h.desk === 'COLLEGE').map(h => h.name), ...(movedIn ? [receiptHeadName(s, TRANSFER_HEAD)] : [])] },
         ] },
         cols: [
           { key: 'no', header: 'Receipt no', get: x => x.receiptNo, strong: true },
           { key: 'date', header: 'Date', kind: 'date', get: x => x.date },
+          { key: 'account', header: 'Account', get: x => account(x.fund) },
           { key: 'head', header: 'Receipt head', get: x => x.headName },
           { key: 'from', header: 'Received from', get: x => x.from },
           { key: 'ref', header: 'Reference', get: x => x.refNo },
@@ -170,15 +250,16 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         ],
         tiles: rs => {
           const posted = rs.filter(x => x.status === 'Posted'), drafts = rs.filter(x => x.status === 'Draft');
-          const grant = posted.filter(x => x.source === 'sanction');
+          const grant = posted.filter(x => x.source === 'sanction'), moved = posted.filter(x => x.source === 'transfer');
+          const other = posted.length - grant.length - moved.length;
           return [
-            { label: 'Received', value: inr(sum(posted.map(x => x.amount))), sub: 'Recorded in the college account', tone: 'brand', solid: true, icon: <Landmark /> },
-            { label: 'Government grant', value: inr(sum(grant.map(x => x.amount))), sub: `${grant.length} sanction ${grant.length === 1 ? 'order' : 'orders'}`, tone: 'leaf', icon: <FileText /> },
-            { label: 'All other heads', value: inr(sum(posted.map(x => x.amount)) - sum(grant.map(x => x.amount))), sub: `${posted.length - grant.length} ${posted.length - grant.length === 1 ? 'receipt' : 'receipts'}`, tone: 'sky', icon: <Layers /> },
+            { label: 'Received', value: inr(sum(posted.map(x => x.amount))), sub: moved.length ? `Includes ${inr(sum(moved.map(x => x.amount)))} moved in from other accounts` : `Recorded in ${fromWhere('the college accounts')}`, tone: 'brand', solid: true, icon: <Landmark /> },
+            { label: 'Block Grant received', value: inr(sum(grant.map(x => x.amount))), sub: `${grant.length} ${grant.length === 1 ? 'instalment' : 'instalments'}`, tone: 'leaf', icon: <FileText /> },
+            { label: 'Other receipts', value: inr(sum(posted.map(x => x.amount)) - sum(grant.map(x => x.amount)) - sum(moved.map(x => x.amount))), sub: `${other} ${other === 1 ? 'receipt' : 'receipts'} under the other heads`, tone: 'sky', icon: <Layers /> },
             { label: 'Drafts not yet recorded', value: inr(sum(drafts.map(x => x.amount))), sub: `${drafts.length} ${drafts.length === 1 ? 'draft' : 'drafts'}`, tone: 'amber', icon: <Hourglass /> },
           ];
         },
-        note: 'A receipt counts as received only after the Accountant records it in the ledger.',
+        note: `A receipt counts as received only after the Assistant records it in the ledger.${movedIn ? ' Money moved in from another account is listed as a receipt of the account it reached.' : ''}`,
         empty: 'No receipt matches these filters.',
       });
     }
@@ -190,15 +271,15 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         || (f.extra === 'No approved budget' && r.allocated === 0));
       return def<HeadRow>({
         rows, rowKey: r => r.headId, unit: 'budget heads',
+        group: { of: groupOfHead, order: HEAD_GROUPS },
         filters: { selects: [{ slot: 'extra', label: 'Show', options: ['With an approved budget', 'More than 75% used', 'No approved budget'] }] },
         cols: [
-          { key: 'code', header: 'Code', get: r => r.code },
-          { key: 'name', header: 'Budget head', get: r => r.name, strong: true },
+          { key: 'name', header: 'Budget head', get: r => `${r.code} · ${r.name}`, strong: true },
           { key: 'allocated', header: 'Allocated', kind: 'money', get: r => r.allocated, total: true },
           { key: 'paid', header: 'Paid', kind: 'money', get: r => r.paid, total: true },
           { key: 'committed', header: 'Committed', kind: 'money', get: r => r.committed, total: true },
           { key: 'available', header: 'Available', kind: 'money', get: r => r.available, total: true, strong: true },
-          { key: 'used', header: 'Utilisation', kind: 'pct', get: r => r.usedPct, render: r => (
+          { key: 'used', header: 'Utilisation', kind: 'pct', get: r => r.usedPct, sub: rs => pct(sum(rs.map(r => r.paid + r.committed)), sum(rs.map(r => r.allocated))), render: r => (
             <div className="ml-auto flex min-w-[150px] items-center gap-2.5">
               <Progress value={r.usedPct} tone={r.usedPct > 90 ? 'amber' : 'brand'} className="!h-2 flex-1" />
               <span className="w-10 text-right text-[13px] font-semibold">{Math.round(r.usedPct)}%</span>
@@ -208,13 +289,13 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         tiles: rs => {
           const allocated = sum(rs.map(r => r.allocated)), paid = sum(rs.map(r => r.paid)), committed = sum(rs.map(r => r.committed));
           return [
-            { label: 'Allocated', value: inr(allocated), sub: 'Approved budgets only', tone: 'brand', icon: <PieChart /> },
+            { label: 'Allocated', value: inr(allocated), sub: 'Approved Block Grant budgets only', tone: 'brand', icon: <PieChart /> },
             { label: 'Paid', value: inr(paid), sub: `${pct(paid, allocated)}% of the allocation`, tone: 'leaf', icon: <BadgeIndianRupee /> },
             { label: 'Committed', value: inr(committed), sub: 'Payments in the workflow, not yet paid', tone: 'amber', icon: <Hourglass /> },
             { label: 'Available', value: inr(sum(rs.map(r => r.available))), sub: 'Free to raise new payments', tone: 'brand', solid: true, icon: <Wallet /> },
           ];
         },
-        note: 'Committed means payments that are submitted, verified or approved but not yet paid. Available is allocated less paid less committed.',
+        note: `The budget belongs to the ${account(BLOCK_GRANT)} only. Committed means payments that are submitted, verified or approved but not yet paid. Available is allocated less paid less committed.`,
         empty: 'No budget head matches this view.',
       });
     }
@@ -225,38 +306,40 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         || (f.extra === 'Heads with no expenditure' && r.paid === 0));
       return def<HeadRow>({
         rows, rowKey: r => r.headId, unit: 'budget heads',
+        group: { of: groupOfHead, order: HEAD_GROUPS },
         filters: { selects: [{ slot: 'extra', label: 'Show', options: ['Heads with expenditure', 'Heads with no expenditure'] }] },
         cols: [
-          { key: 'name', header: 'Budget head', get: r => r.name, strong: true },
+          { key: 'name', header: 'Budget head', get: r => `${r.code} · ${r.name}`, strong: true },
           { key: 'budget', header: 'Approved budget', kind: 'money', get: r => r.allocated, total: true },
           { key: 'spent', header: 'Expenditure', kind: 'money', get: r => r.paid, total: true },
           { key: 'balance', header: 'Budget not yet spent', kind: 'money', get: r => r.allocated - r.paid, total: true, strong: true },
-          { key: 'pct', header: 'Spent', kind: 'pct', get: r => pct(r.paid, r.allocated) },
+          { key: 'pct', header: 'Spent', kind: 'pct', get: r => pct(r.paid, r.allocated), sub: rs => pct(sum(rs.map(r => r.paid)), sum(rs.map(r => r.allocated))) },
         ],
         tiles: rs => {
           const budget = sum(rs.map(r => r.allocated)), spent = sum(rs.map(r => r.paid));
           return [
             { label: 'Approved budget', value: inr(budget), sub: `${rs.filter(r => r.allocated > 0).length} heads with a budget`, tone: 'brand', icon: <PieChart /> },
-            { label: 'Expenditure', value: inr(spent), sub: 'Payments paid and posted', tone: 'leaf', icon: <BadgeIndianRupee /> },
+            { label: 'Expenditure', value: inr(spent), sub: 'Block Grant payments paid and posted', tone: 'leaf', icon: <BadgeIndianRupee /> },
             { label: 'Budget not yet spent', value: inr(budget - spent), sub: 'Before payments still in the workflow', tone: 'sky', icon: <Wallet /> },
             { label: 'Share of budget spent', value: `${pct(spent, budget)}%`, sub: `As on ${fmtDate(s.today)}`, tone: 'brand', solid: true, icon: <BarChart3 /> },
           ];
         },
         above: rs => <BudgetChart rows={rs} />,
-        note: 'Expenditure is money actually paid. A payment counts only when the Accountant pays it.',
+        note: 'Expenditure is money actually paid from the Block Grant. A payment counts only when the Assistant pays it.',
         empty: 'No budget head matches this view.',
       });
     }
 
     case 'bills': {
-      const rows = s.bills.filter(b => inPeriod(b.date) && is(b.status, f.status) && onHead(b.headId));
+      const rows = s.bills.filter(b => inPeriod(b.date) && is(b.status, f.status) && inAccount(b.fund) && onBillHead(b));
       return def<Bill>({
-        rows, rowKey: b => b.id, unit: 'bills',
-        filters: { quarter: true, range: true, head: true, selects: [{ slot: 'status', label: 'Status', options: ['Draft', 'Pending Verification', 'Pending Principal Approval', 'Approved', 'Returned', 'Rejected', 'Paid'] }] },
+        rows, rowKey: b => b.id, unit: 'payments',
+        filters: { quarter: true, range: true, head: 'any', account: ['COLLEGE'], selects: [{ slot: 'status', label: 'Status', options: ['Draft', 'Pending Verification', 'Pending Principal Approval', 'Approved', 'Returned', 'Rejected', 'Paid'] }] },
         cols: [
           { key: 'no', header: 'Payment no', get: b => b.billNo, strong: true },
           { key: 'date', header: 'Payment date', kind: 'date', get: b => b.date },
-          { key: 'head', header: 'Budget head', get: b => headName(s, b.headId) },
+          { key: 'account', header: 'Account', get: b => account(b.fund) },
+          { key: 'head', header: 'Head', get: billHead },
           { key: 'vendor', header: 'Vendor', get: b => b.vendor },
           { key: 'desc', header: 'Description', get: b => b.description, wide: true },
           { key: 'amount', header: 'Amount', kind: 'money', get: b => b.amount, total: true, strong: true },
@@ -265,121 +348,143 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         tiles: rs => {
           const paid = rs.filter(b => b.status === 'Paid'), moving = rs.filter(isCommitted);
           return [
-            { label: 'Payments', value: rs.length, sub: 'In this view', tone: 'brand', icon: <FileText /> },
+            { label: 'Payments', value: rs.length, sub: `From ${fromWhere('every college account')}`, tone: 'brand', icon: <FileText /> },
             { label: 'Total value', value: inr(sum(rs.map(b => b.amount))), sub: 'All statuses shown', tone: 'sky', icon: <Layers /> },
             { label: 'Paid', value: inr(sum(paid.map(b => b.amount))), sub: `${paid.length} payments paid`, tone: 'leaf', icon: <BadgeIndianRupee /> },
             { label: 'In the workflow', value: inr(sum(moving.map(b => b.amount))), sub: `${moving.length} payments not yet paid`, tone: 'amber', icon: <Hourglass /> },
           ];
         },
+        note: HEAD_NOTE,
         empty: 'No payment matches these filters.',
       });
     }
 
     case 'outstanding': {
-      const rows = s.bills.filter(b => b.status !== 'Paid' && b.status !== 'Rejected' && is(b.status, f.status) && onHead(b.headId));
+      const rows = s.bills.filter(b => b.status !== 'Paid' && b.status !== 'Rejected' && is(b.status, f.status) && inAccount(b.fund) && onBillHead(b));
       const age = (b: Bill) => Math.max(0, daysBetween(b.date, s.today));
       return def<Bill>({
-        rows, rowKey: b => b.id, unit: 'bills',
-        filters: { head: true, selects: [{ slot: 'status', label: 'Status', options: ['Draft', 'Pending Verification', 'Pending Principal Approval', 'Approved', 'Returned'] }] },
+        rows, rowKey: b => b.id, unit: 'payments',
+        filters: { head: 'any', account: ['COLLEGE'], selects: [{ slot: 'status', label: 'Status', options: ['Draft', 'Pending Verification', 'Pending Principal Approval', 'Approved', 'Returned'] }] },
         cols: [
           { key: 'no', header: 'Payment no', get: b => b.billNo, strong: true },
           { key: 'date', header: 'Payment date', kind: 'date', get: b => b.date },
-          { key: 'head', header: 'Budget head', get: b => headName(s, b.headId) },
+          { key: 'account', header: 'Account', get: b => account(b.fund) },
+          { key: 'head', header: 'Head', get: billHead },
           { key: 'vendor', header: 'Vendor', get: b => b.vendor },
           { key: 'amount', header: 'Amount', kind: 'money', get: b => b.amount, total: true, strong: true },
           { key: 'status', header: 'Status', kind: 'status', get: b => b.status },
-          { key: 'desk', header: 'With', get: deskOf },
+          { key: 'desk', header: 'With', get: withDesk },
           { key: 'age', header: 'Days old', kind: 'number', get: age },
         ],
         tiles: rs => {
           const approved = rs.filter(b => b.status === 'Approved'), waiting = rs.filter(b => b.status === 'Pending Verification' || b.status === 'Pending Principal Approval');
           return [
             { label: 'Outstanding amount', value: inr(sum(rs.map(b => b.amount))), sub: `${rs.length} payments not yet paid`, tone: 'amber', solid: true, icon: <Hourglass /> },
-            { label: 'Approved, ready to pay', value: inr(sum(approved.map(b => b.amount))), sub: `${approved.length} with the Accountant`, tone: 'sky', icon: <BadgeIndianRupee /> },
+            { label: 'Approved, ready to pay', value: inr(sum(approved.map(b => b.amount))), sub: `${approved.length} with the Assistant`, tone: 'sky', icon: <BadgeIndianRupee /> },
             { label: 'Waiting for a decision', value: inr(sum(waiting.map(b => b.amount))), sub: `${waiting.length} with the Superintendent or Principal`, tone: 'amber', icon: <FileText /> },
             { label: 'Oldest payment', value: rs.length ? `${Math.max(...rs.map(age))} days` : 'None', sub: 'Since the payment date', tone: 'brand', icon: <CalendarClock /> },
           ];
         },
-        note: 'Rejected payments are closed and are left out. Payments already made are in the payment report.',
+        note: `Rejected payments are closed and are left out. Payments already made are in the payment report. ${HEAD_NOTE}`,
         empty: 'No outstanding payment matches these filters. Every payment in this view is paid.',
       });
     }
 
     case 'payments': {
-      const rows = s.bills.filter(b => b.status === 'Paid' && !!b.payment && inPeriod(b.payment.date) && onHead(b.headId) && is(b.payment.mode, f.extra))
+      const rows = s.bills.filter(b => b.status === 'Paid' && !!b.payment && inPeriod(b.payment.date) && inAccount(b.fund) && onBillHead(b) && is(b.payment.mode, f.extra))
         .sort((a, b) => b.payment!.date.localeCompare(a.payment!.date));
       const modes = [...new Set(s.bills.flatMap(b => (b.payment ? [b.payment.mode] : [])))].sort();
       return def<Bill>({
         rows, rowKey: b => b.id, unit: 'payments',
-        filters: { quarter: true, range: true, head: true, selects: [{ slot: 'extra', label: 'Payment mode', options: modes }] },
+        filters: { quarter: true, range: true, head: 'any', account: ['COLLEGE'], selects: [{ slot: 'extra', label: 'Payment mode', options: modes }] },
         cols: [
           { key: 'paid', header: 'Payment date', kind: 'date', get: b => b.payment?.date ?? '' },
           { key: 'voucher', header: 'Voucher no', get: b => b.payment?.voucherNo ?? '', strong: true },
           { key: 'no', header: 'Payment no', get: b => b.billNo, nowrap: true },
+          { key: 'account', header: 'Account', get: b => account(b.fund) },
           { key: 'vendor', header: 'Paid to', get: b => b.vendor },
-          { key: 'head', header: 'Budget head', get: b => headName(s, b.headId) },
+          { key: 'head', header: 'Head', get: billHead },
           { key: 'mode', header: 'Mode', get: b => b.payment?.mode ?? '' },
           { key: 'ref', header: 'Bank reference', get: b => b.payment?.ref ?? '', nowrap: true },
           { key: 'amount', header: 'Amount', kind: 'money', get: b => b.amount, total: true, strong: true },
         ],
         tiles: rs => [
-          { label: 'Total paid', value: inr(sum(rs.map(b => b.amount))), sub: 'From the college account', tone: 'brand', solid: true, icon: <BadgeIndianRupee /> },
+          { label: 'Total paid', value: inr(sum(rs.map(b => b.amount))), sub: `From ${fromWhere('the college accounts')}`, tone: 'brand', solid: true, icon: <BadgeIndianRupee /> },
           { label: 'Payments', value: rs.length, sub: 'Vouchers posted to the ledger', tone: 'leaf', icon: <FileText /> },
           { label: 'Largest payment', value: inr(rs.length ? Math.max(...rs.map(b => b.amount)) : 0), sub: rs.length ? [...rs].sort((a, b) => b.amount - a.amount)[0].vendor : 'No payments in this view', tone: 'sky', icon: <Layers /> },
           { label: 'Vendors paid', value: new Set(rs.map(b => b.vendor)).size, sub: 'Different payees', tone: 'brand', icon: <Users /> },
         ],
+        note: HEAD_NOTE,
         empty: 'No payment falls in this period.',
       });
     }
 
     case 'funds': {
-      const college = monthlyFlow(s, 'COLLEGE', s.today), hostel = monthlyFlow(s, 'HOSTEL', s.today);
-      interface MonthRow { month: string; quarter: string; sanctioned: number; collegeSpent: number; collection: number; hostelSpent: number }
-      const rows: MonthRow[] = college.map((c, i) => ({ month: c.month, quarter: String(Math.floor(i / 3) + 1), sanctioned: c.inMonth, collegeSpent: c.outMonth, collection: hostel[i]?.inMonth ?? 0, hostelSpent: hostel[i]?.outMonth ?? 0 }))
+      // one account when the filter is on it; otherwise the accounts of each office added together
+      const one = f.account === 'all' ? undefined : accountOf(s, f.account);
+      const college = one ? [one] : accountsOf(s, 'COLLEGE'), hostel = one ? [] : accountsOf(s, 'HOSTEL');
+      const flow = (list: Account[]) => {
+        const flows = list.map(a => monthlyFlow(s, a.id, s.today));
+        return (flows[0] ?? []).map((m, i) => ({ month: m.month, received: sum(flows.map(x => x[i]?.inMonth ?? 0)), paid: sum(flows.map(x => x[i]?.outMonth ?? 0)) }));
+      };
+      const first = flow(college), second = flow(hostel);
+      interface MonthRow { month: string; quarter: string; received: number; paid: number; hostelReceived: number; hostelPaid: number }
+      const rows: MonthRow[] = first.map((c, i) => ({ month: c.month, quarter: String(Math.floor(i / 3) + 1), received: c.received, paid: c.paid, hostelReceived: second[i]?.received ?? 0, hostelPaid: second[i]?.paid ?? 0 }))
         .filter(r => f.quarter === 'all' || r.quarter === f.quarter);
-      const c = fundSummary(s, 'COLLEGE'), h = fundSummary(s, 'HOSTEL');
+      const c = addUp(college.map(a => fundSummary(s, a.id))), h = addUp(hostel.map(a => fundSummary(s, a.id)));
+      const four = (name: string, x: Figures): (string | number)[][] => [[name, 'Opening balance', x.opening], [name, 'Receipts', x.moneyIn], [name, 'Payments', x.spent], [name, 'Balance', x.balance]];
       return def<MonthRow>({
         rows, rowKey: r => r.month, unit: 'months',
-        filters: { quarter: true },
+        filters: { quarter: true, account: ['COLLEGE', 'HOSTEL'] },
         cols: [
           { key: 'month', header: 'Month', get: r => r.month, strong: true },
           { key: 'quarter', header: 'Quarter', get: r => `Q${r.quarter}` },
-          { key: 'sanctioned', header: 'College · government sanctioned', kind: 'money', get: r => r.sanctioned, total: true },
-          { key: 'collegeSpent', header: 'College · spent', kind: 'money', get: r => r.collegeSpent, total: true },
-          { key: 'collection', header: 'Hostel · collection', kind: 'money', get: r => r.collection, total: true },
-          { key: 'hostelSpent', header: 'Hostel · spent', kind: 'money', get: r => r.hostelSpent, total: true },
+          ...(one ? [
+            { key: 'received', header: 'Receipts', kind: 'money' as const, get: (r: MonthRow) => r.received, total: true },
+            { key: 'paid', header: 'Payments', kind: 'money' as const, get: (r: MonthRow) => r.paid, total: true },
+          ] : [
+            { key: 'received', header: 'College accounts · receipts', kind: 'money' as const, get: (r: MonthRow) => r.received, total: true },
+            { key: 'paid', header: 'College accounts · payments', kind: 'money' as const, get: (r: MonthRow) => r.paid, total: true },
+            { key: 'hostelReceived', header: 'Hostel accounts · receipts', kind: 'money' as const, get: (r: MonthRow) => r.hostelReceived, total: true },
+            { key: 'hostelPaid', header: 'Hostel accounts · payments', kind: 'money' as const, get: (r: MonthRow) => r.hostelPaid, total: true },
+          ]),
         ],
         tiles: () => [],
         above: () => (
           <div className="mb-5">
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <FundPanel s={s} fund="COLLEGE" />
-              <FundPanel s={s} fund="HOSTEL" />
-            </div>
+            {one ? (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <FundPanel title={one.name} sub={accountNote(s, one.id) || one.group} f={c} hostel={one.desk === 'HOSTEL'} />
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <FundPanel title="College accounts" sub={`${college.length} accounts, the ${account(BLOCK_GRANT)} among them`} f={c} hostel={false} />
+                <FundPanel title="Hostel accounts" sub={`${hostel.length} ${hostel.length === 1 ? 'account' : 'accounts'} kept by the Warden`} f={h} hostel />
+              </div>
+            )}
             <div className="mb-1 mt-6 font-display text-[16px] font-semibold">Month by month</div>
-            <div className="text-[13.5px] text-body">Money received into and paid out of each bank account. Opening balances are not repeated here.</div>
+            <div className="text-[13.5px] text-body">{one ? `Money received into and paid out of the ${one.name}.` : 'Money received into and paid out of the accounts of each office, added together. Pick an account to see it alone.'} Opening balances are not repeated here.</div>
           </div>
         ),
-        csvHead: [
-          ['Account', 'Figure', 'Amount'],
-          ['College account', 'Opening balance', c.opening], ['College account', 'Receipts', c.moneyIn], ['College account', 'Payments', c.spent], ['College account', 'Balance', c.balance],
-          ['Hostel account', 'Opening balance', h.opening], ['Hostel account', 'Receipts', h.moneyIn], ['Hostel account', 'Payments', h.spent], ['Hostel account', 'Balance', h.balance],
-        ],
-        note: 'The four figures are for the financial year to date, taken from each account\'s bank ledger. The quarter filter applies to the month-by-month table.',
+        csvHead: [['Account', 'Figure', 'Amount'], ...(one ? four(one.name, c) : [...four('College accounts', c), ...four('Hostel accounts', h)])],
+        note: `The four figures are for the financial year to date, taken from the bank ledger of each account. The quarter filter applies to the month-by-month table.${one ? '' : ' Money moved between two accounts is a payment of one and a receipt of the other, so it is counted on both sides; the balance is not affected. The All accounts summary lists every account on its own.'}`,
         empty: 'No month falls in this quarter yet.',
       });
     }
 
     case 'collections': {
-      // every recorded receipt of the Hostel account, from students or not
-      const all = receiptRows(s, 'HOSTEL').filter(x => x.status === 'Posted');
-      const rows = all.filter(x => inPeriod(x.date) && is(x.headName, f.extra));
+      // every recorded receipt of every hostel account, from students or not
+      const all = accountsOf(s, 'HOSTEL').filter(a => inAccount(a.id)).flatMap(a => receiptRows(s, a.id)).filter(x => x.status === 'Posted');
+      const rows = all.filter(x => inPeriod(x.date) && is(x.headName, f.extra))
+        .sort((a, b) => b.date.localeCompare(a.date) || b.receiptNo.localeCompare(a.receiptNo));
+      const movedIn = s.transfers.some(x => deskOf(s, x.to) === 'HOSTEL');
       return def<ReceiptRow>({
         rows, rowKey: x => x.key, unit: 'receipts',
-        filters: { quarter: true, range: true, selects: [{ slot: 'extra', label: 'Receipt head', options: s.receiptHeads.filter(h => h.fund === 'HOSTEL').map(h => h.name) }] },
+        filters: { quarter: true, range: true, account: ['HOSTEL'], selects: [{ slot: 'extra', label: 'Receipt head', options: [...s.receiptHeads.filter(h => h.desk === 'HOSTEL').map(h => h.name), ...(movedIn ? [receiptHeadName(s, TRANSFER_HEAD)] : [])] }] },
         cols: [
           { key: 'no', header: 'Receipt no', get: x => x.receiptNo, strong: true },
           { key: 'date', header: 'Date', kind: 'date', get: x => x.date },
+          { key: 'account', header: 'Account', get: x => account(x.fund) },
           { key: 'head', header: 'Receipt head', get: x => x.headName },
           { key: 'from', header: 'Received from', get: x => x.from },
           { key: 'desc', header: 'Towards', get: x => x.description },
@@ -387,26 +492,28 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
           { key: 'amount', header: 'Amount', kind: 'money', get: x => x.amount, total: true, strong: true },
         ],
         tiles: rs => [
-          { label: 'Receipts', value: inr(sum(rs.map(x => x.amount))), sub: 'Into the hostel account', tone: 'leaf', solid: true, icon: <HandCoins /> },
+          { label: 'Receipts', value: inr(sum(rs.map(x => x.amount))), sub: `Into ${fromWhere('the hostel accounts')}`, tone: 'leaf', solid: true, icon: <HandCoins /> },
           { label: 'Receipts issued', value: rs.length, sub: 'In this view', tone: 'leaf', icon: <FileText /> },
           { label: 'From students', value: inr(sum(rs.filter(x => x.source === 'collection').map(x => x.amount))), sub: `${new Set(rs.filter(x => x.source === 'collection').map(x => x.from)).size} students paid`, tone: 'sky', icon: <Users /> },
           { label: 'Largest receipt', value: inr(rs.length ? Math.max(...rs.map(x => x.amount)) : 0), sub: 'Single receipt', tone: 'brand', icon: <Layers /> },
         ],
+        note: movedIn ? 'Money moved in from another hostel account is listed as a receipt of the account it reached.' : undefined,
         empty: 'No hostel receipt falls in this period.',
       });
     }
 
     case 'hostelExpenses': {
-      const rows = s.expenses.filter(e => inPeriod(e.date) && is(e.status, f.status) && is(e.category, f.extra)).slice().reverse();
+      const rows = s.expenses.filter(e => inPeriod(e.date) && is(e.status, f.status) && is(e.category, f.extra) && inAccount(e.fund)).slice().reverse();
       return def<HostelExpense>({
         rows, rowKey: e => e.id, unit: 'payments',
-        filters: { quarter: true, range: true, selects: [
+        filters: { quarter: true, range: true, account: ['HOSTEL'], selects: [
           { slot: 'status', label: 'Status', options: ['Pending Principal Approval', 'Approved', 'Returned', 'Rejected'] },
           { slot: 'extra', label: 'Payment head', options: [...s.expenseHeads] },
         ] },
         cols: [
           { key: 'no', header: 'Payment no', get: e => e.expNo, strong: true },
           { key: 'date', header: 'Date', kind: 'date', get: e => e.date },
+          { key: 'account', header: 'Account', get: e => account(e.fund) },
           { key: 'category', header: 'Payment head', get: e => e.category },
           { key: 'desc', header: 'Description', get: e => e.description, wide: true },
           { key: 'vendor', header: 'Paid to', get: e => e.vendor },
@@ -419,7 +526,7 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
             { label: 'Paid', value: inr(sum(approved.map(e => e.amount))), sub: `${approved.length} approved and posted`, tone: 'leaf', solid: true, icon: <ReceiptIndianRupee /> },
             { label: 'Waiting for the Principal', value: inr(sum(pending.map(e => e.amount))), sub: `${pending.length} not yet in the ledger`, tone: 'amber', icon: <Hourglass /> },
             { label: 'Returned or rejected', value: inr(sum(back.map(e => e.amount))), sub: `${back.length} sent back to the Warden`, tone: 'rose', icon: <FileText /> },
-            { label: 'Payments', value: rs.length, sub: 'In this view', tone: 'sky', icon: <Layers /> },
+            { label: 'Payments', value: rs.length, sub: `From ${fromWhere('every hostel account')}`, tone: 'sky', icon: <Layers /> },
           ];
         },
         note: 'A hostel payment reaches the ledger only when the Principal approves it.',
@@ -431,12 +538,12 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
       const rows = s.purchases.filter(p => inPeriod(p.date) && is(p.status, f.status) && onHead(p.headId));
       return def<Purchase>({
         rows, rowKey: p => p.id, unit: 'requisitions',
-        filters: { quarter: true, range: true, head: true, selects: [{ slot: 'status', label: 'Status', options: ['Draft', 'Pending Verification', 'Pending Principal Approval', 'Approved', 'Returned', 'Rejected', 'Ordered', 'Received'] }] },
+        filters: { quarter: true, range: true, head: 'budget', selects: [{ slot: 'status', label: 'Status', options: ['Draft', 'Pending Verification', 'Pending Principal Approval', 'Approved', 'Returned', 'Rejected', 'Ordered', 'Received'] }] },
         cols: [
           { key: 'no', header: 'Requisition no', get: p => p.reqNo, strong: true },
           { key: 'date', header: 'Date', kind: 'date', get: p => p.date },
           { key: 'title', header: 'Purchase', get: p => p.title, wide: true },
-          { key: 'head', header: 'Budget head', get: p => headName(s, p.headId) },
+          { key: 'head', header: 'Block Grant budget head', get: p => headLabel(s, p.headId) },
           { key: 'vendor', header: 'Recommended vendor', get: p => (p.selectedVendorId ? vendorName(s, p.selectedVendorId) : '') },
           { key: 'quotes', header: 'Quotations', kind: 'number', get: p => p.quotations.length },
           { key: 'value', header: 'Value', kind: 'money', get: p => purchaseQuote(p), total: true, strong: true },
@@ -461,11 +568,11 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
       const rows = s.tenders.filter(t => is(t.status, f.status) && onHead(t.headId));
       return def<Tender>({
         rows, rowKey: t => t.id, unit: 'tenders',
-        filters: { head: true, selects: [{ slot: 'status', label: 'Status', options: ['Draft', 'Published', 'Under Evaluation', 'Pending Verification', 'Pending Principal Approval', 'Awarded', 'Returned', 'Rejected'] }] },
+        filters: { head: 'budget', selects: [{ slot: 'status', label: 'Status', options: ['Draft', 'Published', 'Under Evaluation', 'Pending Verification', 'Pending Principal Approval', 'Awarded', 'Returned', 'Rejected'] }] },
         cols: [
           { key: 'no', header: 'Tender no', get: t => t.refNo, strong: true },
           { key: 'title', header: 'Work', get: t => t.title, wide: true },
-          { key: 'head', header: 'Budget head', get: t => headName(s, t.headId) },
+          { key: 'head', header: 'Block Grant budget head', get: t => headLabel(s, t.headId) },
           { key: 'estimate', header: 'Estimate', kind: 'money', get: t => t.estimate, total: true },
           { key: 'deadline', header: 'Bids due', kind: 'date', get: t => t.deadline },
           { key: 'bids', header: 'Bids', kind: 'number', get: t => t.bids.length },
@@ -560,7 +667,7 @@ export default function Reports() {
     return (
       <>
         <PageHeader title="Reports" subtitle="Reports and exports for your desk." />
-        <Card><Empty icon={<FileBarChart />} title="No reports for this desk" body="Reports are available to the Accountant, the Superintendent and the Principal." /></Card>
+        <Card><Empty icon={<FileBarChart />} title="No reports for this desk" body="Reports are available to the Assistant, the Superintendent and the Principal." /></Card>
       </>
     );
   }
@@ -568,12 +675,24 @@ export default function Reports() {
   const tiles = built.tiles(shown);
   const totals = built.cols.filter(c => c.total).map(c => ({ key: c.key, header: c.header, value: sum(shown.map(r => Number(c.get(r)))) }));
   const selects = built.filters.selects ?? [];
+  // rows under group headings (the budget reports): each group with its rows, in the fixed order of the groups
+  const grouping = built.group;
+  const groups = grouping ? grouping.order.map(g => ({ group: g, rows: shown.filter(r => grouping.of(r) === g) })).filter(g => g.rows.length > 0) : [];
+  /** What a column shows on a subtotal or total line: the sum of a money column, or its own figure for the rows (a percentage). */
+  const totalOf = (c: RCol<unknown>, rs: unknown[]): number | undefined => (c.total ? sum(rs.map(r => Number(c.get(r)))) : c.sub ? Math.round(c.sub(rs)) : undefined);
+  const csvTotal = (label: string, rs: unknown[]) => built.cols.map((c, i) => totalOf(c, rs) ?? (i === 0 ? label : ''));
+  const csvRow = (r: unknown) => built.cols.map(c => { const v = c.get(r); return c.kind === 'pct' ? Math.round(Number(v)) : v; });
+
+  const pickable: Account[] = built.filters.account ? s.accounts.filter(a => built.filters.account!.includes(a.desk)) : [];
+  const accountGroups = [...new Set(pickable.map(a => a.group))];
+  const headFilterLabel = built.filters.head === 'any' ? 'Head' : 'Budget head';
   const activeFilters: string[] = [
     ...(built.filters.quarter && f.quarter !== 'all' ? [`Quarter Q${f.quarter}`] : []),
     ...(built.filters.range && f.from ? [`From ${fmtDate(f.from)}`] : []),
     ...(built.filters.range && f.to ? [`To ${fmtDate(f.to)}`] : []),
+    ...(built.filters.account && f.account !== 'all' ? [`Account: ${accountLabel(s, f.account)}`] : []),
     ...selects.filter(x => f[x.slot] !== 'all').map(x => `${x.label}: ${f[x.slot]}`),
-    ...(built.filters.head && f.head !== 'all' ? [`Budget head: ${headName(s, f.head)}`] : []),
+    ...(built.filters.head && f.head !== 'all' ? [f.head.startsWith('cat:') ? `Payment head: ${f.head.slice(4)}` : `Budget head: ${headLabel(s, f.head)}`] : []),
     ...(f.q.trim() ? [`Search: ${f.q.trim()}`] : []),
   ];
   const set = (patch: Partial<Filters>) => setF(prev => ({ ...prev, ...patch }));
@@ -587,12 +706,28 @@ export default function Reports() {
       ...(built.csvHead ? [[], ...built.csvHead] : []),
       [],
       built.cols.map(c => c.header),
-      ...shown.map(r => built.cols.map(c => { const v = c.get(r); return c.kind === 'pct' ? Math.round(Number(v)) : v; })),
-      ...(totals.length ? [built.cols.map((c, i) => (c.total ? sum(shown.map(r => Number(c.get(r)))) : i === 0 ? 'Total' : ''))] : []),
+      ...(grouping
+        ? [...groups.flatMap(g => [[g.group], ...g.rows.map(csvRow), csvTotal(`${g.group} total`, g.rows)]), ...(shown.length ? [csvTotal('Grand total', shown)] : [])]
+        : [...shown.map(csvRow), ...(totals.length ? [csvTotal('Total', shown)] : [])]),
     ]);
   };
 
   const yearStart = fyStart(s.fy);
+  const noRows = <Empty icon={<entry.icon />} title="Nothing to report" body={built.empty}>{activeFilters.length > 0 && <Button variant="soft" onClick={() => setF(BLANK)}>Clear filters</Button>}</Empty>;
+  const TH = 'whitespace-nowrap bg-ground px-3.5 py-2.5 text-[11.5px] font-bold uppercase tracking-wider text-mute first:rounded-l-xl last:rounded-r-xl';
+  /** A subtotal or grand total line of a grouped report. */
+  const totalLine = (label: string, rs: unknown[], grand?: boolean) => (
+    <tr>
+      {built.cols.map((c, i) => {
+        const v = totalOf(c, rs);
+        return (
+          <td key={c.key} className={cx('px-3.5 py-3 font-semibold first:rounded-l-xl last:rounded-r-xl', grand ? 'bg-brand-tint' : 'bg-ground', rightAligned(c.kind) && 'num text-right', grand && i === 0 && 'font-display text-[15.5px]')}>
+            {v === undefined ? (i === 0 ? label : '') : c.kind === 'money' ? <span className="whitespace-nowrap">{inr(v)}</span> : c.kind === 'pct' ? `${v}%` : v}
+          </td>
+        );
+      })}
+    </tr>
+  );
 
   return (
     <>
@@ -619,7 +754,7 @@ export default function Reports() {
                   <span className="min-w-0">
                     <span className={cx('block truncate text-[10.5px] font-bold uppercase tracking-[.1em]', on ? 'text-white/80' : 'text-mute')}>{e.group}</span>
                     <span className="block truncate text-[14px] font-semibold">{e.title}</span>
-                    <span className={cx('block truncate text-xs', on ? 'text-white/80' : 'text-body')}>{e.blurb}</span>
+                    <span className={cx('block truncate text-xs', on ? 'text-white/80' : 'text-body')} title={e.blurb}>{e.blurb}</span>
                   </span>
                 </button>
               );
@@ -644,6 +779,16 @@ export default function Reports() {
                 <Search className="h-4 w-4 flex-none text-body" />
                 <input aria-label="Search this report" className="w-full bg-transparent outline-none placeholder:text-mute" placeholder="Search this report" value={f.q} onChange={e => set({ q: e.target.value })} />
               </div>
+              {built.filters.account && (
+                <Select aria-label="Account" className="w-[250px] py-2.5" value={f.account} onChange={e => set({ account: e.target.value })}>
+                  <option value="all">Account: all</option>
+                  {accountGroups.map(g => (
+                    <optgroup key={g} label={g}>
+                      {pickable.filter(a => a.group === g).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </optgroup>
+                  ))}
+                </Select>
+              )}
               {built.filters.quarter && (
                 <Select aria-label="Quarter" className="w-[178px] py-2.5" value={f.quarter} onChange={e => set({ quarter: e.target.value })}>
                   <option value="all">All quarters</option>
@@ -657,9 +802,18 @@ export default function Reports() {
                 </Select>
               ))}
               {built.filters.head && (
-                <Select aria-label="Budget head" className="w-[210px] py-2.5" value={f.head} onChange={e => set({ head: e.target.value })}>
-                  <option value="all">Budget head: all</option>
-                  {s.heads.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}
+                <Select aria-label={headFilterLabel} className="w-[250px] py-2.5" value={f.head} onChange={e => set({ head: e.target.value })}>
+                  <option value="all">{headFilterLabel}: all</option>
+                  {HEAD_GROUPS.map(g => (
+                    <optgroup key={g} label={built.filters.head === 'any' ? `Block Grant · ${g}` : g}>
+                      {s.heads.filter(h => h.group === g).map(h => <option key={h.id} value={h.id}>{h.code} · {h.name}</option>)}
+                    </optgroup>
+                  ))}
+                  {built.filters.head === 'any' && s.paymentHeads.length > 0 && (
+                    <optgroup label="Payment heads of the other accounts">
+                      {s.paymentHeads.map(c => <option key={c} value={`cat:${c}`}>{c}</option>)}
+                    </optgroup>
+                  )}
                 </Select>
               )}
               {built.filters.range && (
@@ -677,16 +831,50 @@ export default function Reports() {
 
             {built.above?.(shown)}
 
-            <DataTable
-              key={entry.id}
-              rows={shown}
-              columns={columns}
-              rowKey={built.rowKey}
-              pageSize={10}
-              empty={<Empty icon={<entry.icon />} title="Nothing to report" body={built.empty}>{activeFilters.length > 0 && <Button variant="soft" onClick={() => setF(BLANK)}>Clear filters</Button>}</Empty>}
-            />
+            {grouping ? (
+              shown.length === 0 ? noRows : (
+                <div className="scroll-thin overflow-x-auto">
+                  <table className="w-full border-separate border-spacing-0 text-[14px]">
+                    <thead>
+                      <tr>{built.cols.map(c => <th key={c.key} className={cx(TH, rightAligned(c.kind) ? 'text-right' : 'text-left')}>{c.header}</th>)}</tr>
+                    </thead>
+                    <tbody>
+                      {groups.map(g => (
+                        <Fragment key={g.group}>
+                          <tr>
+                            <td colSpan={built.cols.length} className="px-3.5 pb-1.5 pt-4">
+                              <span className="font-display text-[15px] font-semibold">{g.group}</span>
+                              <span className="ml-2 text-[12.5px] text-body">{g.rows.length} {g.rows.length === 1 ? 'head' : 'heads'}</span>
+                            </td>
+                          </tr>
+                          {g.rows.map(r => (
+                            <tr key={built.rowKey(r)} className="group">
+                              {built.cols.map(c => (
+                                <td key={c.key} className={cx('px-3.5 py-2.5 align-middle transition group-hover:bg-[#FAF9FD] first:rounded-l-xl last:rounded-r-xl', rightAligned(c.kind) && 'num text-right')}>{c.render ? c.render(r) : cell(c, r)}</td>
+                              ))}
+                            </tr>
+                          ))}
+                          {totalLine(`${g.group} total`, g.rows)}
+                        </Fragment>
+                      ))}
+                      <tr><td colSpan={built.cols.length} className="h-3" /></tr>
+                      {totalLine('Grand total', shown, true)}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            ) : (
+              <DataTable
+                key={entry.id}
+                rows={shown}
+                columns={columns}
+                rowKey={built.rowKey}
+                pageSize={built.pageSize ?? 10}
+                empty={noRows}
+              />
+            )}
 
-            {totals.length > 0 && shown.length > 0 && (
+            {!grouping && totals.length > 0 && shown.length > 0 && (
               <div className="mt-3 flex flex-wrap items-center gap-x-8 gap-y-2 rounded-2xl bg-ground px-4 py-3">
                 <span className="text-[13px] font-semibold text-body">Total of {shown.length} {built.unit}</span>
                 {totals.map(t => (

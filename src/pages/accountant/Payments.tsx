@@ -1,18 +1,21 @@
-// Payments: the one page where the Accountant does everything about a college payment.
-// A payment is entered against an approved budget head with its supporting document, sent to the
-// Superintendent for verification, corrected when it comes back, approved by the Principal and then paid here.
+// Payments: the one page where the Assistant does everything about a college payment.
+// A payment is made from one of the college's accounts. From the Block Grant account it is entered against an
+// approved budget head; from any other account it is entered under a payment head and is limited by what is
+// free in that account. Either way it goes with its supporting document to the Superintendent for verification,
+// is corrected when it comes back, is approved by the Principal and is then paid here.
 // Paying is the moment it is posted to the ledger and its payment voucher is issued.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BadgeIndianRupee, Check, CircleCheck, CornerUpLeft, Download, FilePen, FilePlus2, FileText, Hourglass, Info, Landmark, Paperclip, Pencil, ReceiptText, Send, TriangleAlert, Wallet } from 'lucide-react';
+import { BadgeIndianRupee, Check, CircleCheck, CornerUpLeft, Download, FilePen, FilePlus2, FileText, Hourglass, Info, Landmark, Paperclip, Pencil, Plus, ReceiptText, Send, TriangleAlert, Wallet } from 'lucide-react';
 import { useStore, type BillInput, type State } from '../../lib/store';
-import { ROLE_LABEL, ROLE_PERSON, type Bill, type BillStatus, type HistoryEvent, type Role } from '../../lib/types';
-import { ACC, BANK_LABEL, FUND_LABEL, expenseAccount } from '../../lib/seed';
-import { accountName, fundSummary, headName, headRow, type HeadRow } from '../../lib/selectors';
+import { ROLE_LABEL, ROLE_PERSON, type Bill, type BillStatus, type BudgetHead, type Fund, type HistoryEvent, type Role } from '../../lib/types';
+import { ACC, BLOCK_GRANT, COLLEGE_PAYMENT_HEAD_SUGGESTIONS, HEAD_GROUPS, expenseAccount } from '../../lib/seed';
+import { accountLabel, accountName, accountsOf, bankOf, fundSummary, headRow, isBudgeted, type FundSummary, type HeadRow } from '../../lib/selectors';
 import { MONTHS, daysBetween, downloadCsv, fmtDate, fyMonthIndex, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
 import { DoubleEntry } from '../../components/DoubleEntry';
-import { Button, Card, Combo, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, MoneyInput, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
+import { AccountPicker } from '../../components/AccountPicker';
+import { Button, Card, Combo, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, MoneyInput, Pill, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
 
 // The tab ids are also the values of the ?tab= parameter that dashboards and notifications link to.
 type TabId = 'all' | 'draft' | 'verification' | 'principal' | 'approved' | 'paid' | 'returned' | 'rejected';
@@ -28,9 +31,8 @@ const TABS: { id: TabId; label: string; status?: BillStatus }[] = [
 ];
 const STATUSES: BillStatus[] = ['Draft', 'Pending Verification', 'Pending Principal Approval', 'Approved', 'Returned', 'Rejected', 'Paid'];
 const isTab = (v: string | null): v is TabId => TABS.some(t => t.id === v);
-const PAYMENT_ACCOUNT = `${FUND_LABEL.COLLEGE} · ${BANK_LABEL.COLLEGE}`;
 
-const MODES = ['NEFT', 'RTGS', 'Cheque', 'UPI'] as const;
+const MODES = ['Cheque', 'NEFT', 'RTGS', 'UPI'] as const;
 const REF_HINT: Record<string, string> = {
   NEFT: 'UTR number from the transfer confirmation.',
   RTGS: 'UTR number from the transfer confirmation.',
@@ -38,7 +40,21 @@ const REF_HINT: Record<string, string> = {
   UPI: 'UPI transaction ID from the confirmation.',
 };
 
-const blank = (today: string): BillInput => ({ date: today, headId: '', subhead: '', vendor: '', invoiceNo: '', description: '', amount: 0, contra: 0, tax: 0, document: undefined, remarks: '' });
+const blank = (today: string, fund: Fund = BLOCK_GRANT): BillInput => ({ fund, category: '', date: today, headId: '', subhead: '', vendor: '', invoiceNo: '', description: '', amount: 0, contra: 0, tax: 0, document: undefined, remarks: '' });
+/** A head whose only subhead is 'General' has nothing to choose or show under it. */
+const onlyGeneral = (h?: BudgetHead) => !!h && h.subheads.length === 1 && h.subheads[0] === 'General';
+/** The head a payment sits on: its budget head (Block Grant account) or its payment head (any other account). */
+function headText(s: State, b: Bill): string {
+  const h = s.heads.find(x => x.id === b.headId);
+  return h ? `${h.code} · ${h.name}` : b.category || 'Not chosen';
+}
+const headLabel = (b: Bill) => (isBudgeted(b.fund) ? 'Budget head' : 'Payment head');
+/** The subhead worth showing: nothing for a payment head, and nothing when the budget head only has 'General'. */
+function subheadText(s: State, b: Bill): string {
+  const h = s.heads.find(x => x.id === b.headId);
+  return h && b.subhead && !onlyGeneral(h) ? b.subhead : '';
+}
+const headAndSub = (s: State, b: Bill) => { const sub = subheadText(s, b); return sub ? `${headText(s, b)} · ${sub}` : headText(s, b); };
 const editable = (b: Bill) => b.status === 'Draft' || b.status === 'Returned';
 /** GST slabs a payment can carry. The amount includes the tax, so tax = amount × rate ÷ (100 + rate). */
 const GST_RATES = [0, 5, 12, 18, 28];
@@ -92,7 +108,7 @@ function BudgetPanel({ row, amount }: { row: HeadRow | null; amount: number }) {
   return (
     <div className={cx('rounded-tile p-5 transition-colors', over ? 'bg-rose-tint' : 'bg-brand-tint')}>
       <div className="text-[12px] font-bold uppercase tracking-wider text-body">Budget position</div>
-      <div className="mt-0.5 font-display text-[18px] font-semibold leading-tight">{row.name}</div>
+      <div className="mt-0.5 font-display text-[18px] font-semibold leading-tight">{row.code ? `${row.code} · ` : ''}{row.name}</div>
 
       <div className="mt-4 flex h-3.5 overflow-hidden rounded-full bg-white">
         <div className="h-full bg-leaf" style={{ width: w(row.paid) }} />
@@ -134,6 +150,58 @@ function BudgetPanel({ row, amount }: { row: HeadRow | null; amount: number }) {
   );
 }
 
+/** What an account other than the Block Grant can bear: its balance, what is already waiting to be paid, and what this payment would leave. */
+function AccountPanel({ name, f, amount }: { name: string; f: FundSummary; amount: number }) {
+  const over = amount > f.available;
+  const after = f.available - amount;
+  const w = (n: number) => `${f.balance > 0 ? Math.max(0, Math.min(100, (n / f.balance) * 100)) : 0}%`;
+  return (
+    <div className={cx('rounded-tile p-5 transition-colors', over ? 'bg-rose-tint' : 'bg-brand-tint')}>
+      <div className="text-[12px] font-bold uppercase tracking-wider text-body">Account position</div>
+      <div className="mt-0.5 font-display text-[18px] font-semibold leading-tight">{name}</div>
+
+      <div className="mt-4 flex h-3.5 overflow-hidden rounded-full bg-white">
+        <div className="h-full bg-amber" style={{ width: w(f.pending) }} />
+        <div className={cx('h-full transition-all', over ? 'bg-rose' : 'bg-brand')} style={{ width: w(amount) }} />
+      </div>
+
+      <dl className="mt-4 grid gap-2.5 text-[13.5px]">
+        <div className="flex items-center gap-2">
+          <i className="h-2.5 w-2.5 flex-none rounded-full bg-white" />
+          <dt className="text-body">Balance</dt>
+          <dd className="num ml-auto font-semibold">{inr(f.balance)}</dd>
+        </div>
+        <div className="flex items-center gap-2">
+          <i className="h-2.5 w-2.5 flex-none rounded-full bg-amber" />
+          <dt className="text-body">Already waiting to be paid</dt>
+          <dd className="num ml-auto font-semibold">{inr(f.pending)}</dd>
+        </div>
+        <div className="flex items-center gap-2 pt-1">
+          <i className="h-2.5 w-2.5 flex-none rounded-full bg-transparent" />
+          <dt className="font-semibold text-ink">Free to spend</dt>
+          <dd className="num ml-auto font-display text-[16px] font-semibold">{inr(f.available)}</dd>
+        </div>
+        <div className="flex items-center gap-2">
+          <i className={cx('h-2.5 w-2.5 flex-none rounded-full', over ? 'bg-rose' : 'bg-brand')} />
+          <dt className="text-body">This payment</dt>
+          <dd className="num ml-auto font-semibold">{amount > 0 ? `− ${inr(amount)}` : inr(0)}</dd>
+        </div>
+      </dl>
+
+      <div className={cx('mt-4 rounded-[20px] p-4 text-white transition-colors', over ? 'bg-rose' : 'bg-brand')}>
+        <div className="text-[12.5px] font-semibold opacity-90">Free after this payment</div>
+        <div className="num mt-1 font-display text-[24px] font-semibold leading-tight tracking-tight">{inr(after)}</div>
+      </div>
+      {over && (
+        <div className="mt-3 flex items-start gap-2 text-[13px] font-medium leading-snug text-rose-deep">
+          <TriangleAlert className="mt-0.5 h-4 w-4 flex-none" />
+          <span>This is {inr(amount - f.available)} more than what is free in {name}. It will not be accepted until the amount is reduced or more money is received into this account.</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The supporting document as a line with a paperclip, or a quiet reminder when nothing is attached. */
 function DocumentLine({ name, missing }: { name?: string; missing: string }) {
   return (
@@ -167,12 +235,14 @@ const rupeesInWords = (amount: number) => `Rupees ${inWords(amount)} only`;
 /** Debit and credit lines of a payment, read from the posted journal (or as they will be posted when it is paid). */
 function entryLines(s: State, bill: Bill): { side: 'Dr' | 'Cr'; account: string; code: string; amount: number }[] {
   const j = s.journals.find(x => x.refType === 'Payment' && x.refId === bill.id);
-  if (j) return j.lines.map(l => ({ side: l.debit > 0 ? 'Dr' as const : 'Cr' as const, account: accountName(s, l.account), code: l.account, amount: l.debit || l.credit }));
+  // Payments from accounts other than the Block Grant all go to one ledger account, so the line is named after the payment head.
+  const named = (code: string) => (code === ACC.OTHER_PAYMENTS && bill.category ? bill.category : accountName(s, code));
+  if (j) return j.lines.map(l => ({ side: l.debit > 0 ? 'Dr' as const : 'Cr' as const, account: named(l.account), code: l.account, amount: l.debit || l.credit }));
   const head = s.heads.find(h => h.id === bill.headId);
-  const exp = head ? expenseAccount(head.code) : '';
+  const exp = head ? expenseAccount(head.code) : ACC.OTHER_PAYMENTS;
   return [
-    { side: 'Dr', account: head ? `${head.name} expenses` : 'Expense account', code: exp, amount: bill.amount },
-    { side: 'Cr', account: accountName(s, ACC.COLLEGE_BANK), code: ACC.COLLEGE_BANK, amount: bill.amount },
+    { side: 'Dr', account: named(exp), code: exp, amount: bill.amount },
+    { side: 'Cr', account: accountLabel(s, bill.fund), code: bankOf(s, bill.fund), amount: bill.amount },
   ];
 }
 
@@ -195,7 +265,7 @@ function EntryTable({ s, bill }: { s: State; bill: Bill }) {
   );
 }
 
-/** The payment voucher as it would be filed: who was paid, for what, from which head, and the ledger entry. */
+/** The payment voucher as it would be filed: who was paid, for what, from which account and head, and the ledger entry. */
 function Voucher({ s, bill }: { s: State; bill: Bill }) {
   const p = bill.payment;
   if (!p) return null;
@@ -211,7 +281,7 @@ function Voucher({ s, bill }: { s: State; bill: Bill }) {
         <span className="grid h-11 w-11 flex-none place-items-center rounded-[15px] bg-brand text-white"><Landmark className="h-[18px] w-[18px]" /></span>
         <div className="min-w-0">
           <div className="font-display text-[16px] font-semibold leading-tight">Thanthai Periyar Government Institute of Technology</div>
-          <div className="text-[12.5px] text-body">Payment voucher · {FUND_LABEL.COLLEGE} · FY {bill.fy}</div>
+          <div className="text-[12.5px] text-body">Payment voucher · {accountLabel(s, bill.fund)} · FY {bill.fy}</div>
         </div>
         <div className="ml-auto text-right">
           <div className="num font-display text-[20px] font-semibold leading-tight tracking-tight">{p.voucherNo}</div>
@@ -235,12 +305,12 @@ function Voucher({ s, bill }: { s: State; bill: Bill }) {
 
       <div className="mt-3 rounded-[20px] bg-white p-4">
         <KeyValue cols={3} items={[
-          ['Budget head', `${headName(s, bill.headId)}${bill.subhead ? ` · ${bill.subhead}` : ''}`],
+          ['Paid from', accountLabel(s, bill.fund)],
+          [headLabel(bill), headAndSub(s, bill)],
           ['Payment number', bill.billNo],
-          ['Vendor invoice', bill.invoiceNo || '—'],
+          [isBudgeted(bill.fund) ? 'Vendor invoice' : 'Invoice number', bill.invoiceNo || '—'],
           ['Payment mode', p.mode],
           ['Transaction reference', p.ref],
-          ['Paid from', FUND_LABEL.COLLEGE],
           ['Supporting document', bill.document ?? 'Not attached'],
         ]} />
       </div>
@@ -263,6 +333,25 @@ function Voucher({ s, bill }: { s: State; bill: Bill }) {
   );
 }
 
+/** Beside the amount in the detail pop-up: what is left under the budget head, or what is free in the account it is paid from. */
+function PositionBox({ s, bill }: { s: State; bill: Bill }) {
+  const idle = bill.status === 'Draft' || bill.status === 'Returned' || bill.status === 'Rejected';
+  const head = s.heads.find(h => h.id === bill.headId);
+  const budget = isBudgeted(bill.fund) && head ? headRow(s, head.id) : null;
+  const f = fundSummary(s, bill.fund);
+  return (
+    <div className="rounded-tile bg-ground p-5 sm:min-w-[250px] sm:max-w-[320px]">
+      <div className="text-[13px] font-semibold text-body">{budget && head ? `${head.code} · ${head.name} · available now` : `${accountLabel(s, bill.fund)} · free to spend now`}</div>
+      <div className="num mt-1 font-display text-[22px] font-semibold tracking-tight">{inr(budget ? budget.available : f.available)}</div>
+      <div className="mt-0.5 text-[12.5px] text-body">
+        {budget
+          ? (bill.status === 'Paid' ? 'This payment is already counted as paid' : idle ? 'This payment is not reserving budget' : 'After reserving this payment')
+          : `Balance ${inr(f.balance)} · ${bill.status === 'Paid' ? 'this payment is already paid' : idle ? 'this payment is not reserving money' : 'after reserving this payment'}`}
+      </div>
+    </div>
+  );
+}
+
 export default function Payments() {
   const s = useStore();
   const [params, setParams] = useSearchParams();
@@ -276,12 +365,17 @@ export default function Payments() {
   // look at one payment, pay it, see its voucher
   const [detailId, setDetailId] = useState<string | null>(null);
   const [payId, setPayId] = useState<string | null>(null);
-  const [mode, setMode] = useState<string>('NEFT');
+  const [mode, setMode] = useState<string>('Cheque');
   const [ref, setRef] = useState('');
   const [voucherId, setVoucherId] = useState<string | null>(null);
+  // the account whose payments are listed ('' is all accounts), and adding a payment head from the form
+  const [acct, setAcct] = useState<Fund>('');
+  const [headOpen, setHeadOpen] = useState(false);
+  const [newHead, setNewHead] = useState('');
 
-  const f = useMemo(() => fundSummary(s, 'COLLEGE'), [s]);
-  const sorted = useMemo(() => [...s.bills].sort((a, b) => b.date.localeCompare(a.date) || b.billNo.localeCompare(a.billNo)), [s.bills]);
+  const collegeAccounts = useMemo(() => accountsOf(s, 'COLLEGE'), [s]);
+  const accountGroups = useMemo(() => [...new Set(collegeAccounts.map(a => a.group))], [collegeAccounts]);
+  const sorted = useMemo(() => s.bills.filter(b => !acct || b.fund === acct).sort((a, b) => b.date.localeCompare(a.date) || b.billNo.localeCompare(a.billNo)), [s.bills, acct]);
   const by = useMemo(() => {
     const m = {} as Record<BillStatus, Bill[]>;
     STATUSES.forEach(k => { m[k] = []; });
@@ -305,39 +399,71 @@ export default function Payments() {
   const paying = s.bills.find(b => b.id === payId) ?? null;
   const voucher = s.bills.find(b => b.id === voucherId) ?? null;
   const heads = useMemo(() => s.heads.map(h => ({ head: h, row: headRow(s, h.id, editId ?? undefined) })), [s, editId]);
-  const chosen = heads.find(x => x.head.id === form.headId) ?? null;
-  const short = paying ? f.balance < paying.amount : false;
+  // The account the form pays from decides what the payment sits on: a budget head (Block Grant) or a payment head (any other).
+  const fund = form.fund ?? BLOCK_GRANT;
+  const budgeted = isBudgeted(fund);
+  const fundName = accountLabel(s, fund);
+  const free = useMemo(() => fundSummary(s, fund), [s, fund]);
+  const chosen = budgeted ? heads.find(x => x.head.id === form.headId) ?? null : null;
+  const showSubhead = !!chosen && !onlyGeneral(chosen.head);
+  const payHeads = form.category && !s.paymentHeads.includes(form.category) ? [...s.paymentHeads, form.category] : s.paymentHeads;
+  // Paying is checked against the balance of the account the payment is made from.
+  const payingFund = paying ? fundSummary(s, paying.fund) : null;
+  const short = paying && payingFund ? payingFund.balance < paying.amount : false;
 
   const set = <K extends keyof BillInput>(k: K, v: BillInput[K]) => setForm(x => ({ ...x, [k]: v }));
+  // Changing the account keeps everything typed so far, except the head: that belongs to the kind of account.
+  // Payments from the other accounts are mostly refunds and remittances, so they start with no GST.
+  const setFund = (id: Fund) => {
+    if (id === fund) return;
+    const toBudget = isBudgeted(id);
+    const rate = toBudget === budgeted ? gst : toBudget ? 18 : 0;
+    setGst(rate);
+    setForm(x => ({ ...x, fund: id, headId: toBudget ? x.headId : '', subhead: toBudget ? x.subhead : '', category: toBudget ? '' : x.category, tax: taxOf(x.amount, rate) }));
+  };
+  const addHead = () => {
+    const name = newHead.trim();
+    if (!report(s.addPaymentHead(name, 'COLLEGE'), `${name} added to the payment heads`)) return;
+    setNewHead('');
+    setForm(x => ({ ...x, category: name }));
+    setHeadOpen(false);
+  };
   // Tax is never typed: it follows the amount and the GST rate.
-  const setAmount = (n: number) => setForm(x => ({ ...x, amount: n, tax: taxOf(n, gst) }));
+  // Double entry: the bank side (contra) always carries the same amount as the head side.
+  const setAmount = (n: number) => setForm(x => ({ ...x, amount: n, contra: n, tax: taxOf(n, gst) }));
   const changeGst = (r: number) => { setGst(r); setForm(x => ({ ...x, tax: taxOf(x.amount, r) })); };
   const setTab = (id: TabId) => setParams(id === 'all' ? {} : { tab: id }, { replace: true });
-  const openNew = () => { setEditId(null); setGst(18); setForm(blank(s.today)); setFormOpen(true); };
+  // A new payment starts from the Block Grant account, or from the account the list is showing.
+  const openNew = (from: Fund = acct || BLOCK_GRANT) => { setEditId(null); setGst(isBudgeted(from) ? 18 : 0); setForm(blank(s.today, from)); setFormOpen(true); };
   const openEdit = (b: Bill) => {
     setDetailId(null);
     setEditId(b.id);
     setGst(rateOf(b.amount, b.tax));
-    setForm({ date: b.date, headId: b.headId, subhead: b.subhead, vendor: b.vendor, invoiceNo: b.invoiceNo, description: b.description, amount: b.amount, contra: b.amount, tax: b.tax, document: b.document, remarks: b.remarks });
+    setForm({ fund: b.fund, category: b.category ?? '', date: b.date, headId: b.headId, subhead: b.subhead, vendor: b.vendor, invoiceNo: b.invoiceNo, description: b.description, amount: b.amount, contra: b.amount, tax: b.tax, document: b.document, remarks: b.remarks });
     setFormOpen(true);
   };
-  const openPay = (id: string) => { setDetailId(null); setMode('NEFT'); setRef(''); setPayId(id); };
+  const openPay = (id: string) => { setDetailId(null); setMode('Cheque'); setRef(''); setPayId(id); };
   const openVoucher = (id: string) => { setDetailId(null); setVoucherId(id); };
 
   // Dashboards and notifications land here with ?new=1 (open the new-payment form) or ?pay=<id> (open the pay
   // dialog of that approved payment). Either one is used once and then removed, so a refresh does not reopen it.
+  // ?account=<id> names a college account: with ?new=1 the new payment is made from it, on its own the list shows it.
   useEffect(() => {
     const wantsNew = params.get('new') === '1';
     const target = params.get('pay');
-    if (!wantsNew && !target) return;
+    const named = params.get('account');
+    if (!wantsNew && !target && !named) return;
+    const from = s.accounts.find(a => a.id === named && a.desk === 'COLLEGE')?.id;
     if (target) {
       const b = s.bills.find(x => x.id === target);
       if (b?.status === 'Approved') openPay(b.id);
       else if (b) setDetailId(b.id); // no longer waiting to be paid: show where it stands instead
-    } else openNew();
+    } else if (wantsNew) openNew(from ?? BLOCK_GRANT);
+    else if (from) setAcct(from);
     const next = new URLSearchParams(params);
     next.delete('new');
     next.delete('pay');
+    next.delete('account');
     setParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
@@ -346,7 +472,8 @@ export default function Payments() {
     if (!form.date) { toast('Enter the payment date.', 'error'); return; }
     if (form.date > s.today) { toast('The payment date cannot be after today.', 'error'); return; }
     if (form.tax > form.amount) { toast('The tax amount cannot be more than the payment amount.', 'error'); return; }
-    const input: BillInput = { ...form, subhead: form.subhead, vendor: form.vendor.trim(), invoiceNo: form.invoiceNo.trim(), description: form.description.trim(), remarks: form.remarks.trim() };
+    // One amount, both sides: the bank side always carries what the head side carries.
+    const input: BillInput = { ...form, fund, category: budgeted ? undefined : form.category, headId: budgeted ? form.headId : '', subhead: budgeted ? form.subhead : '', contra: form.amount, vendor: form.vendor.trim(), invoiceNo: form.invoiceNo.trim(), description: form.description.trim(), remarks: form.remarks.trim() };
     const before = editing?.document;
     const wasReturned = editing?.status === 'Returned';
     const saved = s.saveBill(input, editId ?? undefined);
@@ -381,8 +508,8 @@ export default function Payments() {
   };
 
   const exportCsv = () => downloadCsv(`payments-${tab}-${s.fy}.csv`, [
-    ['Payment number', 'Payment date', 'Budget head', 'Subhead', 'Vendor', 'Invoice number', 'Description', 'Amount', 'Tax', 'Supporting document', 'Status', 'Voucher number', 'Paid on', 'Payment mode', 'Transaction reference'],
-    ...rows.map(b => [b.billNo, b.date, headName(s, b.headId), b.subhead, b.vendor, b.invoiceNo, b.description, b.amount, b.tax, b.document ?? '', b.status, b.payment?.voucherNo ?? '', b.payment?.date ?? '', b.payment?.mode ?? '', b.payment?.ref ?? '']),
+    ['Payment number', 'Payment date', 'Paid from', 'Kind of head', 'Head', 'Subhead', 'Paid to', 'Invoice number', 'Description', 'Amount', 'Tax', 'Supporting document', 'Status', 'Voucher number', 'Paid on', 'Payment mode', 'Transaction reference'],
+    ...rows.map(b => [b.billNo, b.date, accountLabel(s, b.fund), headLabel(b), headText(s, b), subheadText(s, b), b.vendor, b.invoiceNo, b.description, b.amount, b.tax, b.document ?? '', b.status, b.payment?.voucherNo ?? '', b.payment?.date ?? '', b.payment?.mode ?? '', b.payment?.ref ?? '']),
   ]);
   const exportVoucher = (b: Bill) => {
     if (!b.payment) return;
@@ -391,15 +518,15 @@ export default function Payments() {
       ['Paid on', b.payment.date],
       ['Paid to', b.vendor],
       ['Towards', b.description],
-      ['Budget head', headName(s, b.headId)],
+      ['Paid from', accountLabel(s, b.fund)],
+      [headLabel(b), headAndSub(s, b)],
       ['Payment number', b.billNo],
-      ['Vendor invoice', b.invoiceNo],
+      [isBudgeted(b.fund) ? 'Vendor invoice' : 'Invoice number', b.invoiceNo],
       ['Supporting document', b.document ?? ''],
       ['Amount', b.amount],
       ['Amount in words', rupeesInWords(b.amount)],
       ['Payment mode', b.payment.mode],
       ['Transaction reference', b.payment.ref],
-      ['Paid from', PAYMENT_ACCOUNT],
       [],
       ['Entry', 'Account', 'Debit', 'Credit'],
       ...entryLines(s, b).map(l => [l.side, `${l.account} (${l.code})`, l.side === 'Dr' ? l.amount : '', l.side === 'Cr' ? l.amount : '']),
@@ -422,13 +549,15 @@ export default function Payments() {
       return twoLine(b.billNo, days === 0 ? 'Approved today' : `Approved ${many(days, 'day')} ago`);
     },
   };
-  const headCol: Column<Bill> = { key: 'head', header: 'Head', sort: b => headName(s, b.headId), render: b => <span className="block max-w-[170px] truncate">{headName(s, b.headId)}</span> };
-  // Vendor, what the payment is for, and (when it was sent back) the remarks of the desk that returned it.
+  // The budget head of a Block Grant payment, or the payment head of a payment from any other account.
+  const headCol: Column<Bill> = { key: 'head', header: 'Head', sort: b => headText(s, b), render: b => <span title={headText(s, b)} className="block max-w-[170px] truncate">{headText(s, b)}</span> };
+  const accountCol: Column<Bill> = { key: 'account', header: 'Account', sort: b => accountLabel(s, b.fund), render: b => <span title={accountLabel(s, b.fund)} className="block max-w-[150px] truncate text-body">{accountLabel(s, b.fund)}</span> };
+  // Who is paid, what the payment is for, and (when it was sent back) the remarks of the desk that returned it.
   const vendorCol: Column<Bill> = {
-    key: 'vendor', header: 'Vendor', sort: b => b.vendor, render: b => {
+    key: 'vendor', header: 'Paid to', sort: b => b.vendor, render: b => {
       const back = b.status === 'Returned' ? lastSetback(b) : undefined;
       return (
-        <span className="block max-w-[250px]">
+        <span className="block max-w-[230px]">
           <span className="block truncate font-medium">{b.vendor}</span>
           <span className="block truncate text-[12.5px] text-body">{b.description}</span>
           {back?.remarks && <span className="mt-0.5 block truncate text-[12.5px] font-medium text-rose-deep">{ROLE_LABEL[back.by]}: {back.remarks}</span>}
@@ -457,16 +586,26 @@ export default function Payments() {
   const voucherCols: Column<Bill>[] = [
     { key: 'voucher', header: 'Voucher no.', sort: b => b.payment?.voucherNo ?? '', render: b => twoLine(b.payment?.voucherNo ?? '—', b.payment ? `Paid on ${fmtDate(b.payment.date)}` : '') },
     { key: 'no', header: 'Payment no.', sort: b => b.billNo, render: b => <span className="whitespace-nowrap">{b.billNo}</span> },
-    { key: 'vendor', header: 'Vendor', sort: b => b.vendor, render: b => <span className="block max-w-[210px] truncate font-medium">{b.vendor}</span> },
+    { key: 'vendor', header: 'Paid to', sort: b => b.vendor, render: b => <span className="block max-w-[210px] truncate font-medium">{b.vendor}</span> },
+    accountCol,
     { key: 'mode', header: 'Mode and reference', sort: b => b.payment?.mode ?? '', render: b => twoLine(<span className="font-medium">{b.payment?.mode ?? '—'}</span>, <span className="num">{b.payment?.ref ?? ''}</span>) },
   ];
   const columns: Column<Bill>[] = tab === 'paid' ? [...voucherCols, docCol, amountCol, actionCol]
-    : tab === 'approved' ? [noApprovedCol, headCol, vendorCol, docCol, amountCol, actionCol]
-    : tab === 'draft' || tab === 'returned' ? [noCol, headCol, vendorCol, docCol, amountCol, actionCol]
-    : [noCol, headCol, vendorCol, docCol, amountCol, statusCol];
+    : tab === 'approved' ? [noApprovedCol, accountCol, headCol, vendorCol, docCol, amountCol, actionCol]
+    : tab === 'draft' || tab === 'returned' ? [noCol, accountCol, headCol, vendorCol, docCol, amountCol, actionCol]
+    : [noCol, accountCol, headCol, vendorCol, docCol, amountCol, statusCol];
+
+  // On the Ready to pay tab: what each account with approved payments can bear (or the one account the list is showing).
+  const payStrip = tab !== 'approved' ? [] : (acct ? [acct] : approved.length ? [...new Set(approved.map(b => b.fund))] : [BLOCK_GRANT]).map(id => {
+    const due = sumOf(approved.filter(b => b.fund === id));
+    const balance = fundSummary(s, id).balance;
+    return { id, due, balance };
+  });
 
   const emptyFor: Record<TabId, { title: string; body: string }> = {
-    all: { title: 'No payments yet', body: 'Enter the first payment against an approved budget head and attach its document. It goes to the Superintendent for verification, then to the Principal, and comes back here to be paid.' },
+    all: acct
+      ? { title: 'No payments from this account yet', body: `Nothing has been entered from ${accountLabel(s, acct)}. Use New payment to enter one, or choose All accounts to see every payment.` }
+      : { title: 'No payments yet', body: 'Enter the first payment with its document. It goes to the Superintendent for verification, then to the Principal, and comes back here to be paid.' },
     draft: { title: 'No drafts', body: 'A payment you save without submitting waits here until you send it for verification.' },
     verification: { title: 'Nothing is with the Superintendent', body: 'Payments you submit wait here until the Superintendent verifies them.' },
     principal: { title: 'Nothing is with the Principal', body: 'Verified payments wait here for the final approval.' },
@@ -479,12 +618,12 @@ export default function Payments() {
   return (
     <>
       <PageHeader title="Payments" subtitle="Enter each payment with its document, follow it through verification and approval, then pay it and issue the voucher.">
-        <Button icon={<FilePlus2 />} onClick={openNew}>New payment</Button>
+        <Button icon={<FilePlus2 />} onClick={() => openNew()}>New payment</Button>
       </PageHeader>
 
       <div className="five-up">
         <Stat tone="brand" label="Drafts with you" value={by.Draft.length} sub={by.Draft.length ? `${inr(sumOf(by.Draft))} not yet submitted` : 'Nothing waiting to be submitted'} icon={<FilePen />} onClick={() => setTab('draft')} />
-        <Stat tone="amber" label="In verification and approval" value={inApproval.length} sub={inApproval.length ? `${inr(sumOf(inApproval))} reserved against budget` : 'Nothing is with the other desks'} icon={<Hourglass />} onClick={() => setTab(by['Pending Verification'].length || !by['Pending Principal Approval'].length ? 'verification' : 'principal')} />
+        <Stat tone="amber" label="In verification and approval" value={inApproval.length} sub={inApproval.length ? `${inr(sumOf(inApproval))} reserved until paid` : 'Nothing is with the other desks'} icon={<Hourglass />} onClick={() => setTab(by['Pending Verification'].length || !by['Pending Principal Approval'].length ? 'verification' : 'principal')} />
         <Stat tone="sky" label="Approved, ready to pay" value={approved.length} sub={approved.length ? `${inr(sumOf(approved))} to pay` : 'Nothing is due'} icon={<BadgeIndianRupee />} onClick={() => setTab('approved')} />
         <Stat tone="rose" label="Returned to you" value={returned.length} sub={returned.length ? `${inr(sumOf(returned))} to correct and send again` : 'Nothing to correct'} icon={<CornerUpLeft />} onClick={() => setTab('returned')} />
         <Stat tone="leaf" label={`Paid in FY ${s.fy}`} value={inr(sumOf(paid))} sub={paid.length ? `${many(paid.length, 'voucher')} · ${inr(sumOf(paidThisMonth))} in ${monthLabel}` : 'No voucher issued yet'} icon={<CircleCheck />} onClick={() => setTab('paid')} />
@@ -505,14 +644,18 @@ export default function Payments() {
         <Tabs tabs={TABS.map(t => ({ id: t.id, label: t.label, count: t.status ? by[t.status].length : sorted.length }))} value={tab} onChange={setTab} />
       </div>
 
-      {/* what the college account can bear, shown where the paying is done */}
-      {tab === 'approved' && (
-        <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1.5 rounded-tile bg-sky-tint px-5 py-3.5 text-[14px]">
-          <span className="flex items-center gap-2 font-semibold"><Wallet className="h-4 w-4 text-sky" />{FUND_LABEL.COLLEGE}</span>
-          <span className="text-body">Balance now <b className="num ml-1 font-semibold text-ink">{inr(f.balance)}</b></span>
-          <span className="text-body">Approved and waiting <b className="num ml-1 font-semibold text-ink">{inr(sumOf(approved))}</b></span>
-          <span className="text-body">Balance after paying all <b className={cx('num ml-1 font-semibold', f.balance < sumOf(approved) ? 'text-rose-deep' : 'text-ink')}>{inr(f.balance - sumOf(approved))}</b></span>
-          {approved.length > 0 && <span className="ml-auto text-[12.5px] text-body">Oldest approval first</span>}
+      {/* what each account can bear, shown where the paying is done */}
+      {payStrip.length > 0 && (
+        <div className="mt-3 grid gap-2 rounded-tile bg-sky-tint px-5 py-3.5 text-[14px]">
+          {payStrip.map((x, i) => (
+            <div key={x.id} className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
+              <span className="flex items-center gap-2 font-semibold"><Wallet className="h-4 w-4 text-sky" />{accountLabel(s, x.id)}</span>
+              <span className="text-body">Balance now <b className="num ml-1 font-semibold text-ink">{inr(x.balance)}</b></span>
+              <span className="text-body">Approved and waiting <b className="num ml-1 font-semibold text-ink">{inr(x.due)}</b></span>
+              <span className="text-body">Balance after paying all <b className={cx('num ml-1 font-semibold', x.balance < x.due ? 'text-rose-deep' : 'text-ink')}>{inr(x.balance - x.due)}</b></span>
+              {i === 0 && approved.length > 0 && <span className="ml-auto text-[12.5px] text-body">Oldest approval first</span>}
+            </div>
+          ))}
         </div>
       )}
 
@@ -523,13 +666,25 @@ export default function Payments() {
           columns={columns}
           rowKey={b => b.id}
           pageSize={10}
-          search={b => `${b.billNo} ${b.vendor} ${b.description} ${headName(s, b.headId)} ${b.invoiceNo} ${b.status} ${b.document ?? ''} ${b.payment ? `${b.payment.voucherNo} ${b.payment.mode} ${b.payment.ref}` : ''}`}
-          placeholder={tab === 'paid' ? 'Search voucher, vendor or reference' : 'Search payment, vendor or head'}
+          search={b => `${b.billNo} ${b.vendor} ${b.description} ${headText(s, b)} ${accountLabel(s, b.fund)} ${b.invoiceNo} ${b.status} ${b.document ?? ''} ${b.payment ? `${b.payment.voucherNo} ${b.payment.mode} ${b.payment.ref}` : ''}`}
+          placeholder={tab === 'paid' ? 'Search voucher, name or reference' : 'Search payment, name or head'}
           onRowClick={b => setDetailId(b.id)}
-          toolbar={rows.length > 0 ? <Button size="sm" variant="soft" icon={<Download />} onClick={exportCsv}>Export</Button> : undefined}
+          toolbar={(
+            <>
+              <Select aria-label="Show payments from" className="!w-[230px] !rounded-full !py-2.5 !text-sm" value={acct} onChange={e => setAcct(e.target.value)}>
+                <option value="">All accounts</option>
+                {accountGroups.map(g => (
+                  <optgroup key={g} label={g}>
+                    {collegeAccounts.filter(a => a.group === g).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  </optgroup>
+                ))}
+              </Select>
+              {rows.length > 0 && <Button size="sm" variant="soft" icon={<Download />} onClick={exportCsv}>Export</Button>}
+            </>
+          )}
           empty={(
             <Empty icon={tab === 'paid' ? <ReceiptText /> : tab === 'approved' ? <CircleCheck /> : <FileText />} title={emptyFor[tab].title} body={emptyFor[tab].body}>
-              {(tab === 'all' || tab === 'draft') && <Button icon={<FilePlus2 />} onClick={openNew}>New payment</Button>}
+              {(tab === 'all' || tab === 'draft') && <Button icon={<FilePlus2 />} onClick={() => openNew()}>New payment</Button>}
             </Empty>
           )}
         />
@@ -541,7 +696,7 @@ export default function Payments() {
         open={formOpen}
         onClose={() => setFormOpen(false)}
         title={editing ? (editing.status === 'Returned' ? `Correct ${editing.billNo}` : `Edit ${editing.billNo}`) : 'New payment'}
-        note={editing ? 'Change what is needed, then save or send it for verification.' : 'A payment reserves budget as soon as it is submitted, and reaches the ledger only when you pay it.'}
+        note={editing ? 'Change what is needed, then save or send it for verification.' : budgeted ? 'A payment reserves budget as soon as it is submitted, and reaches the ledger only when you pay it.' : 'A payment reserves money in its account as soon as it is submitted, and reaches the ledger only when you pay it.'}
         footer={(
           <>
             <Button variant="ghost" onClick={() => setFormOpen(false)}>Cancel</Button>
@@ -554,43 +709,71 @@ export default function Payments() {
           {editing && <SetbackNote bill={editing} />}
           <div className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_292px]">
             <div className="grid grid-cols-1 content-start gap-4 sm:grid-cols-2">
+              {/* The account comes first: it decides whether the payment sits on a budget head or on a payment head. */}
+              <Field label="Paid from" hint={budgeted ? 'Payments from this account are made against a budget head.' : 'Payments from this account are limited by what is free in it.'}>
+                <AccountPicker label="Paid from" desks={['COLLEGE']} value={fund} onChange={setFund} />
+              </Field>
+              <Field label="Financial year">
+                <ReadOnly>FY {s.fy}</ReadOnly>
+              </Field>
               <Field label="Payment number">
                 <ReadOnly>{editing ? editing.billNo : 'Given when you save'}</ReadOnly>
               </Field>
               <Field label="Payment date">
                 <Input type="date" max={s.today} value={form.date} onChange={e => set('date', e.target.value)} />
               </Field>
-              <Field label="Budget head" hint="Only heads with an approved budget can be chosen.">
-                <Select value={form.headId} onChange={e => { const h = s.heads.find(x => x.id === e.target.value); setForm(x => ({ ...x, headId: e.target.value, subhead: h?.subheads[0] ?? '' })); }}>
-                  <option value="">Choose a head</option>
-                  {heads.map(({ head, row }) => (
-                    <option key={head.id} value={head.id} disabled={row.allocated <= 0}>
-                      {head.code} · {head.name} · {row.allocated > 0 ? `${inrShort(row.available)} available` : 'no approved budget'}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Subhead">
-                <Select value={form.subhead} disabled={!chosen} onChange={e => set('subhead', e.target.value)}>
-                  {!chosen && <option value="">Choose a head first</option>}
-                  {chosen?.head.subheads.map(sub => <option key={sub} value={sub}>{sub}</option>)}
-                </Select>
-              </Field>
-              <Field label="Vendor name">
-                <Combo value={form.vendor} onChange={v => set('vendor', v)} placeholder="Type a name or pick one" newLabel="New vendor, used as typed" options={s.vendors.map(v => ({ value: v.name, hint: v.category }))} />
+              {budgeted ? (
+                <>
+                  <Field label="Budget head" hint="Only heads with an approved budget can be chosen." className={showSubhead ? undefined : 'sm:col-span-2'}>
+                    <Select value={form.headId} onChange={e => { const h = s.heads.find(x => x.id === e.target.value); setForm(x => ({ ...x, headId: e.target.value, subhead: h?.subheads[0] ?? '' })); }}>
+                      <option value="">Choose a head</option>
+                      {HEAD_GROUPS.map(g => (
+                        <optgroup key={g} label={g}>
+                          {heads.filter(x => x.head.group === g).map(({ head, row }) => (
+                            <option key={head.id} value={head.id} disabled={row.allocated <= 0}>
+                              {head.code} · {head.name} · {row.allocated > 0 ? `${inrShort(row.available)} available` : 'no approved budget'}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </Select>
+                  </Field>
+                  {/* A head that only has 'General' has nothing to choose: the subhead is filled in for the desk. */}
+                  {showSubhead && chosen && (
+                    <Field label="Subhead">
+                      <Select value={form.subhead} onChange={e => set('subhead', e.target.value)}>
+                        {chosen.head.subheads.map(sub => <option key={sub} value={sub}>{sub}</option>)}
+                      </Select>
+                    </Field>
+                  )}
+                </>
+              ) : (
+                <Labelled label="Payment head" className="sm:col-span-2">
+                  <Select aria-label="Payment head" value={form.category ?? ''} onChange={e => set('category', e.target.value)}>
+                    <option value="">Choose a payment head</option>
+                    {payHeads.map(h => <option key={h} value={h}>{h}</option>)}
+                  </Select>
+                  <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-mute">
+                    <span>What the payment is for. Not in the list?</span>
+                    <button type="button" onClick={() => { setNewHead(''); setHeadOpen(true); }} className="inline-flex items-center gap-1 font-semibold text-brand hover:underline"><Plus className="h-3 w-3" />Add a payment head</button>
+                  </span>
+                </Labelled>
+              )}
+              <Field label={budgeted ? 'Vendor name' : 'Paid to'}>
+                <Combo value={form.vendor} onChange={v => set('vendor', v)} placeholder="Type a name or pick one" newLabel={budgeted ? 'New vendor, used as typed' : 'New name, used as typed'} options={s.vendors.map(v => ({ value: v.name, hint: v.category }))} />
               </Field>
               <Field label="Invoice number">
-                <Input value={form.invoiceNo} onChange={e => set('invoiceNo', e.target.value)} placeholder="As printed on the vendor invoice" />
+                <Input value={form.invoiceNo} onChange={e => set('invoiceNo', e.target.value)} placeholder={budgeted ? 'As printed on the vendor invoice' : 'Bill or reference number, if there is one'} />
               </Field>
               {/* The document travels with the payment to the Superintendent and the Principal. Not mandatory, but expected. */}
               <Labelled label="Supporting document" className="sm:col-span-2">
-                <FilePick value={form.document} onChange={name => set('document', name)} label="Attach the vendor invoice or the order copy" />
+                <FilePick value={form.document} onChange={name => set('document', name)} label={budgeted ? 'Attach the vendor invoice or the order copy' : 'Attach the bill, the order or the letter for this payment'} />
                 <span className="mt-1 block text-xs text-mute">{form.document ? 'Attached. The Superintendent and the Principal see it with the payment.' : 'Nothing attached yet. A payment is expected to carry its document; you can still save without one.'}</span>
               </Labelled>
               <Field label="Description" className="sm:col-span-2">
                 <Textarea rows={2} value={form.description} onChange={e => set('description', e.target.value)} placeholder="What the payment is for" />
               </Field>
-              <Field label="Payment amount" hint="Total payable to the vendor, tax included.">
+              <Field label="Payment amount" hint={budgeted ? 'Total payable to the vendor, tax included.' : 'Total payable, tax included.'}>
                 <MoneyInput value={form.amount} onChange={setAmount} />
               </Field>
               <Labelled label="Tax amount">
@@ -602,24 +785,20 @@ export default function Payments() {
                 </div>
                 <span className="mt-1 block text-xs text-mute">{gst === 0 ? 'No tax on this payment.' : `Worked out for you: GST at ${gst}% inside the payment amount.`}</span>
               </Labelled>
-              <DoubleEntry what="payment" amount={form.amount} contra={form.contra} onContra={n => set('contra', n)}
-                debit={{ account: chosen ? accountName(s, expenseAccount(chosen.head.code)) : 'Choose a budget head above', note: 'Money is spent under this head', unset: !chosen }}
-                credit={{ account: accountName(s, ACC.COLLEGE_BANK), note: 'Money goes out of this account' }} />
-              <Field label="Financial year">
-                <ReadOnly>FY {s.fy}</ReadOnly>
-              </Field>
-              <Field label="Paid from">
-                <ReadOnly>{PAYMENT_ACCOUNT}</ReadOnly>
-              </Field>
+              <DoubleEntry what="payment" amount={form.amount}
+                debit={budgeted
+                  ? { account: chosen ? accountName(s, expenseAccount(chosen.head.code)) : 'Choose a budget head above', note: 'Money is spent under this head', unset: !chosen }
+                  : { account: form.category || 'Choose a payment head above', note: 'Money is paid under this head', unset: !form.category }}
+                credit={{ account: fundName, note: 'Money goes out of this account' }} />
               <Field label="Remarks" className="sm:col-span-2">
                 <Textarea rows={2} value={form.remarks} onChange={e => set('remarks', e.target.value)} placeholder="Notes for the Superintendent" />
               </Field>
             </div>
             <div className="md:sticky md:top-0 md:self-start">
-              <BudgetPanel row={chosen?.row ?? null} amount={form.amount} />
+              {budgeted ? <BudgetPanel row={chosen?.row ?? null} amount={form.amount} /> : <AccountPanel name={fundName} f={free} amount={form.amount} />}
               <div className="mt-3 flex items-start gap-2 px-1 text-[12.5px] leading-relaxed text-body">
                 <Info className="mt-0.5 h-3.5 w-3.5 flex-none text-brand" />
-                <span>Pending commitments are payments already submitted or approved under this head but not yet paid.</span>
+                <span>{budgeted ? 'Pending commitments are payments already submitted or approved under this head but not yet paid.' : 'Waiting to be paid are payments from this account already submitted or approved but not yet paid.'}</span>
               </div>
             </div>
           </div>
@@ -632,7 +811,7 @@ export default function Payments() {
         open={!!detail}
         onClose={() => setDetailId(null)}
         title={detail?.billNo ?? ''}
-        note={detail ? `${detail.vendor} · ${headName(s, detail.headId)}` : undefined}
+        note={detail ? `${detail.vendor} · ${headText(s, detail)} · ${accountLabel(s, detail.fund)}` : undefined}
         footer={detail && editable(detail) ? (
           <>
             <Button variant="soft" icon={<Pencil />} onClick={() => openEdit(detail)}>{detail.status === 'Returned' ? 'Correct this payment' : 'Edit'}</Button>
@@ -653,11 +832,7 @@ export default function Payments() {
                 <div className="num mt-1 font-display text-[30px] font-semibold leading-tight tracking-tight">{inr(detail.amount)}</div>
                 <div className="mt-0.5 text-[13px] text-body">{detail.tax > 0 ? `Includes tax of ${inr(detail.tax)}` : 'No tax recorded'}</div>
               </div>
-              <div className="rounded-tile bg-ground p-5 sm:min-w-[250px]">
-                <div className="text-[13px] font-semibold text-body">{headName(s, detail.headId)} · available now</div>
-                <div className="num mt-1 font-display text-[22px] font-semibold tracking-tight">{inr(headRow(s, detail.headId).available)}</div>
-                <div className="mt-0.5 text-[12.5px] text-body">{detail.status === 'Paid' ? 'This payment is already counted as paid' : detail.status === 'Draft' || detail.status === 'Returned' || detail.status === 'Rejected' ? 'This payment is not reserving budget' : 'After reserving this payment'}</div>
-              </div>
+              <PositionBox s={s} bill={detail} />
             </div>
 
             <div>
@@ -668,11 +843,11 @@ export default function Payments() {
               ['Payment number', detail.billNo],
               ['Payment date', fmtDate(detail.date)],
               ['Financial year', `FY ${detail.fy}`],
-              ['Budget head', headName(s, detail.headId)],
-              ['Subhead', detail.subhead || '—'],
-              ['Vendor', detail.vendor],
+              ['Paid from', accountLabel(s, detail.fund)],
+              [headLabel(detail), headText(s, detail)],
+              ...(subheadText(s, detail) ? [['Subhead', subheadText(s, detail)] as [string, ReactNode]] : []),
+              [isBudgeted(detail.fund) ? 'Vendor' : 'Paid to', detail.vendor],
               ['Invoice number', detail.invoiceNo || '—'],
-              ['Paid from', PAYMENT_ACCOUNT],
             ]} />
             <div>
               <div className="mb-1 text-xs font-semibold text-mute">Supporting document</div>
@@ -693,7 +868,7 @@ export default function Payments() {
                   ['Paid on', fmtDate(detail.payment.date)],
                   ['Payment mode', detail.payment.mode],
                   ['Transaction reference', detail.payment.ref],
-                  ['Paid from', PAYMENT_ACCOUNT],
+                  ['Paid from', accountLabel(s, detail.fund)],
                   ['Amount paid', inr(detail.amount)],
                 ]} />
               </div>
@@ -734,7 +909,7 @@ export default function Payments() {
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[12.5px] text-body">
-                <span>Head <b className="font-semibold text-ink">{headName(s, paying.headId)}{paying.subhead ? ` · ${paying.subhead}` : ''}</b></span>
+                <span>{headLabel(paying)} <b className="font-semibold text-ink">{headAndSub(s, paying)}</b></span>
                 <span>Invoice <b className="font-semibold text-ink">{paying.invoiceNo || '—'}</b></span>
                 <span className="inline-flex items-center gap-1"><Paperclip className="h-3.5 w-3.5" /><b className="font-semibold text-ink">{paying.document ?? 'No document attached'}</b></span>
               </div>
@@ -750,7 +925,7 @@ export default function Payments() {
                 </Select>
               </Field>
               <Field label="Paid from">
-                <ReadOnly>{PAYMENT_ACCOUNT}</ReadOnly>
+                <ReadOnly>{accountLabel(s, paying.fund)}</ReadOnly>
               </Field>
               <Field label="Transaction reference" hint={REF_HINT[mode]}>
                 <Input value={ref} onChange={e => setRef(e.target.value)} placeholder={mode === 'Cheque' ? 'Cheque number' : 'Reference number'} />
@@ -761,14 +936,15 @@ export default function Payments() {
               <div className="mb-2 text-xs font-bold uppercase tracking-wider text-mute">Ledger entry that will be posted</div>
               <EntryTable s={s} bill={paying} />
               <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-2xl bg-white px-4 py-3 text-[13.5px]">
-                <span className="text-body">Balance now <b className="num ml-1 font-semibold text-ink">{inr(f.balance)}</b></span>
-                <span className="text-body">After paying <b className={cx('num ml-1 font-semibold', short ? 'text-rose-deep' : 'text-ink')}>{inr(f.balance - paying.amount)}</b></span>
+                <span className="font-semibold">{accountLabel(s, paying.fund)}</span>
+                <span className="text-body">Balance now <b className="num ml-1 font-semibold text-ink">{inr(payingFund?.balance ?? 0)}</b></span>
+                <span className="text-body">After paying <b className={cx('num ml-1 font-semibold', short ? 'text-rose-deep' : 'text-ink')}>{inr((payingFund?.balance ?? 0) - paying.amount)}</b></span>
               </div>
             </div>
             {short && (
               <div className="flex items-start gap-2.5 rounded-tile bg-rose-tint p-4 text-[13.5px] font-medium leading-snug text-rose-deep">
                 <TriangleAlert className="mt-0.5 h-4 w-4 flex-none" />
-                <span>The college account does not have enough balance for this. It can be paid after the next receipt is posted.</span>
+                <span>{accountLabel(s, paying.fund)} does not have enough balance for this. It can be paid after the next receipt into this account is posted.</span>
               </div>
             )}
           </div>
@@ -790,6 +966,22 @@ export default function Payments() {
         ) : undefined}
       >
         {voucher && <Voucher s={s} bill={voucher} />}
+      </Modal>
+
+      {/* add a payment head for the accounts other than the Block Grant: a suggested name, or their own. Drawn last so it opens over the form. */}
+      <Modal open={headOpen} onClose={() => setHeadOpen(false)} title="Add a payment head" note="For payments from college accounts other than the Block Grant account. Each head gets its own line in the receipts and payments statement."
+        footer={<><Button variant="ghost" onClick={() => setHeadOpen(false)}>Cancel</Button><Button icon={<Plus />} disabled={!newHead.trim()} onClick={addHead}>Add head</Button></>}>
+        <div className="text-[13px] font-semibold">Pick a common head, or type your own below</div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {COLLEGE_PAYMENT_HEAD_SUGGESTIONS.filter(x => !s.paymentHeads.some(h => h.toLowerCase() === x.toLowerCase())).map(x => (
+            <button key={x} type="button" onClick={() => setNewHead(x)} className={cx('rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition', newHead === x ? 'bg-brand text-white' : 'bg-brand-tint text-brand hover:bg-[#DCD7FA]')}>{x}</button>
+          ))}
+        </div>
+        <Field label="Name of the payment head" className="mt-4">
+          <Input autoFocus value={newHead} onChange={e => setNewHead(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && newHead.trim()) addHead(); }} placeholder="For example, Travel and conveyance" />
+        </Field>
+        <div className="mt-4 text-[12.5px] font-semibold text-body">{s.paymentHeads.length} payment heads so far</div>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">{s.paymentHeads.map(h => <Pill key={h}>{h}</Pill>)}</div>
       </Modal>
     </>
   );

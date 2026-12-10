@@ -4,8 +4,8 @@ import { useSearchParams } from 'react-router-dom';
 import { ArrowDownLeft, ArrowUpRight, BookOpen, Check, Download, Search, Wallet } from 'lucide-react';
 import { useStore } from '../../lib/store';
 import type { Data, Journal, JournalKind } from '../../lib/types';
-import { accountBalance, accountCodes, accountName, ledger } from '../../lib/selectors';
-import { ACC, BANK_LABEL, FUND_LABEL } from '../../lib/seed';
+import { accountBalance, accountCodes, accountLabel, accountName, accountOf, deskOf, ledger } from '../../lib/selectors';
+import { ACC } from '../../lib/seed';
 import { downloadCsv, fmtDate, fyStart, inr, quarterOf } from '../../lib/format';
 import { Button, Card, CardTitle, Empty, Input, KeyValue, Modal, Pill, Stat, cx, type Tone } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
@@ -14,7 +14,7 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
 const GROUPS: { prefix: string; label: string }[] = [
   { prefix: '1', label: 'Bank accounts' },
-  { prefix: '3', label: 'Funds' },
+  { prefix: '3', label: 'Opening balances' },
   { prefix: '4', label: 'Income' },
   { prefix: '5', label: 'Expenses' },
 ];
@@ -26,13 +26,14 @@ const KIND_TONE: Record<JournalKind, Tone> = { Opening: 'brand', Receipt: 'leaf'
 function referenceOf(d: Data, j: Journal): string {
   switch (j.refType) {
     case 'Payment': { const b = d.bills.find(x => x.id === j.refId); return b ? `Payment ${b.billNo}` : 'Payment'; }
-    case 'Sanction': { const x = d.sanctions.find(y => y.id === j.refId); return x ? `Sanction order ${x.refNo}` : 'Government sanction'; }
+    case 'Sanction': { const x = d.sanctions.find(y => y.id === j.refId); return x ? `Block Grant · sanction order ${x.refNo}` : 'Block Grant received'; }
     case 'Collection': { const c = d.collections.find(x => x.id === j.refId); return c ? `Hostel receipt ${c.receiptNo}` : 'Hostel receipt'; }
     case 'Expense': { const e = d.expenses.find(x => x.id === j.refId); return e ? `Hostel payment ${e.expNo}` : 'Hostel payment'; }
     case 'Receipt': { const r = d.receipts.find(x => x.id === j.refId); return r ? `Receipt ${r.receiptNo}` : 'Receipt'; }
+    case 'Transfer': { const x = d.transfers.find(y => y.id === j.refId); return x ? `Transfer between accounts ${x.transferNo}` : 'Transfer between accounts'; }
     case 'BankLine': return 'Bank statement line';
     case 'Opening': return 'Balance brought forward';
-    default: return j.refType || '—';
+    default: return j.refType || 'Not linked to a record';
   }
 }
 
@@ -41,14 +42,17 @@ export function VoucherModal({ journal, onClose }: { journal: Journal | null; on
   const s = useStore();
   const debit = journal ? sum(journal.lines.map(l => l.debit)) : 0;
   const credit = journal ? sum(journal.lines.map(l => l.credit)) : 0;
+  const hostel = journal ? deskOf(s, journal.fund) === 'HOSTEL' : false;
+  // Money moved between two accounts belongs to both of them.
+  const moved = journal?.refType === 'Transfer' ? s.transfers.find(x => x.id === journal.refId) : undefined;
   return (
     <Modal open={!!journal} onClose={onClose} title={journal ? `Voucher ${journal.voucherNo}` : 'Voucher'} note="Both sides of this ledger entry." footer={<Button variant="soft" onClick={onClose}>Close</Button>}>
       {journal && (
         <div className="space-y-5">
-          <div className={cx('flex flex-wrap items-center gap-4 rounded-tile p-5', journal.fund === 'HOSTEL' ? 'bg-leaf-tint' : 'bg-brand-tint')}>
-            <div className={cx('grid h-12 w-12 flex-none place-items-center rounded-2xl text-white', journal.fund === 'HOSTEL' ? 'bg-leaf' : 'bg-brand')}><BookOpen className="h-5 w-5" /></div>
+          <div className={cx('flex flex-wrap items-center gap-4 rounded-tile p-5', hostel ? 'bg-leaf-tint' : 'bg-brand-tint')}>
+            <div className={cx('grid h-12 w-12 flex-none place-items-center rounded-2xl text-white', hostel ? 'bg-leaf' : 'bg-brand')}><BookOpen className="h-5 w-5" /></div>
             <div className="min-w-0">
-              <div className="text-[13px] font-semibold text-body">{FUND_LABEL[journal.fund]} · {BANK_LABEL[journal.fund]}</div>
+              <div className="text-[13px] font-semibold text-body">{moved ? `${accountLabel(s, moved.from)} to ${accountLabel(s, moved.to)}` : accountLabel(s, journal.fund)}</div>
               <div className="num font-display text-[26px] font-semibold leading-tight tracking-tight">{inr(debit)}</div>
             </div>
             <div className="ml-auto flex flex-col items-end gap-1.5">
@@ -125,9 +129,11 @@ export default function GeneralLedger() {
   const s = useStore();
   const [params, setParams] = useSearchParams();
   const codes = useMemo(() => accountCodes(s), [s]);
-  const wanted = params.get('account');
+  // A link such as …/ledger?account=5005 (from the trial balance) opens that ledger account.
+  // The id of a bank account (as in …/ledger?account=A-SPF) opens that account's bank ledger.
+  const asked = params.get('account');
+  const wanted = asked ? accountOf(s, asked)?.bank ?? asked : null;
   const [picked, setPicked] = useState<string>(wanted ?? ACC.COLLEGE_BANK);
-  // A link such as …/ledger?account=5005 (from the trial balance) opens that account.
   useEffect(() => { if (wanted) setPicked(wanted); }, [wanted]);
   const code = codes.includes(picked) ? picked : codes.includes(ACC.COLLEGE_BANK) ? ACC.COLLEGE_BANK : codes[0] ?? '';
 
@@ -201,7 +207,7 @@ export default function GeneralLedger() {
     return (
       <>
         <PageHeader title="General ledger" subtitle="Account-wise entries from posted vouchers." />
-        <Card><Empty icon={<BookOpen />} title="No ledger entries yet" body="Accounts appear here as soon as a sanction, payment or hostel receipt is posted." /></Card>
+        <Card><Empty icon={<BookOpen />} title="No ledger entries yet" body="Accounts appear here as soon as a receipt or a payment is posted." /></Card>
       </>
     );
   }

@@ -1,21 +1,25 @@
 // Bank reconciliation: the bank's statement against the books, line by line.
-// The Accountant imports, matches and books; the Principal sees the same screen without the actions.
+// One account at a time, chosen with the account picker (?account=<id>). The Assistant imports, matches and books
+// for every account, college and hostel; the Principal sees the same screen without the actions.
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   ArrowDownLeft, ArrowUpRight, BookOpen, Check, ClipboardCheck, Download, Eye, FileSpreadsheet, Landmark, Link2, Scale, Search, Sparkles, TriangleAlert, Unlink, Upload,
 } from 'lucide-react';
 import { useStore } from '../../lib/store';
-import type { BankLine, Fund, Journal } from '../../lib/types';
-import { bankAmount, reconciliation } from '../../lib/selectors';
-import { BANK_LABEL, FUND_LABEL } from '../../lib/seed';
+import type { BankLine, Desk, Fund, Journal } from '../../lib/types';
+import { accountLabel, accountNote, bankAmount, deskOf, reconciliation } from '../../lib/selectors';
+import { BLOCK_GRANT, MAIN_HOSTEL } from '../../lib/seed';
 import { addDays, daysBetween, downloadCsv, fmtDate, inr } from '../../lib/format';
 import { Button, Card, CardTitle, DataTable, Empty, Modal, Pill, Select, Stat, StatusPill, Tabs, cx, report, toast, type Column } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
+import { AccountPicker } from '../../components/AccountPicker';
 import { VoucherModal } from './GeneralLedger';
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-const FUNDS: Fund[] = ['COLLEGE', 'HOSTEL'];
+/** Both desks that open this page work with the accounts of both offices here. */
+const DESKS: Desk[] = ['COLLEGE', 'HOSTEL'];
+const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'account';
 type View = 'reconcile' | 'statement';
 type LineFilter = 'all' | 'matched' | 'unmatched' | 'duplicates';
 
@@ -60,8 +64,15 @@ export default function BankReconciliation() {
   const canEdit = s.role === 'ACCOUNTANT';
   const [params, setParams] = useSearchParams();
   const view: View = params.get('tab') === 'statement' ? 'statement' : 'reconcile';
-  const setView = (v: View) => setParams(v === 'statement' ? { tab: 'statement' } : {}, { replace: true });
-  const [fund, setFund] = useState<Fund>('COLLEGE');
+  const patchParams = (change: (p: URLSearchParams) => void) => { const next = new URLSearchParams(params); change(next); setParams(next, { replace: true }); };
+  const setView = (v: View) => patchParams(p => { if (v === 'statement') p.set('tab', 'statement'); else p.delete('tab'); });
+  // The account being reconciled: the one named in ?account=<id>, or the Block Grant account.
+  const raw = params.get('account');
+  const wanted = raw === 'hostel' ? MAIN_HOSTEL : raw === 'college' ? BLOCK_GRANT : raw;
+  const fund: Fund = s.accounts.find(a => a.id === wanted)?.id ?? s.accounts.find(a => a.id === BLOCK_GRANT)?.id ?? s.accounts[0]?.id ?? BLOCK_GRANT;
+  const name = accountLabel(s, fund);
+  const note = accountNote(s, fund);
+  const hostel = deskOf(s, fund) === 'HOSTEL';
   const [voucher, setVoucher] = useState<Journal | null>(null);
   const [pickFor, setPickFor] = useState<BankLine | null>(null);
   const [pickQ, setPickQ] = useState('');
@@ -81,17 +92,26 @@ export default function BankReconciliation() {
     return new Set([...seen.entries()].filter(([, n]) => n > 1).map(([k]) => k));
   }, [lines]);
   const isDuplicate = (l: BankLine) => duplicates.has(dupKey(l));
-  const openByFund = useMemo(() => Object.fromEntries(FUNDS.map(f => [f, s.bankLines.filter(l => l.fund === f && !l.matchedJournalId).length])) as Record<Fund, number>, [s.bankLines]);
+  /** Other accounts that still have statement lines to match, so they are one click away. */
+  const waitingElsewhere = useMemo(() => s.accounts
+    .map(a => ({ id: a.id, name: a.name, open: s.bankLines.filter(l => l.fund === a.id && !l.matchedJournalId).length }))
+    .filter(a => a.open > 0 && a.id !== fund), [s.accounts, s.bankLines, fund]);
+  /** What a book entry moved on this account's bank balance (a transfer is money in for one account and money out for the other). */
+  const moved = (j: Journal) => bankAmount(s, j, fund);
+  const setFund = (id: Fund) => {
+    patchParams(p => { if (id === BLOCK_GRANT) p.delete('account'); else p.set('account', id); });
+    setShowAllLines(false); setShowAllBook(false); setFilter('all'); setQ('');
+  };
 
   /** Unmatched book entries of the same amount, nearest date first. */
   const suggestionsFor = (line: BankLine) => rec.unmatchedBookJournals
-    .filter(j => bankAmount(j) === line.amount)
+    .filter(j => moved(j) === line.amount)
     .sort((a, b) => Math.abs(daysBetween(a.date, line.date)) - Math.abs(daysBetween(b.date, line.date)));
   const bookableAs = (line: BankLine): 'interest' | 'charges' | null =>
     line.amount > 0 && INTEREST.test(line.description) ? 'interest' : line.amount < 0 && CHARGES.test(line.description) ? 'charges' : null;
 
   // ───────── reconciliation statement ─────────
-  const bookOnly = rec.unmatchedBookJournals.map(bankAmount);
+  const bookOnly = rec.unmatchedBookJournals.map(moved);
   const bookReceipts = sum(bookOnly.filter(n => n > 0));
   const bookPayments = -sum(bookOnly.filter(n => n < 0));
   const bankCredits = sum(unmatchedLines.filter(l => l.amount > 0).map(l => l.amount));
@@ -100,7 +120,7 @@ export default function BankReconciliation() {
   const unexplained = worked - rec.bookBalance;
   const openItems = rec.unmatchedBank + rec.unmatchedBook;
 
-  // ───────── actions (Accountant only) ─────────
+  // ───────── actions (Assistant only) ─────────
   const match = (line: BankLine, j: Journal) => report(useStore.getState().matchBankLine(line.id, j.id), `Statement line matched to voucher ${j.voucherNo}`);
   const book = (line: BankLine) => report(useStore.getState().postBankLine(line.id), line.amount > 0 ? 'Booked as bank interest and matched' : 'Booked as bank charges and matched');
   const unmatch = (line: BankLine) => report(useStore.getState().unmatchBankLine(line.id), 'Match removed. The line is back in the list to reconcile');
@@ -126,7 +146,7 @@ export default function BankReconciliation() {
     const res = useStore.getState().importBankLines(fund, good);
     const added = useStore.getState().bankLines.length - before;
     const skipped = good.length - added;
-    const parts = [`${added} statement ${added === 1 ? 'line' : 'lines'} added to the ${FUND_LABEL[fund].toLowerCase()}`];
+    const parts = [`${name}: ${added} statement ${added === 1 ? 'line' : 'lines'} added`];
     if (skipped > 0) parts.push(`${skipped} already imported`);
     if (bad > 0) parts.push(`${bad} ${bad === 1 ? 'row' : 'rows'} could not be read`);
     if (report(res, parts.join(' · '))) { setView('reconcile'); setShowAllLines(false); }
@@ -134,15 +154,15 @@ export default function BankReconciliation() {
 
   const downloadSample = () => {
     const cleared = rec.unmatchedBookJournals.slice(0, 3).map(j => {
-      const n = bankAmount(j);
+      const n = moved(j);
       const date = addDays(j.date, 1) <= s.today ? addDays(j.date, 1) : j.date;
       return [date, `${n > 0 ? 'CR' : 'DR'} ${j.narration.slice(0, 46).toUpperCase()}`, n];
     });
-    downloadCsv(`sample-statement-${fund.toLowerCase()}.csv`, [
+    downloadCsv(`sample-statement-${slug(name)}.csv`, [
       ['date', 'description', 'amount'],
       ...cleared,
-      [s.today, 'CR SB INTEREST FOR THE QUARTER', fund === 'HOSTEL' ? 1860 : 4260],
-      [s.today, 'DR CHEQUE BOOK ISSUE CHARGES', fund === 'HOSTEL' ? -177 : -354],
+      [s.today, 'CR SB INTEREST FOR THE QUARTER', hostel ? 1860 : 4260],
+      [s.today, 'DR CHEQUE BOOK ISSUE CHARGES', hostel ? -177 : -354],
     ]);
   };
 
@@ -187,8 +207,8 @@ export default function BankReconciliation() {
   ];
 
   const exportStatement = () => {
-    downloadCsv(`bank-statement-${fund.toLowerCase()}-${s.today}.csv`, [
-      [`${FUND_LABEL[fund]} · ${BANK_LABEL[fund]}`, `As on ${fmtDate(s.today)}`],
+    downloadCsv(`bank-statement-${slug(name)}-${s.today}.csv`, [
+      ['Bank statement', name, `As on ${fmtDate(s.today)}`],
       [],
       ['Date', 'Description', 'Credit', 'Debit', 'Status', 'Matched voucher', 'Remark'],
       ...statementRows.map(l => [
@@ -203,17 +223,18 @@ export default function BankReconciliation() {
     if (!pickFor) return [];
     const needle = pickQ.trim().toLowerCase();
     return rec.unmatchedBookJournals
-      .filter(j => !needle || `${j.voucherNo} ${j.narration} ${fmtDate(j.date)} ${Math.abs(bankAmount(j))}`.toLowerCase().includes(needle))
+      .filter(j => !needle || `${j.voucherNo} ${j.narration} ${fmtDate(j.date)} ${Math.abs(moved(j))}`.toLowerCase().includes(needle))
       .sort((a, b) => {
-        const sa = bankAmount(a) === pickFor.amount ? 0 : 1, sb = bankAmount(b) === pickFor.amount ? 0 : 1;
+        const sa = moved(a) === pickFor.amount ? 0 : 1, sb = moved(b) === pickFor.amount ? 0 : 1;
         return sa - sb || Math.abs(daysBetween(a.date, pickFor.date)) - Math.abs(daysBetween(b.date, pickFor.date));
       });
-  }, [pickFor, pickQ, rec]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickFor, pickQ, rec, fund]);
 
   const visibleLines = showAllLines ? unmatchedLines : unmatchedLines.slice(0, 5);
   const visibleBook = showAllBook ? rec.unmatchedBookJournals : rec.unmatchedBookJournals.slice(0, 5);
   const uploadButton = <Button icon={<Upload />} onClick={() => fileRef.current?.click()}>Upload statement (CSV)</Button>;
-  const solid = fund === 'HOSTEL' ? 'bg-leaf' : 'bg-brand';
+  const solid = hostel ? 'bg-leaf' : 'bg-brand';
 
   const statementLine = (label: string, amount: number, sign: 'add' | 'less' | 'none') => (
     <div className="flex items-baseline gap-3 py-2">
@@ -225,7 +246,7 @@ export default function BankReconciliation() {
 
   return (
     <>
-      <PageHeader title="Bank reconciliation" subtitle={canEdit ? 'Match the bank statement with the books.' : 'The bank statement against the books. The Accountant does the matching.'}>
+      <PageHeader title="Bank reconciliation" subtitle={canEdit ? 'Match the bank statement of each account with the books.' : 'The bank statement against the books. The Assistant does the matching.'}>
         {canEdit ? (
           <>
             <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={onFile} />
@@ -238,25 +259,31 @@ export default function BankReconciliation() {
       </PageHeader>
 
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        <div className="inline-flex flex-wrap gap-0.5 rounded-full bg-white p-1.5" role="tablist" aria-label="Bank account">
-          {FUNDS.map(f => (
-            <button key={f} type="button" role="tab" aria-selected={fund === f} onClick={() => { setFund(f); setShowAllLines(false); setShowAllBook(false); }}
-              className={cx('flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition', fund === f ? `${f === 'HOSTEL' ? 'bg-leaf' : 'bg-brand'} text-white` : 'text-body hover:bg-ground')}>
-              <span className={cx('h-2 w-2 rounded-full', fund === f ? 'bg-white' : f === 'HOSTEL' ? 'bg-leaf' : 'bg-brand')} />
-              {FUND_LABEL[f]}
-              {openByFund[f] > 0 && <span className={cx('rounded-full px-1.5 text-[11.5px] font-bold', fund === f ? 'bg-white/25 text-white' : 'bg-amber-tint text-amber-deep')}>{openByFund[f]}</span>}
-            </button>
-          ))}
+        <div className="flex items-center gap-2.5 rounded-full bg-white py-1.5 pl-4 pr-1.5 text-[13px] font-semibold text-body">
+          Account
+          <AccountPicker className="!w-auto min-w-[280px] !rounded-full !py-2 text-sm" value={fund} onChange={setFund} desks={DESKS} />
         </div>
-        <span className="text-[13.5px] text-body">{BANK_LABEL[fund]}</span>
+        {note && <span className="min-w-0 text-[13.5px] text-body">{note}</span>}
         <div className="ml-auto">
           <Tabs<View> value={view} onChange={setView} tabs={[{ id: 'reconcile', label: 'To reconcile', count: openItems }, { id: 'statement', label: 'Statement' }]} />
         </div>
       </div>
 
+      {waitingElsewhere.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-[13px] text-body">
+          <span className="font-semibold">Statement lines also waiting in</span>
+          {waitingElsewhere.slice(0, 6).map(a => (
+            <button key={a.id} type="button" onClick={() => setFund(a.id)} className="flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 font-semibold text-ink transition hover:bg-brand-tint hover:text-brand">
+              {a.name}<span className="rounded-full bg-amber-tint px-1.5 text-[11.5px] font-bold text-amber-deep">{a.open}</span>
+            </button>
+          ))}
+          {waitingElsewhere.length > 6 && <span>and {waitingElsewhere.length - 6} more</span>}
+        </div>
+      )}
+
       <div className="five-up">
         <Stat tone="sky" label="Bank statement balance" value={inr(rec.bankBalance)} sub={`${lines.length} statement lines imported`} icon={<Landmark />} />
-        <Stat tone={fund === 'HOSTEL' ? 'leaf' : 'brand'} label="Book balance" value={inr(rec.bookBalance)} sub="From the ledger" icon={<BookOpen />} />
+        <Stat tone={hostel ? 'leaf' : 'brand'} label="Book balance" value={inr(rec.bookBalance)} sub="From the ledger" icon={<BookOpen />} />
         <Stat tone="leaf" label="Matched" value={rec.matched} sub={`of ${lines.length} statement lines`} icon={<Link2 />} />
         <Stat tone="amber" label="Unmatched" value={openItems} sub={`${rec.unmatchedBank} on the statement · ${rec.unmatchedBook} in the books`} icon={<ClipboardCheck />} />
         <div className="grid sm:col-span-2 min-[1380px]:col-span-1">
@@ -271,7 +298,7 @@ export default function BankReconciliation() {
               {unmatchedLines.length > 0 && <Pill tone="amber">{unmatchedLines.length} to clear</Pill>}
             </CardTitle>
             {lines.length === 0 ? (
-              <Empty icon={<FileSpreadsheet />} title="No statement imported yet" body={canEdit ? 'Upload the bank statement as a CSV file to start reconciling this account.' : 'The Accountant has not imported a statement for this account yet.'}>
+              <Empty icon={<FileSpreadsheet />} title="No statement imported yet" body={canEdit ? 'Upload the bank statement as a CSV file to start reconciling this account.' : 'The Assistant has not imported a statement for this account yet.'}>
                 {canEdit && uploadButton}
               </Empty>
             ) : unmatchedLines.length === 0 ? (
@@ -313,7 +340,7 @@ export default function BankReconciliation() {
                               {canEdit && <Button size="sm" variant="success" icon={<Link2 />} onClick={() => match(line, j)}>Match</Button>}
                             </div>
                           ))}
-                          {suggestions.length > 3 && <div className="px-1 pt-1 text-xs text-mute">{suggestions.length - 3} more with the same amount{canEdit ? ' — use Match to… to see them all.' : '.'}</div>}
+                          {suggestions.length > 3 && <div className="px-1 pt-1 text-xs text-mute">{suggestions.length - 3} more with the same amount.{canEdit ? ' Use Match to… to see them all.' : ''}</div>}
                         </div>
                       ) : (
                         <div className="mt-3 flex flex-wrap items-center gap-3 rounded-2xl bg-white px-4 py-3">
@@ -347,10 +374,10 @@ export default function BankReconciliation() {
 
           <div className="col-span-12 space-y-4 xl:col-span-5">
             <Card>
-              <CardTitle title="Reconciliation statement" note={`${FUND_LABEL[fund]} as on ${fmtDate(s.today)}`}>
+              <CardTitle title="Reconciliation statement" note={`${name} as on ${fmtDate(s.today)}`}>
                 <Pill tone={openItems === 0 ? 'leaf' : 'amber'}>{openItems === 0 ? 'Reconciled' : `${openItems} open`}</Pill>
               </CardTitle>
-              <div className={cx('flex items-center gap-3 rounded-2xl px-4 py-3', fund === 'HOSTEL' ? 'bg-leaf-tint' : 'bg-brand-tint')}>
+              <div className={cx('flex items-center gap-3 rounded-2xl px-4 py-3', hostel ? 'bg-leaf-tint' : 'bg-brand-tint')}>
                 <span className="min-w-0 flex-1 text-[14px] font-semibold">Balance as per bank statement</span>
                 <span className="num whitespace-nowrap font-display text-[17px] font-semibold">{inr(rec.bankBalance)}</span>
               </div>
@@ -390,7 +417,7 @@ export default function BankReconciliation() {
                         <span className="flex flex-wrap items-center gap-2"><span className="num text-[14px] font-semibold text-brand">{j.voucherNo}</span><span className="text-[13px] text-body">{fmtDate(j.date)}</span></span>
                         <span className="mt-0.5 block truncate text-[13px] text-body">{j.narration}</span>
                       </span>
-                      <Amount n={bankAmount(j)} className="text-[14px] font-semibold" />
+                      <Amount n={moved(j)} className="text-[14px] font-semibold" />
                     </button>
                   ))}
                   {rec.unmatchedBook > 5 && (
@@ -406,7 +433,7 @@ export default function BankReconciliation() {
         </div>
       ) : (
         <Card className="mt-4">
-          <CardTitle title="Statement" note={`All lines imported for the ${FUND_LABEL[fund].toLowerCase()}, newest first.`}>
+          <CardTitle title="Statement" note={`${name} · all lines imported, newest first.`}>
             <Button variant="soft" size="sm" icon={<Download />} disabled={statementRows.length === 0} onClick={exportStatement}>Export CSV</Button>
           </CardTitle>
           <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -428,7 +455,7 @@ export default function BankReconciliation() {
             rowKey={l => l.id}
             pageSize={10}
             empty={lines.length === 0
-              ? <Empty icon={<FileSpreadsheet />} title="No statement imported yet" body={canEdit ? 'Upload the bank statement as a CSV file with date, description and amount.' : 'The Accountant has not imported a statement for this account yet.'}>{canEdit && uploadButton}</Empty>
+              ? <Empty icon={<FileSpreadsheet />} title="No statement imported yet" body={canEdit ? 'Upload the bank statement as a CSV file with date, description and amount.' : 'The Assistant has not imported a statement for this account yet.'}>{canEdit && uploadButton}</Empty>
               : <Empty icon={<Search />} title="No statement line matches" body="Clear the search or choose another filter to see more lines." />}
           />
           <div className="mt-3 flex items-start gap-3 rounded-2xl bg-amber-tint px-4 py-3 text-[13.5px] text-body">
@@ -456,7 +483,7 @@ export default function BankReconciliation() {
             ) : (
               <div className="space-y-1.5">
                 {pickList.map(j => {
-                  const same = bankAmount(j) === pickFor.amount;
+                  const same = moved(j) === pickFor.amount;
                   return (
                     <div key={j.id} className={cx('flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3', same ? 'bg-leaf-tint' : 'bg-ground')}>
                       <div className="min-w-0 flex-1">
@@ -466,7 +493,7 @@ export default function BankReconciliation() {
                         </div>
                         <div className="mt-0.5 truncate text-[13px] text-body">{j.narration}</div>
                       </div>
-                      <Amount n={bankAmount(j)} className="text-[14.5px] font-semibold" />
+                      <Amount n={moved(j)} className="text-[14.5px] font-semibold" />
                       {same
                         ? <Button size="sm" variant="success" icon={<Link2 />} onClick={() => { if (match(pickFor, j)) setPickFor(null); }}>Match</Button>
                         : <Pill tone="neutral">Amount differs</Pill>}

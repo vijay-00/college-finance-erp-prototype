@@ -26,7 +26,7 @@ function destination(link: string): string {
   if (!page) return 'Open dashboard';
   if (page === 'approvals') return tab === 'hostel' ? 'Open hostel approvals' : tab ? `Open ${tab} for approval` : 'Open approval centre';
   const names: Record<string, string> = {
-    sanctions: 'government sanction', budget: 'budget', budgets: 'budget management', bills: 'bills', payments: 'payments', purchases: 'purchases', tenders: 'tenders',
+    sanctions: 'Block Grant receipts', receipts: 'receipts', accounts: 'accounts', 'receipts-payments': 'receipts and payments', budget: 'budget', budgets: 'budget management', bills: 'payments', payments: 'payments', purchases: 'purchases', tenders: 'tenders',
     ledger: 'general ledger', history: 'approval history', expenses: 'hostel expenses', collections: 'hostel collections', students: 'student management', bank: 'bank reconciliation',
     hostel: 'hostel management', documents: 'documents', reports: 'reports',
   };

@@ -1,18 +1,20 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { BadgeCheck, CornerUpLeft, Hourglass, Send, ShoppingCart, TriangleAlert } from 'lucide-react';
 import { useStore, type Decision } from '../../lib/store';
-import { headName, headRow, lastEventAt, purchaseQuote, purchaseTotal, vendorName } from '../../lib/selectors';
+import { headRow, lastEventAt, purchaseQuote, purchaseTotal, vendorName } from '../../lib/selectors';
 import { daysBetween, fmtDate, inr } from '../../lib/format';
-import { ROLE_LABEL, ROLE_PERSON, type Purchase } from '../../lib/types';
+import { ROLE_LABEL, ROLE_PERSON, type BudgetHead, type Purchase } from '../../lib/types';
 import { Button, Card, CardTitle, DataTable, DecisionPanel, Empty, KeyValue, Modal, Pill, SectionTitle, Stat, StatusPill, Timeline, cx, report, type Column } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+/** A Block Grant budget head as the government prints it: code, then name. */
+const headLabel = (d: { heads: BudgetHead[] }, id: string) => { const h = d.heads.find(x => x.id === id); return h ? `${h.code} · ${h.name}` : '—'; };
 const waitingLabel = (days: number) => (days <= 0 ? 'Came in today' : days === 1 ? 'Waiting 1 day' : `Waiting ${days} days`);
 const TH = 'whitespace-nowrap bg-ground px-3.5 py-2.5 text-[11.5px] font-bold uppercase tracking-wider text-mute first:rounded-l-xl last:rounded-r-xl';
 const DONE: Record<Decision, string> = {
   approve: 'Purchase request verified and sent to the Principal',
-  return: 'Purchase request returned to the Accountant',
+  return: 'Purchase request returned to the Assistant',
   reject: 'Purchase request rejected',
 };
 
@@ -54,7 +56,7 @@ function PurchaseBody({ purchase: p, onDone }: { purchase: Purchase; onDone: () 
           <KeyValue items={[
             ['Requisition number', <span className="num">{p.reqNo}</span>],
             ['Requisition date', fmtDate(p.date)],
-            ['Budget head', `${row.code} · ${row.name}`],
+            ['Block Grant budget head', `${row.code} · ${row.name}`],
             ['Raised by', `${ROLE_PERSON[raisedBy]} · ${ROLE_LABEL[raisedBy]}`],
             ...(p.poNo ? [['Purchase order', <span className="num">{p.poNo}</span>] as [string, ReactNode]] : []),
             ...(p.grnDate ? [['Goods received', fmtDate(p.grnDate)] as [string, ReactNode]] : []),
@@ -66,7 +68,7 @@ function PurchaseBody({ purchase: p, onDone }: { purchase: Purchase; onDone: () 
         </div>
         <div className="col-span-12 space-y-3 md:col-span-5">
           <div className={cx('rounded-tile p-4', pending && after < 0 ? 'bg-rose-tint' : 'bg-sky-tint')}>
-            <div className="mb-1 font-display text-[16px] font-semibold">Budget for {row.name}</div>
+            <div className="mb-1 font-display text-[16px] font-semibold">Budget for {row.code} · {row.name}</div>
             <BudgetLine label="Allocated" value={inr(row.allocated)} />
             <BudgetLine label="Paid" value={inr(row.paid)} />
             <BudgetLine label="Committed to payments" value={inr(row.committed)} />
@@ -78,7 +80,7 @@ function PurchaseBody({ purchase: p, onDone }: { purchase: Purchase; onDone: () 
           {pending && after < 0 && (
             <div className="flex items-start gap-3 rounded-2xl bg-rose-tint px-4 py-3 text-[13.5px] text-rose-deep">
               <TriangleAlert className="mt-0.5 h-4 w-4 flex-none" />
-              <span>The head is short by {inr(-after)}. The request cannot be forwarded; return it to the Accountant.</span>
+              <span>The head is short by {inr(-after)}. The request cannot be forwarded; return it to the Assistant.</span>
             </div>
           )}
         </div>
@@ -195,7 +197,7 @@ export default function PurchaseVerification() {
   const columns: Column<Purchase>[] = [
     { key: 'no', header: 'Requisition', render: p => <span className="num font-semibold">{p.reqNo}</span>, sort: p => p.reqNo },
     { key: 'title', header: 'Title', render: p => <span className="font-medium">{p.title}</span>, sort: p => p.title },
-    { key: 'head', header: 'Budget head', render: p => <span className="text-body">{headName(s, p.headId)}</span>, sort: p => headName(s, p.headId) },
+    { key: 'head', header: 'Budget head', render: p => <span className="text-body">{headLabel(s, p.headId)}</span>, sort: p => headLabel(s, p.headId) },
     { key: 'vendor', header: 'Recommended vendor', render: p => <span className="text-body">{vendorName(s, p.selectedVendorId)}</span>, sort: p => vendorName(s, p.selectedVendorId) },
     { key: 'date', header: 'Date', render: p => fmtDate(p.date), sort: p => p.date },
     { key: 'value', header: 'Value', align: 'right', render: p => <span className="font-semibold">{inr(purchaseQuote(p))}</span>, sort: p => purchaseQuote(p) },
@@ -216,7 +218,7 @@ export default function PurchaseVerification() {
       <SectionTitle title="Waiting for you" note={m.queue.length ? 'Oldest first' : undefined} />
       {m.queue.length === 0 ? (
         <Card>
-          <Empty icon={<ShoppingCart />} title="No purchase requests to verify" body="When the Accountant submits a requisition with its quotations, it appears here." />
+          <Empty icon={<ShoppingCart />} title="No purchase requests to verify" body="When the Assistant submits a requisition with its quotations, it appears here." />
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -233,7 +235,7 @@ export default function PurchaseVerification() {
                 <div className="mt-2.5 truncate font-display text-[18px] font-semibold tracking-tight">{p.title}</div>
                 <div className="mt-0.5 line-clamp-2 min-h-[40px] text-[13.5px] leading-5 text-body">{p.justification}</div>
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                  <Pill tone="brand">{row.name}</Pill>
+                  <Pill tone="brand">{row.code} · {row.name}</Pill>
                   <Pill>{p.items.length} {p.items.length === 1 ? 'item' : 'items'}</Pill>
                   <Pill>{p.quotations.length} quotations</Pill>
                   <Pill tone={quote <= row.available ? 'leaf' : 'rose'}>{quote <= row.available ? 'Budget available' : 'Budget short'}</Pill>
@@ -257,7 +259,7 @@ export default function PurchaseVerification() {
           rows={m.others}
           columns={columns}
           rowKey={p => p.id}
-          search={p => `${p.reqNo} ${p.title} ${headName(s, p.headId)} ${vendorName(s, p.selectedVendorId)} ${p.status}`}
+          search={p => `${p.reqNo} ${p.title} ${headLabel(s, p.headId)} ${vendorName(s, p.selectedVendorId)} ${p.status}`}
           placeholder="Search requisition, head or vendor"
           onRowClick={p => setOpenId(p.id)}
           empty={<Empty title="No other purchases" body="Requisitions you have already handled, and those further along, are listed here." />}

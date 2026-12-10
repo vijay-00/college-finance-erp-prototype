@@ -1,10 +1,11 @@
-// Tender management. The Accountant drafts and publishes a tender, records the bids, prepares the
+// Tender management. The Assistant drafts and publishes a tender, records the bids, prepares the
 // comparative statement and sends it with a recommendation to the Superintendent and then the Principal.
 import { useMemo, useState } from 'react';
 import { Award, Check, CornerUpLeft, Download, FilePen, Gavel, Hourglass, Info, Megaphone, Pencil, Plus, Send, X } from 'lucide-react';
 import { useStore, type TenderInput } from '../../lib/store';
-import { ROLE_LABEL, type Bid, type Tender } from '../../lib/types';
-import { headName, headRow, lowestBid, vendorName } from '../../lib/selectors';
+import { ROLE_LABEL, type Bid, type BudgetHead, type Tender } from '../../lib/types';
+import { HEAD_GROUPS } from '../../lib/seed';
+import { headRow, lowestBid, vendorName } from '../../lib/selectors';
 import { addDays, daysBetween, downloadCsv, fmtDate, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
 import { Button, Card, DataTable, Empty, Field, Input, KeyValue, Modal, MoneyInput, Pill, Select, Stat, StatusPill, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
@@ -13,6 +14,8 @@ const STAGES = ['Draft', 'Published', 'Bids and evaluation', 'Superintendent rev
 const blank = (today: string): TenderInput => ({ title: '', description: '', headId: '', estimate: 0, deadline: addDays(today, 21), eligibility: '' });
 const blankBid = (): Bid => ({ vendorId: '', amount: 0, technicalScore: 0, qualified: true });
 const openForBids = (t: Tender) => t.status === 'Published' || t.status === 'Under Evaluation' || t.status === 'Returned';
+/** A Block Grant budget head as the government prints it: code, then name. */
+const headLabel = (d: { heads: BudgetHead[] }, id: string) => { const h = d.heads.find(x => x.id === id); return h ? `${h.code} · ${h.name}` : '—'; };
 const lastSetback = (t: Tender) => [...t.history].reverse().find(h => /Returned|Rejected/.test(h.action));
 
 /** Where the tender stands on the six-stage path, and whether it was sent back or turned down there. */
@@ -117,8 +120,8 @@ export default function Tenders() {
     if (report(s.sendTenderForReview(t.id, recommend), `${t.refNo} sent to the Superintendent for review`)) setDetailId(null);
   };
   const exportCsv = () => downloadCsv(`tenders-${s.fy}.csv`, [
-    ['Reference', 'Title', 'Budget head', 'Estimate', 'Published', 'Deadline', 'Bids', 'Status', 'Awarded to', 'Work order'],
-    ...rows.map(t => [t.refNo, t.title, headName(s, t.headId), t.estimate, t.published, t.deadline, t.bids.length, t.status, t.awardedVendorId ? vendorName(s, t.awardedVendorId) : '', t.poNo ?? '']),
+    ['Reference', 'Title', 'Block Grant budget head', 'Estimate', 'Published', 'Deadline', 'Bids', 'Status', 'Awarded to', 'Work order'],
+    ...rows.map(t => [t.refNo, t.title, headLabel(s, t.headId), t.estimate, t.published, t.deadline, t.bids.length, t.status, t.awardedVendorId ? vendorName(s, t.awardedVendorId) : '', t.poNo ?? '']),
   ]);
   const exportStatement = (t: Tender) => {
     const ranked = [...t.bids].filter(b => b.qualified).sort((a, b) => a.amount - b.amount);
@@ -134,7 +137,7 @@ export default function Tenders() {
   const columns: Column<Tender>[] = [
     { key: 'ref', header: 'Ref. no.', sort: t => t.refNo, render: t => <span className="whitespace-nowrap font-semibold">{t.refNo}</span> },
     { key: 'title', header: 'Title', sort: t => t.title, render: t => <span className="block max-w-[280px] truncate">{t.title}</span> },
-    { key: 'head', header: 'Head', sort: t => headName(s, t.headId), render: t => <span className="whitespace-nowrap text-body">{headName(s, t.headId)}</span> },
+    { key: 'head', header: 'Budget head', sort: t => headLabel(s, t.headId), render: t => <span className="block max-w-[230px] truncate text-body" title={headLabel(s, t.headId)}>{headLabel(s, t.headId)}</span> },
     { key: 'est', header: 'Estimate', align: 'right', sort: t => t.estimate, render: t => <span className="font-semibold">{inr(t.estimate)}</span> },
     {
       key: 'deadline', header: 'Deadline', sort: t => t.deadline, render: t => {
@@ -171,7 +174,7 @@ export default function Tenders() {
           columns={columns}
           rowKey={t => t.id}
           pageSize={10}
-          search={t => `${t.refNo} ${t.title} ${headName(s, t.headId)} ${t.status}`}
+          search={t => `${t.refNo} ${t.title} ${headLabel(s, t.headId)} ${t.status}`}
           placeholder="Search tender or head"
           onRowClick={openDetail}
           toolbar={rows.length > 0 ? <Button size="sm" variant="soft" icon={<Download />} onClick={exportCsv}>Export</Button> : undefined}
@@ -204,10 +207,14 @@ export default function Tenders() {
           <Field label="Description" className="sm:col-span-2">
             <Textarea value={form.description} onChange={e => set('description', e.target.value)} placeholder="Scope of the work or supply" />
           </Field>
-          <Field label="Budget head" className="sm:col-span-2">
+          <Field label="Block Grant budget head" className="sm:col-span-2" hint="Tendered works are paid from the Block Grant, so each tender sits on one of its budget heads.">
             <Select value={form.headId} onChange={e => set('headId', e.target.value)}>
               <option value="">Choose a head</option>
-              {s.heads.map(h => { const r = headRow(s, h.id); return <option key={h.id} value={h.id}>{h.code} · {h.name} · {r.allocated > 0 ? `${inrShort(r.available)} available` : 'no approved budget'}</option>; })}
+              {HEAD_GROUPS.map(g => (
+                <optgroup key={g} label={g}>
+                  {s.heads.filter(h => h.group === g).map(h => { const r = headRow(s, h.id); return <option key={h.id} value={h.id}>{h.code} · {h.name} · {r.allocated > 0 ? `${inrShort(r.available)} available` : 'no approved budget'}</option>; })}
+                </optgroup>
+              ))}
             </Select>
           </Field>
           <Field label="Estimated amount">
@@ -228,7 +235,7 @@ export default function Tenders() {
         open={!!detail}
         onClose={() => setDetailId(null)}
         title={detail?.title ?? ''}
-        note={detail ? `${detail.refNo} · ${headName(s, detail.headId)}` : undefined}
+        note={detail ? `${detail.refNo} · Block Grant budget head ${headLabel(s, detail.headId)}` : undefined}
         footer={detail?.status === 'Draft' ? (
           <>
             <Button variant="soft" icon={<Pencil />} onClick={() => openEdit(detail)}>Edit</Button>

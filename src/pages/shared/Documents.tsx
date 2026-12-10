@@ -252,7 +252,7 @@ export default function Documents() {
           </Field>
           <div className="flex items-start gap-3 rounded-2xl bg-ground px-4 py-3 text-[13.5px] text-body">
             <Info className="mt-0.5 h-4 w-4 flex-none text-body" />
-            <span>{role === 'WARDEN' ? 'The Warden and the Principal will be able to see this document.' : 'The Accountant, the Superintendent and the Principal will be able to see this document.'} Only its details are kept in this demo.</span>
+            <span>{role === 'WARDEN' ? 'The Warden and the Principal will be able to see this document.' : 'The Assistant, the Superintendent and the Principal will be able to see this document.'} Only its details are kept in this demo.</span>
           </div>
         </div>
       </Modal>

@@ -3,15 +3,18 @@ import { useNavigate } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ArrowRight, CircleCheck, CornerUpLeft, Eye, HandCoins, Hourglass, Paperclip, PiggyBank, ReceiptIndianRupee, TrendingDown, Users, Wallet, X } from 'lucide-react';
 import { useStore } from '../../lib/store';
-import { fundSummary, hostelByCategory, monthlyFlow, receiptHeadName, receiptsPaymentsAccount, studentPaid } from '../../lib/selectors';
-import { BANK_LABEL, HOSTEL_FEES_HEAD } from '../../lib/seed';
+import { accountLabel, accountRows, hostelByCategory, receiptHeadName, receiptsPaymentsAccount, studentPaid, type RpLine } from '../../lib/selectors';
+import { accountsFlow, accountsTotal } from '../../lib/details';
+import { HOSTEL_FEES_HEAD } from '../../lib/seed';
 import { fmtDate, inr, inrShort, pct } from '../../lib/format';
 import { ROLE_PERSON, type ExpenseStatus, type HostelExpense, type Student } from '../../lib/types';
 import { PageHeader } from '../../layout/PageHeader';
+import { HostelAccountsCard } from '../../components/FundsWidget';
 import { Button, Card, CardTitle, DataTable, Empty, HEX, KeyValue, Modal, Pill, Select, Stat, StatusPill, Tabs, Timeline, type Column } from '../../ui';
 
-// The Principal's read-only view of the hostel account. A hostel payment is kept as a HostelExpense underneath
-// (s.expenses), and its payment head is the `category` field.
+// The Principal's read-only view of the hostel accounts: the figures are all hostel accounts together, and the
+// "Hostel accounts" card shows each one. A hostel payment is kept as a HostelExpense underneath (s.expenses);
+// its payment head is the `category` field and the account it is paid from is the `fund` field.
 type View = 'expenses' | 'students';
 type StudentRow = Student & { paid: number; receipts: number; last: string };
 const STATUSES: ExpenseStatus[] = ['Pending Principal Approval', 'Approved', 'Returned', 'Rejected'];
@@ -43,8 +46,10 @@ export default function HostelOverview() {
   const [expenseId, setExpenseId] = useState<string | null>(null);
   const [studentId, setStudentId] = useState<string | null>(null);
 
-  const f = useMemo(() => fundSummary(s, 'HOSTEL'), [s]);
-  const flow = useMemo(() => monthlyFlow(s, 'HOSTEL', s.today), [s]);
+  const accounts = useMemo(() => accountRows(s, 'HOSTEL'), [s]);
+  const many = accounts.length > 1;
+  const f = useMemo(() => accountsTotal(accounts), [accounts]);
+  const flow = useMemo(() => accountsFlow(s, accounts.map(a => a.account.id)), [s, accounts]);
   const byCategory = useMemo(() => hostelByCategory(s), [s]);
   const categoryTotal = byCategory.reduce((a, c) => a + c.amount, 0);
   const categoryMax = byCategory[0]?.amount ?? 0;
@@ -53,12 +58,19 @@ export default function HostelOverview() {
   // Receipts by head, straight from the ledger, so they add up to the Receipts figure
   // and a receipt under a head the Warden added is never left out.
   const receiptLines = useMemo(() => {
-    const rp = receiptsPaymentsAccount(s, 'HOSTEL');
-    const lines = rp.receipts
-      .map(r => ({ ...r, label: s.receiptHeads.find(h => h.fund === 'HOSTEL' && h.account === r.account)?.name ?? r.label }))
+    // the same head in two hostel accounts is one line
+    const byHead = new Map<string, RpLine>();
+    for (const a of accounts) {
+      for (const r of receiptsPaymentsAccount(s, a.account.id).receipts) {
+        const line = byHead.get(r.account) ?? { ...r, amount: 0, count: 0 };
+        line.amount += r.amount; line.count += r.count; byHead.set(r.account, line);
+      }
+    }
+    const lines = [...byHead.values()]
+      .map(r => ({ ...r, label: s.receiptHeads.find(h => h.desk === 'HOSTEL' && h.account === r.account)?.name ?? r.label }))
       .sort((a, b) => b.amount - a.amount);
-    return { lines, total: rp.totalReceipts, count: lines.reduce((a, r) => a + r.count, 0) };
-  }, [s]);
+    return { lines, total: lines.reduce((a, r) => a + r.amount, 0), count: lines.reduce((a, r) => a + r.count, 0) };
+  }, [s, accounts]);
 
   const expenses = useMemo(() => s.expenses.slice().reverse(), [s.expenses]);
   const shownExpenses = useMemo(() => (status === 'All' ? expenses : expenses.filter(e => e.status === status)), [expenses, status]);
@@ -80,6 +92,7 @@ export default function HostelOverview() {
   const expenseColumns: Column<HostelExpense>[] = [
     { key: 'expNo', header: 'Payment no', sort: e => e.expNo, render: e => <span className="num whitespace-nowrap font-semibold">{e.expNo}</span> },
     { key: 'date', header: 'Date', sort: e => e.date, render: e => <span className="whitespace-nowrap text-body">{fmtDate(e.date)}</span> },
+    { key: 'account', header: 'Account', sort: e => accountLabel(s, e.fund), render: e => <span className="whitespace-nowrap text-body">{accountLabel(s, e.fund)}</span> },
     { key: 'category', header: 'Payment head', sort: e => e.category, render: e => e.category },
     { key: 'description', header: 'Description', render: e => <span className="block min-w-[150px] font-medium">{e.description}</span> },
     { key: 'vendor', header: 'Vendor', sort: e => e.vendor, render: e => <span className="whitespace-nowrap text-body">{e.vendor || '—'}</span> },
@@ -103,11 +116,11 @@ export default function HostelOverview() {
 
   return (
     <div>
-      <PageHeader title="Hostel management" subtitle={`Hostel account kept by the Warden, ${ROLE_PERSON.WARDEN} · ${BANK_LABEL.HOSTEL}`}>
+      <PageHeader title="Hostel management" subtitle={`${many ? `${accounts.length} hostel accounts` : 'Hostel account'} kept by the Warden, ${ROLE_PERSON.WARDEN}`}>
         <span className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-3 text-sm font-medium text-body"><Eye className="h-4 w-4" />Read-only view</span>
       </PageHeader>
 
-      {/* the four hostel figures */}
+      {/* the four hostel figures: every hostel account together */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat tone="sky" label="Opening balance" value={inr(f.opening)} sub="Brought forward on 1 April" icon={<PiggyBank />} />
         <Stat tone="leaf" label="Receipts" value={inr(f.moneyIn)} sub={`${receiptLines.count} ${receiptLines.count === 1 ? 'receipt' : 'receipts'} this year`} icon={<HandCoins />} />
@@ -132,7 +145,7 @@ export default function HostelOverview() {
             <p className="min-w-0 flex-1 basis-[220px] text-[13px] leading-snug text-[#5B4A1E]">
               {waiting.length === 0
                 ? 'No hostel payment is waiting. New submissions from the Warden appear here.'
-                : `Submitted by the Warden${oldestWaiting ? `, the oldest on ${fmtDate(oldestWaiting.date)}` : ''}. Nothing is posted to the hostel account until you decide.`}
+                : `Submitted by the Warden${oldestWaiting ? `, the oldest on ${fmtDate(oldestWaiting.date)}` : ''}. Nothing is posted to a hostel account until you decide.`}
             </p>
             <Button variant="ink" onClick={() => nav('/principal/approvals?tab=hostel')}>Open hostel approvals<ArrowRight /></Button>
           </div>
@@ -145,10 +158,13 @@ export default function HostelOverview() {
         </div>
       </div>
 
+      {/* each hostel account */}
+      <HostelAccountsCard className="mt-4" />
+
       {/* charts */}
       <div className="mt-4 grid grid-cols-12 gap-4">
         <Card className="col-span-12 xl:col-span-7">
-          <CardTitle title="Receipts and payments by month" note="Money into and out of the hostel account">
+          <CardTitle title="Receipts and payments by month" note={many ? 'Money into and out of the hostel accounts, all accounts together' : 'Money into and out of the hostel account'}>
             <div className="flex items-center gap-4 text-[12.5px] text-body">
               <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-leaf" />Receipts</span>
               <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-coral" />Payments</span>
@@ -198,8 +214,8 @@ export default function HostelOverview() {
 
       {/* receipts by head */}
       <Card className="mt-4">
-        <CardTitle title="Receipts by head" note={receiptLines.total > 0 ? `${inr(receiptLines.total)} received into the hostel account this year` : 'Money received into the hostel account, by receipt head'}>
-          <Button size="sm" variant="ghost" onClick={() => nav('/principal/receipts')}>Open receipts<ArrowRight /></Button>
+        <CardTitle title="Receipts by head" note={receiptLines.total > 0 ? `${inr(receiptLines.total)} received into the hostel ${many ? 'accounts' : 'account'} this year` : `Money received into the hostel ${many ? 'accounts' : 'account'}, by receipt head`}>
+          <Button size="sm" variant="ghost" onClick={() => nav(`/principal/receipts?account=${encodeURIComponent(accounts[0]?.account.id ?? 'HOSTEL')}`)}>Open receipts<ArrowRight /></Button>
         </CardTitle>
         {receiptLines.lines.length === 0 ? (
           <Empty icon={<HandCoins />} title="Nothing received yet" body="Each receipt head shows here once the Warden records a receipt under it." />
@@ -230,8 +246,8 @@ export default function HostelOverview() {
             columns={expenseColumns}
             rowKey={e => e.id}
             pageSize={8}
-            placeholder="Search payment, head or vendor"
-            search={e => `${e.expNo} ${e.category} ${e.description} ${e.vendor} ${e.status} ${e.document ?? ''}`}
+            placeholder="Search payment, account, head or vendor"
+            search={e => `${e.expNo} ${accountLabel(s, e.fund)} ${e.category} ${e.description} ${e.vendor} ${e.status} ${e.document ?? ''}`}
             onRowClick={e => setExpenseId(e.id)}
             toolbar={
               <Select aria-label="Filter by status" className="!w-auto !py-2.5 text-sm" value={status} onChange={e => setStatus(e.target.value as 'All' | ExpenseStatus)}>
@@ -263,7 +279,7 @@ export default function HostelOverview() {
       )}
 
       {/* payment detail, read-only */}
-      <Modal wide open={!!expense} onClose={() => setExpenseId(null)} title={expense?.description ?? ''} note={expense ? `${expense.expNo} · ${expense.category} · submitted by the Warden` : undefined}
+      <Modal wide open={!!expense} onClose={() => setExpenseId(null)} title={expense?.description ?? ''} note={expense ? `${expense.expNo} · ${expense.category} · paid from ${accountLabel(s, expense.fund)} · submitted by the Warden` : undefined}
         footer={expense && <>
           {expense.status === 'Pending Principal Approval' && <Button variant="ghost" onClick={() => nav('/principal/approvals?tab=hostel')}>Decide in hostel approvals<ArrowRight /></Button>}
           <Button variant="soft" onClick={() => setExpenseId(null)}>Close</Button>
@@ -274,13 +290,13 @@ export default function HostelOverview() {
               {expense.status === 'Pending Principal Approval' && (
                 <div className="flex gap-3 rounded-2xl bg-amber-tint px-4 py-3.5 text-[13.5px]">
                   <Hourglass className="mt-0.5 h-4 w-4 flex-none text-amber-deep" />
-                  <span><span className="block font-semibold text-amber-deep">Waiting for your approval</span>Not posted yet. {inr(expense.amount)} is set aside from the hostel balance until you decide.</span>
+                  <span><span className="block font-semibold text-amber-deep">Waiting for your approval</span>Not posted yet. {inr(expense.amount)} is set aside from the balance of {accountLabel(s, expense.fund)} until you decide.</span>
                 </div>
               )}
               {expense.status === 'Approved' && (
                 <div className="flex gap-3 rounded-2xl bg-leaf-tint px-4 py-3.5 text-[13.5px]">
                   <CircleCheck className="mt-0.5 h-4 w-4 flex-none text-leaf" />
-                  <span><span className="block font-semibold text-leaf">Approved and posted to the hostel account</span>{expenseVoucher && <>Voucher <span className="num font-semibold">{expenseVoucher.voucherNo}</span> on {fmtDate(expenseVoucher.date)}.</>}</span>
+                  <span><span className="block font-semibold text-leaf">Approved and posted to {accountLabel(s, expense.fund)}</span>{expenseVoucher && <>Voucher <span className="num font-semibold">{expenseVoucher.voucherNo}</span> on {fmtDate(expenseVoucher.date)}.</>}</span>
                 </div>
               )}
               {expense.status === 'Returned' && (
@@ -306,6 +322,7 @@ export default function HostelOverview() {
                 <KeyValue items={[
                   ['Payment no', <span className="num">{expense.expNo}</span>],
                   ['Payment date', fmtDate(expense.date)],
+                  ['Paid from', accountLabel(s, expense.fund)],
                   ['Payment head', expense.category],
                   ['Vendor', expense.vendor || '—'],
                   ['Supporting document', expense.document ? <span className="inline-flex items-center gap-1.5"><Paperclip className="h-3.5 w-3.5 text-body" />{expense.document}</span> : <span className="text-mute">Not attached</span>],

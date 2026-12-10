@@ -1,28 +1,31 @@
 // The Principal's approval centre: the final decision on payments, budgets, purchases, tenders and hostel payments.
 // The tab keys are internal ('bills' is the Payments tab, 'hostel' is Hostel payments) and are used in ?tab= links.
-import { useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Award, BedDouble, CheckCheck, ChevronRight, Clock, FileText, Gavel, Inbox, Paperclip, PieChart, ShoppingCart, Stamp, TriangleAlert, UserCheck } from 'lucide-react';
+import { ArrowLeftRight, Award, BedDouble, CheckCheck, ChevronRight, Clock, FileText, Gavel, Inbox, Paperclip, PieChart, ShoppingCart, Stamp, TriangleAlert, UserCheck } from 'lucide-react';
 import { useStore, type Decision, type State } from '../../lib/store';
 import {
-  approvedBudgetTotal, budgetTotal, fundSummary, headName, headRow, lowestBid, principalCounts, principalQueue, purchaseQuote, purchaseTotal,
+  accountLabel, approvedBudgetTotal, budgetTotal, fundSummary, headRow, isBudgeted, isCommitted, lowestBid, principalCounts, principalQueue, purchaseQuote, purchaseTotal,
   sanctionTotal, vendorName, type ApprovalItem, type ApprovalKind,
 } from '../../lib/selectors';
+import { BLOCK_GRANT, HEAD_GROUPS, INSTALMENT } from '../../lib/seed';
 import { fmtDate, inr } from '../../lib/format';
-import { ROLE_LABEL, ROLE_PERSON, type Bill, type Budget, type HistoryEvent, type HostelExpense, type Purchase, type Role, type Tender } from '../../lib/types';
+import { ROLE_LABEL, ROLE_PERSON, type Bill, type Budget, type HistoryEvent, type HostelExpense, type Purchase, type Reappropriation, type Role, type Tender } from '../../lib/types';
 import { Button, Card, CardTitle, DataTable, DecisionPanel, Empty, KeyValue, Modal, Pill, SectionTitle, Stat, StatusPill, Tabs, Timeline, cx, report, type Column } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
+import { dottedDate, orderSentence } from '../superintendent/Budgets';
 
-const KINDS: ApprovalKind[] = ['bills', 'budgets', 'purchases', 'tenders', 'hostel'];
-const TAB_LABEL: Record<ApprovalKind, string> = { bills: 'Payments', budgets: 'Budgets', purchases: 'Purchases', tenders: 'Tenders', hostel: 'Hostel payments' };
-const ONE: Record<ApprovalKind, string> = { bills: 'payment', budgets: 'budget', purchases: 'purchase request', tenders: 'tender', hostel: 'hostel payment' };
-const MANY: Record<ApprovalKind, string> = { bills: 'payments', budgets: 'budgets', purchases: 'purchase requests', tenders: 'tenders', hostel: 'hostel payments' };
-const PENDING_STATUS: Record<ApprovalKind, string> = { bills: 'Pending Principal Approval', budgets: 'Submitted', purchases: 'Pending Principal Approval', tenders: 'Pending Principal Approval', hostel: 'Pending Principal Approval' };
-const KIND_ICON: Record<ApprovalKind, ReactNode> = { bills: <FileText />, budgets: <PieChart />, purchases: <ShoppingCart />, tenders: <Gavel />, hostel: <BedDouble /> };
+const KINDS: ApprovalKind[] = ['bills', 'budgets', 'reapp', 'purchases', 'tenders', 'hostel'];
+const TAB_LABEL: Record<ApprovalKind, string> = { bills: 'Payments', budgets: 'Budgets', reapp: 'Re-appropriation', purchases: 'Purchases', tenders: 'Tenders', hostel: 'Hostel payments' };
+const ONE: Record<ApprovalKind, string> = { bills: 'payment', budgets: 'budget', reapp: 're-appropriation note', purchases: 'purchase request', tenders: 'tender', hostel: 'hostel payment' };
+const MANY: Record<ApprovalKind, string> = { bills: 'payments', budgets: 'budgets', reapp: 're-appropriation notes', purchases: 'purchase requests', tenders: 'tenders', hostel: 'hostel payments' };
+const PENDING_STATUS: Record<ApprovalKind, string> = { bills: 'Pending Principal Approval', budgets: 'Submitted', reapp: 'Submitted', purchases: 'Pending Principal Approval', tenders: 'Pending Principal Approval', hostel: 'Pending Principal Approval' };
+const KIND_ICON: Record<ApprovalKind, ReactNode> = { bills: <FileText />, budgets: <PieChart />, reapp: <ArrowLeftRight />, purchases: <ShoppingCart />, tenders: <Gavel />, hostel: <BedDouble /> };
 const DONE: Record<ApprovalKind, Record<Decision, string>> = {
-  bills: { approve: 'Payment approved. The Accountant can now pay it', return: 'Payment returned for correction', reject: 'Payment rejected' },
+  bills: { approve: 'Payment approved. The Assistant can now pay it', return: 'Payment returned for correction', reject: 'Payment rejected' },
   budgets: { approve: 'Budget approved and open for payments', return: 'Budget returned to the Superintendent', reject: 'Budget rejected' },
+  reapp: { approve: 'Ordered. The budget is moved between the two heads', return: 'Note returned to the Superintendent', reject: 'Note rejected' },
   purchases: { approve: 'Purchase approved for ordering', return: 'Purchase request returned for correction', reject: 'Purchase request rejected' },
   tenders: { approve: 'Tender approved and awarded', return: 'Tender returned for correction', reject: 'Tender rejected' },
   hostel: { approve: 'Hostel payment approved and posted to the hostel ledger', return: 'Hostel payment returned to the Warden', reject: 'Hostel payment rejected' },
@@ -38,13 +41,35 @@ interface Rec { kind: ApprovalKind; id: string; ref: string; title: string; sub:
 interface Sel { kind: ApprovalKind; id: string }
 interface Decided { rec: Rec; last: HistoryEvent }
 
+/** A budget head as the government prints it: code, then name. */
+function budgetHead(s: State, headId: string): string {
+  const h = s.heads.find(x => x.id === headId);
+  return h ? `${h.code} · ${h.name}` : 'Not set';
+}
+/** The head a payment sits on: its budget head (Block Grant account) or its payment head (any other account). */
+function paymentHead(s: State, b: Bill): string {
+  const h = s.heads.find(x => x.id === b.headId);
+  return h ? `${h.code} · ${h.name}` : b.category || 'Not chosen';
+}
+/** The subhead worth showing: nothing for a payment head, and nothing when the budget head only has 'General'. */
+function subheadText(s: State, b: Bill): string {
+  const h = s.heads.find(x => x.id === b.headId);
+  return h && b.subhead && !(h.subheads.length === 1 && h.subheads[0] === 'General') ? b.subhead : '';
+}
+
 function records(s: State): Record<ApprovalKind, Rec[]> {
   return {
-    bills: s.bills.map(b => ({ kind: 'bills', id: b.id, ref: b.billNo, title: b.description, sub: `${b.vendor} · ${headName(s, b.headId)}`, amount: b.amount, status: b.status, history: b.history })),
-    budgets: s.budgets.map(b => ({ kind: 'budgets', id: b.id, ref: b.refNo, title: b.title, sub: `${b.kind} · Q${b.quarter} · ${b.lines.length} financial heads`, amount: budgetTotal(b), status: b.status, history: b.history })),
-    purchases: s.purchases.map(p => ({ kind: 'purchases', id: p.id, ref: p.reqNo, title: p.title, sub: `${headName(s, p.headId)} · ${p.quotations.length} quotations`, amount: purchaseQuote(p), status: p.status, history: p.history })),
-    tenders: s.tenders.map(t => ({ kind: 'tenders', id: t.id, ref: t.refNo, title: t.title, sub: `${headName(s, t.headId)} · ${t.bids.length} bids`, amount: lowestBid(t)?.amount ?? t.estimate, status: t.status, history: t.history })),
-    hostel: s.expenses.map(e => ({ kind: 'hostel', id: e.id, ref: e.expNo, title: e.description, sub: `${e.category} · ${e.vendor}`, amount: e.amount, status: e.status, history: e.history })),
+    bills: s.bills.map(b => ({ kind: 'bills', id: b.id, ref: b.billNo, title: b.description, sub: `${b.vendor} · ${paymentHead(s, b)} · ${accountLabel(s, b.fund)}`, amount: b.amount, status: b.status, history: b.history })),
+    budgets: s.budgets.map(b => ({ kind: 'budgets', id: b.id, ref: b.refNo, title: b.title, sub: `${b.kind} · ${INSTALMENT[b.quarter]} · ${b.lines.length} budget heads`, amount: budgetTotal(b), status: b.status, history: b.history })),
+    // A note has no number until it is ordered; an ordered note shows its note order number and the status 'Ordered'.
+    reapp: (s.reappropriations ?? []).map(m => ({
+      kind: 'reapp', id: m.id, ref: m.noteOrderNo ? `No. ${m.noteOrderNo}` : `Note of ${fmtDate(m.date)}`,
+      title: `${budgetHead(s, m.fromHeadId)} to ${budgetHead(s, m.toHeadId)}`, sub: 'Budget moved between Block Grant heads',
+      amount: m.amount, status: m.status === 'Approved' ? 'Ordered' : m.status, history: m.history,
+    })),
+    purchases: s.purchases.map(p => ({ kind: 'purchases', id: p.id, ref: p.reqNo, title: p.title, sub: `${budgetHead(s, p.headId)} · ${p.quotations.length} quotations`, amount: purchaseQuote(p), status: p.status, history: p.history })),
+    tenders: s.tenders.map(t => ({ kind: 'tenders', id: t.id, ref: t.refNo, title: t.title, sub: `${budgetHead(s, t.headId)} · ${t.bids.length} bids`, amount: lowestBid(t)?.amount ?? t.estimate, status: t.status, history: t.history })),
+    hostel: s.expenses.map(e => ({ kind: 'hostel', id: e.id, ref: e.expNo, title: e.description, sub: `${accountLabel(s, e.fund)} · ${e.category}${e.vendor ? ` · ${e.vendor}` : ''}`, amount: e.amount, status: e.status, history: e.history })),
   };
 }
 
@@ -110,7 +135,7 @@ function HeadPosition({ s, headId, label, amount, excludeBillId, live }: { s: St
   return (
     <>
       <div className={cx('rounded-tile p-4', live && after < 0 ? 'bg-rose-tint' : 'bg-sky-tint')}>
-        <div className="mb-1 font-display text-[16px] font-semibold">Budget for {row.name}</div>
+        <div className="mb-1 font-display text-[16px] font-semibold">Budget for {budgetHead(s, headId)}</div>
         <Line label="Allocated" value={inr(row.allocated)} />
         <Line label="Paid" value={inr(row.paid)} />
         <Line label={excludeBillId ? 'Committed by other payments' : 'Committed by payments'} value={inr(row.committed)} />
@@ -125,17 +150,49 @@ function HeadPosition({ s, headId, label, amount, excludeBillId, live }: { s: St
     </>
   );
 }
+/**
+ * For a payment from an account other than the Block Grant: there is no budget head, so what matters is the
+ * balance of the account and what is free in it. While the payment is on its way to being paid it is itself
+ * counted as waiting, so `own` takes it out to show the position it lands on.
+ */
+function AccountPosition({ s, fund, amount, own, live }: { s: State; fund: string; amount: number; own: boolean; live: boolean }) {
+  const f = fundSummary(s, fund);
+  const name = accountLabel(s, fund);
+  const waiting = f.pending - (own ? amount : 0);
+  const free = f.balance - waiting;
+  const after = free - amount;
+  return (
+    <>
+      <div className={cx('rounded-tile p-4', live && after < 0 ? 'bg-rose-tint' : 'bg-sky-tint')}>
+        <div className="mb-1 font-display text-[16px] font-semibold">{name}</div>
+        <Line label="Balance" value={inr(f.balance)} />
+        <Line label={own ? 'Other payments waiting to be paid' : 'Payments waiting to be paid'} value={inr(waiting)} />
+        <Line label="Free to spend" value={inr(free)} strong />
+        {live && <>
+          <Rule />
+          <Line label="This payment" value={inr(amount)} />
+          <Line label="Free after approval" value={inr(after)} strong tone={after < 0 ? 'rose' : 'leaf'} />
+        </>}
+      </div>
+      {live && after < 0 && <Warn>{name} would be short by {inr(-after)} if this is approved.</Warn>}
+    </>
+  );
+}
 
 // ───────── detail views ─────────
 function BillView({ s, b, pending }: { s: State; b: Bill; pending: boolean }) {
   const verified = [...b.history].reverse().find(h => h.by === 'SUPERINTENDENT');
   const inPipeline = pending || b.status === 'Approved' || b.status === 'Pending Verification';
+  // A Block Grant payment sits on a budget head; a payment from any other account sits on a payment head.
+  const onBudget = isBudgeted(b.fund) && s.heads.some(h => h.id === b.headId);
+  const sub = subheadText(s, b);
   const facts: [string, ReactNode][] = [
     ['Payment number', <span className="num">{b.billNo}</span>],
     ['Payment date', fmtDate(b.date)],
-    ['Budget head', headName(s, b.headId)],
-    ['Subhead', b.subhead || '—'],
-    ['Vendor', b.vendor],
+    ['Paid from', accountLabel(s, b.fund)],
+    [onBudget ? 'Budget head' : 'Payment head', paymentHead(s, b)],
+    ...(sub ? [['Subhead', sub] as [string, ReactNode]] : []),
+    [onBudget ? 'Vendor' : 'Paid to', b.vendor],
     ['Invoice number', b.invoiceNo || '—'],
     ['Entered by', person(b.history[0]?.by ?? 'ACCOUNTANT')],
     ['Financial year', b.fy],
@@ -148,7 +205,7 @@ function BillView({ s, b, pending }: { s: State; b: Bill; pending: boolean }) {
         <KeyValue items={facts} />
         <TextBlock label="Description">{b.description}</TextBlock>
         <Attachment label="Supporting document" name={b.document} missing="No document attached" />
-        <TextBlock label="Accountant's remarks" plain>{b.remarks || 'No remarks.'}</TextBlock>
+        <TextBlock label="Assistant's remarks" plain>{b.remarks || 'No remarks.'}</TextBlock>
         {verified && (
           <div className="rounded-tile bg-sky-tint p-4">
             <div className="flex items-center gap-2 text-[13px] font-bold text-sky"><UserCheck className="h-4 w-4" />Superintendent · {verified.action} · {fmtDate(verified.at)}</div>
@@ -157,7 +214,9 @@ function BillView({ s, b, pending }: { s: State; b: Bill; pending: boolean }) {
         )}
       </div>
       <div className="col-span-12 space-y-3 md:col-span-5">
-        <HeadPosition s={s} headId={b.headId} label="This payment" amount={b.amount} excludeBillId={inPipeline ? b.id : undefined} live={inPipeline} />
+        {onBudget
+          ? <HeadPosition s={s} headId={b.headId} label="This payment" amount={b.amount} excludeBillId={inPipeline ? b.id : undefined} live={inPipeline} />
+          : <AccountPosition s={s} fund={b.fund} amount={b.amount} own={isCommitted(b)} live={inPipeline} />}
         <HistoryBlock events={b.history} />
       </div>
     </div>
@@ -167,21 +226,30 @@ function BillView({ s, b, pending }: { s: State; b: Bill; pending: boolean }) {
 function BudgetView({ s, b }: { s: State; b: Budget }) {
   const total = budgetTotal(b);
   const counted = b.status === 'Approved';
-  const opening = fundSummary(s, 'COLLEGE').opening;
+  const opening = fundSummary(s, BLOCK_GRANT).opening;
   const sanctioned = sanctionTotal(s);
   const approvedOther = approvedBudgetTotal(s) - (counted ? total : 0);
   const remaining = opening + sanctioned - approvedOther - total;
-  const lines = b.lines.map(l => { const already = headRow(s, l.headId).allocated - (counted ? l.amount : 0); return { ...l, name: headName(s, l.headId), already, result: already + l.amount }; });
+  const lines = b.lines.map(l => {
+    const head = s.heads.find(h => h.id === l.headId);
+    const already = head ? headRow(s, l.headId).allocated - (counted ? l.amount : 0) : 0;
+    return { ...l, name: budgetHead(s, l.headId), group: head?.group, already, result: already + l.amount };
+  });
+  // The lines under the two groups the government sets the heads in; a line whose head is not in either comes last.
+  const grouped = [
+    ...HEAD_GROUPS.map(g => ({ label: g as string, rows: lines.filter(l => l.group === g) })),
+    { label: 'Other heads', rows: lines.filter(l => !l.group || !HEAD_GROUPS.includes(l.group)) },
+  ].filter(g => g.rows.length > 0);
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-12 gap-5">
         <div className="col-span-12 space-y-4 md:col-span-7">
-          <Hero label="Budget total" amount={total} note={`${b.lines.length} financial heads`} status={b.status} />
+          <Hero label="Budget total" amount={total} note={`${b.lines.length} budget heads`} status={b.status} />
           <KeyValue items={[
             ['Reference', <span className="num">{b.refNo}</span>],
             ['Kind', b.kind],
-            ['Quarter', `Q${b.quarter} · FY ${b.fy}`],
-            ['Government sanction', b.sanctionRef || '—'],
+            ['Instalment', `${INSTALMENT[b.quarter]} · FY ${b.fy}`],
+            ['Sanction order number', b.sanctionRef || '—'],
             ['Prepared by', person(b.history[0]?.by ?? 'SUPERINTENDENT')],
             ['Submitted on', fmtDate(([...b.history].reverse().find(h => h.by === 'SUPERINTENDENT') ?? b.history[0])?.at ?? s.today)],
           ]} />
@@ -189,38 +257,48 @@ function BudgetView({ s, b }: { s: State; b: Budget }) {
         </div>
         <div className="col-span-12 space-y-3 md:col-span-5">
           <div className={cx('rounded-tile p-4', remaining < 0 ? 'bg-amber-tint' : 'bg-sky-tint')}>
-            <div className="mb-1 font-display text-[16px] font-semibold">College funds and budgets</div>
+            <div className="mb-1 font-display text-[16px] font-semibold">Block Grant and budgets</div>
             <Line label="Opening balance" value={inr(opening)} />
-            <Line label="Government sanctioned" value={inr(sanctioned)} />
-            <Line label="Funds received" value={inr(opening + sanctioned)} strong />
+            <Line label="Block Grant received" value={inr(sanctioned)} />
+            <Line label="Opening balance and Block Grant" value={inr(opening + sanctioned)} strong />
             <Rule />
             <Line label={counted ? 'Other approved budgets' : 'Approved budgets so far'} value={inr(approvedOther)} />
             <Line label="This budget" value={inr(total)} />
             <Line label={counted ? 'Funds not budgeted' : 'Left after approval'} value={inr(remaining)} strong tone={remaining < 0 ? 'rose' : 'leaf'} />
           </div>
-          {remaining < 0 && <Warn tone="amber">Approved budgets would be {inr(-remaining)} ahead of the funds received so far. Payments are still made only from the actual college balance.</Warn>}
+          {remaining < 0 && <Warn tone="amber">Approved budgets would be {inr(-remaining)} ahead of the Block Grant received so far. Payments are still made only from the actual balance of the Block Grant account.</Warn>}
         </div>
       </div>
       <div>
-        <div className="mb-2 font-display text-[16px] font-semibold">Allocation by financial head</div>
+        <div className="mb-2 font-display text-[16px] font-semibold">Allocation by budget head</div>
         <div className="scroll-thin overflow-x-auto">
           <table className="w-full border-separate border-spacing-0 text-[14px]">
             <thead>
               <tr>
-                <th className={cx(TH, 'text-left')}>Financial head</th>
+                <th className={cx(TH, 'text-left')}>Budget head</th>
                 <th className={cx(TH, 'text-right')}>This budget</th>
                 <th className={cx(TH, 'text-right')}>Already approved</th>
                 <th className={cx(TH, 'text-right')}>Resulting allocation</th>
               </tr>
             </thead>
             <tbody>
-              {lines.map(l => (
-                <tr key={l.headId}>
-                  <td className="px-3.5 py-2.5 font-medium">{l.name}</td>
-                  <td className="num px-3.5 py-2.5 text-right font-semibold text-brand">{inr(l.amount)}</td>
-                  <td className="num px-3.5 py-2.5 text-right text-body">{inr(l.already)}</td>
-                  <td className="num px-3.5 py-2.5 text-right font-semibold">{inr(l.result)}</td>
-                </tr>
+              {grouped.map(g => (
+                <Fragment key={g.label}>
+                  <tr>
+                    <td className="px-3.5 pb-1 pt-4 text-[11.5px] font-bold uppercase tracking-wider text-mute">{g.label}</td>
+                    <td className="num px-3.5 pb-1 pt-4 text-right text-[12.5px] font-semibold text-body">{inr(sum(g.rows.map(l => l.amount)))}</td>
+                    <td className="num px-3.5 pb-1 pt-4 text-right text-[12.5px] font-semibold text-body">{inr(sum(g.rows.map(l => l.already)))}</td>
+                    <td className="num px-3.5 pb-1 pt-4 text-right text-[12.5px] font-semibold text-body">{inr(sum(g.rows.map(l => l.result)))}</td>
+                  </tr>
+                  {g.rows.map(l => (
+                    <tr key={l.headId}>
+                      <td className="px-3.5 py-2.5 font-medium">{l.name}</td>
+                      <td className="num px-3.5 py-2.5 text-right font-semibold text-brand">{inr(l.amount)}</td>
+                      <td className="num px-3.5 py-2.5 text-right text-body">{inr(l.already)}</td>
+                      <td className="num px-3.5 py-2.5 text-right font-semibold">{inr(l.result)}</td>
+                    </tr>
+                  ))}
+                </Fragment>
               ))}
               <tr>
                 <td className="rounded-l-xl bg-ground px-3.5 py-3 font-semibold">Total</td>
@@ -246,7 +324,7 @@ function PurchaseView({ s, p, pending }: { s: State; p: Purchase; pending: boole
   const facts: [string, ReactNode][] = [
     ['Requisition number', <span className="num">{p.reqNo}</span>],
     ['Requisition date', fmtDate(p.date)],
-    ['Budget head', headName(s, p.headId)],
+    ['Budget head', budgetHead(s, p.headId)],
     ['Raised by', person(p.history[0]?.by ?? 'ACCOUNTANT')],
   ];
   if (p.poNo) facts.push(['Purchase order', <span className="num">{p.poNo}</span>]);
@@ -349,6 +427,7 @@ function TenderView({ s, t }: { s: State; t: Tender }) {
   const recommended = t.bids.find(b => b.vendorId === (t.awardedVendorId ?? t.recommendedVendorId));
   const recRank = recommended ? qualified.findIndex(b => b.vendorId === recommended.vendorId) + 1 : 0;
   const row = headRow(s, t.headId);
+  const headLabel = budgetHead(s, t.headId);
   const vary = (amount: number) => {
     const d = amount - t.estimate;
     if (d === 0 || t.estimate <= 0) return 'At estimate';
@@ -358,10 +437,10 @@ function TenderView({ s, t }: { s: State; t: Tender }) {
     <div className="space-y-5">
       <div className="grid grid-cols-12 gap-5">
         <div className="col-span-12 space-y-4 md:col-span-7">
-          <Hero label="Estimated amount" amount={t.estimate} note={row.name} status={t.status} />
+          <Hero label="Estimated amount" amount={t.estimate} note={headLabel} status={t.status} />
           <KeyValue items={[
             ['Tender reference', <span className="num">{t.refNo}</span>],
-            ['Budget head', row.name],
+            ['Budget head', headLabel],
             ['Published', t.published ? fmtDate(t.published) : 'Not published'],
             ['Bid deadline', fmtDate(t.deadline)],
             ['Bids received', `${t.bids.length} · ${qualified.length} technically qualified`],
@@ -377,7 +456,7 @@ function TenderView({ s, t }: { s: State; t: Tender }) {
             <Line label="Lowest qualified bid (L1)" value={l1 ? inr(l1.amount) : 'No qualified bid'} />
             {l1 && <Line label={l1.amount <= t.estimate ? 'Saving against estimate' : 'Excess over estimate'} value={inr(Math.abs(t.estimate - l1.amount))} strong tone={l1.amount <= t.estimate ? 'leaf' : 'rose'} />}
             <Rule />
-            <Line label={`Available under ${row.name}`} value={inr(row.available)} />
+            <Line label={`Available under ${headLabel}`} value={inr(row.available)} />
           </div>
           <div className="rounded-tile bg-brand-tint p-4">
             <div className="flex items-center gap-2 text-[13px] font-semibold text-body"><Award className="h-4 w-4 text-brand" />{t.awardedVendorId ? 'Awarded to' : 'Recommended bidder'}</div>
@@ -440,19 +519,21 @@ function TenderView({ s, t }: { s: State; t: Tender }) {
 }
 
 function ExpenseView({ s, e, pending }: { s: State; e: HostelExpense; pending: boolean }) {
-  const f = fundSummary(s, 'HOSTEL');
+  // The hostel keeps more than one account: the balance lines are those of the account this payment is made from.
+  const f = fundSummary(s, e.fund);
+  const account = accountLabel(s, e.fund);
   const after = f.balance - e.amount;
   return (
     <div className="grid grid-cols-12 gap-5">
       <div className="col-span-12 space-y-4 md:col-span-7">
-        <Hero tone="leaf" label="Payment amount" amount={e.amount} note="Paid from the hostel account" status={e.status} />
+        <Hero tone="leaf" label="Payment amount" amount={e.amount} note={`Paid from ${account}`} status={e.status} />
         <KeyValue items={[
           ['Payment number', <span className="num">{e.expNo}</span>],
           ['Date', fmtDate(e.date)],
-          ['Category', e.category],
+          ['Paid from', account],
+          ['Payment head', e.category],
           ['Paid to', e.vendor || '—'],
           ['Submitted by', person(e.history[0]?.by ?? 'WARDEN')],
-          ['Account', 'Hostel account'],
         ]} />
         <TextBlock label="Description">{e.description}</TextBlock>
         <Attachment label="Supporting document" name={e.document} missing="No document attached" />
@@ -460,7 +541,7 @@ function ExpenseView({ s, e, pending }: { s: State; e: HostelExpense; pending: b
       </div>
       <div className="col-span-12 space-y-3 md:col-span-5">
         <div className={cx('rounded-tile p-4', pending && after < 0 ? 'bg-rose-tint' : 'bg-leaf-tint')}>
-          <div className="mb-1 font-display text-[16px] font-semibold">Hostel account</div>
+          <div className="mb-1 font-display text-[16px] font-semibold">{account}</div>
           <Line label="Opening balance" value={inr(f.opening)} />
           <Line label="Receipts" value={inr(f.moneyIn)} />
           <Line label="Payments" value={inr(f.spent)} />
@@ -472,9 +553,72 @@ function ExpenseView({ s, e, pending }: { s: State; e: HostelExpense; pending: b
             <Line label="Balance after approval" value={inr(after)} strong tone={after < 0 ? 'rose' : 'leaf'} />
           </>}
         </div>
-        {pending && after < 0 && <Warn>The hostel balance is short by {inr(-after)}. This payment cannot be approved until more is received.</Warn>}
+        {pending && after < 0 && <Warn>{account} is short by {inr(-after)}. This payment cannot be approved until more is received into it.</Warn>}
         {pending && after >= 0 && <div className="rounded-2xl bg-ground px-4 py-3 text-[13px] text-body">On approval the amount is paid and posted to the hostel ledger at once. There is no separate paying step.</div>}
         <HistoryBlock events={e.history} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A re-appropriation note: budget moved from one Block Grant head to another by your note order.
+ * While it waits, this note's own amount is held under the From head, so the figures leave it out to show the head as it stands.
+ */
+function ReappView({ s, m, pending }: { s: State; m: Reappropriation; pending: boolean }) {
+  const from = headRow(s, m.fromHeadId, undefined, m.id);
+  const to = headRow(s, m.toHeadId);
+  const leftAfter = from.available - m.amount;
+  const putUp = [...m.history].reverse().find(h => h.by === 'SUPERINTENDENT') ?? m.history[0];
+  const sentence = orderSentence(s, m);
+  return (
+    <div className="grid grid-cols-12 gap-5">
+      <div className="col-span-12 space-y-4 md:col-span-7">
+        <Hero label="Amount to move" amount={m.amount} note={`${budgetHead(s, m.fromHeadId)} to ${budgetHead(s, m.toHeadId)}`} status={m.status === 'Approved' ? 'Ordered' : m.status} />
+        <KeyValue items={[
+          ['From head', budgetHead(s, m.fromHeadId)],
+          ['To head', budgetHead(s, m.toHeadId)],
+          ['Put up by', person(m.history[0]?.by ?? 'SUPERINTENDENT')],
+          ['Put up on', fmtDate(putUp?.at ?? m.date)],
+          ['Note order', m.noteOrderNo ? <span className="num">No. {m.noteOrderNo} · {dottedDate(m.orderDate ?? m.date)}</span> : 'Given when you order it'],
+        ]} />
+        <TextBlock label="Reason">{m.reason || 'No reason given.'}</TextBlock>
+        <Attachment label="Note file" name={m.document} missing="No note file attached" />
+        {sentence && (
+          <div className="rounded-tile bg-leaf-tint p-4">
+            <div className="flex items-center gap-2 text-[13px] font-bold text-leaf"><Stamp className="h-4 w-4" />As written under the budget statement</div>
+            <div className="mt-1.5 text-[14.5px] font-medium leading-relaxed text-ink">{sentence}</div>
+          </div>
+        )}
+      </div>
+      <div className="col-span-12 space-y-3 md:col-span-5">
+        <div className={cx('rounded-tile p-4', pending && leftAfter < 0 ? 'bg-rose-tint' : 'bg-sky-tint')}>
+          <div className="mb-1 font-display text-[16px] font-semibold">From {budgetHead(s, m.fromHeadId)}</div>
+          <Line label="Budget" value={inr(from.allocated)} />
+          <Line label="Spent" value={inr(from.paid)} />
+          <Line label="Committed by payments" value={inr(from.committed)} />
+          {from.reservedOut > 0 && <Line label="Held in other notes" value={inr(from.reservedOut)} />}
+          <Line label="Left" value={inr(from.available)} strong />
+          {pending && <>
+            <Rule />
+            <Line label="This note" value={`− ${inr(m.amount)}`} />
+            <Line label="Left after the order" value={inr(leftAfter)} strong tone={leftAfter < 0 ? 'rose' : 'leaf'} />
+          </>}
+        </div>
+        {pending && leftAfter < 0 && <Warn>Only {inr(from.available)} is left under this head now. Return the note so the Superintendent can correct the amount.</Warn>}
+        <div className="rounded-tile bg-leaf-tint p-4">
+          <div className="mb-1 font-display text-[16px] font-semibold">To {budgetHead(s, m.toHeadId)}</div>
+          <Line label="Budget" value={inr(to.allocated)} />
+          <Line label="Spent" value={inr(to.paid)} />
+          <Line label="Left" value={inr(to.available)} strong />
+          {pending && <>
+            <Rule />
+            <Line label="This note" value={`+ ${inr(m.amount)}`} />
+            <Line label="Budget after the order" value={inr(to.allocated + m.amount)} strong tone="leaf" />
+          </>}
+        </div>
+        {pending && <div className="rounded-2xl bg-ground px-4 py-3 text-[13px] text-body">Ordering moves the budget at once and gives the note order a number. The total Block Grant budget does not change.</div>}
+        <HistoryBlock events={m.history} />
       </div>
     </div>
   );
@@ -483,12 +627,18 @@ function ExpenseView({ s, e, pending }: { s: State; e: HostelExpense; pending: b
 /** Finds the item, shows the right view and, while it waits for the Principal, the three choices. */
 function Detail({ sel, onDone }: { sel: Sel; onDone: () => void }) {
   const s = useStore();
-  const act = { bills: s.decideBill, budgets: s.decideBudget, purchases: s.decidePurchase, tenders: s.decideTender, hostel: s.decideExpense }[sel.kind];
-  const decide = (decision: Decision, remarks: string) => { if (report(act(sel.id, decision, remarks), DONE[sel.kind][decision])) onDone(); };
+  const act = { bills: s.decideBill, budgets: s.decideBudget, reapp: s.decideReappropriation, purchases: s.decidePurchase, tenders: s.decideTender, hostel: s.decideExpense }[sel.kind];
+  const decide = (decision: Decision, remarks: string) => {
+    const res = act(sel.id, decision, remarks);
+    // An ordered note now has its note order number: say it, as the office will quote it.
+    const no = sel.kind === 'reapp' && decision === 'approve' && res.ok ? useStore.getState().reappropriations.find(x => x.id === sel.id)?.noteOrderNo : undefined;
+    if (report(res, no ? `Ordered by note order No. ${no}. The budget is moved between the two heads` : DONE[sel.kind][decision])) onDone();
+  };
   let view: ReactNode = null;
   let pending = false;
   if (sel.kind === 'bills') { const b = s.bills.find(x => x.id === sel.id); if (b) { pending = b.status === PENDING_STATUS.bills; view = <BillView s={s} b={b} pending={pending} />; } }
   else if (sel.kind === 'budgets') { const b = s.budgets.find(x => x.id === sel.id); if (b) { pending = b.status === PENDING_STATUS.budgets; view = <BudgetView s={s} b={b} />; } }
+  else if (sel.kind === 'reapp') { const r = (s.reappropriations ?? []).find(x => x.id === sel.id); if (r) { pending = r.status === PENDING_STATUS.reapp; view = <ReappView s={s} m={r} pending={pending} />; } }
   else if (sel.kind === 'purchases') { const p = s.purchases.find(x => x.id === sel.id); if (p) { pending = p.status === PENDING_STATUS.purchases; view = <PurchaseView s={s} p={p} pending={pending} />; } }
   else if (sel.kind === 'tenders') { const t = s.tenders.find(x => x.id === sel.id); if (t) { pending = t.status === PENDING_STATUS.tenders; view = <TenderView s={s} t={t} />; } }
   else { const e = s.expenses.find(x => x.id === sel.id); if (e) { pending = e.status === PENDING_STATUS.hostel; view = <ExpenseView s={s} e={e} pending={pending} />; } }
@@ -499,7 +649,7 @@ function Detail({ sel, onDone }: { sel: Sel; onDone: () => void }) {
       {pending && (
         <div>
           <div className="mb-2 font-display text-[16px] font-semibold">Your decision</div>
-          <DecisionPanel approveLabel={sel.kind === 'tenders' ? 'Approve and award' : 'Approve'} onDecide={decide} />
+          <DecisionPanel approveLabel={sel.kind === 'tenders' ? 'Approve and award' : sel.kind === 'reapp' ? 'Order' : 'Approve'} onDecide={decide} />
         </div>
       )}
     </div>
@@ -514,10 +664,11 @@ export default function Approvals() {
   const m = useMemo(() => {
     const queue = principalQueue(s, s.today);
     const recs = records(s);
-    const decisions = s.audit.filter(a => a.by === 'PRINCIPAL' && /Approved|approved|Returned|Rejected/.test(a.action));
+    // an ordered re-appropriation note is recorded as "Ordered by note order No. ...", which counts as approved
+    const decisions = s.audit.filter(a => a.by === 'PRINCIPAL' && /Approved|approved|Returned|Rejected|Ordered by note order/.test(a.action));
     return {
       queue, recs, counts: principalCounts(s, s.today),
-      approved: decisions.filter(a => /approved/i.test(a.action)).length,
+      approved: decisions.filter(a => /approved|Ordered by note order/i.test(a.action)).length,
       sentBack: decisions.filter(a => /Returned|Rejected/.test(a.action)).length,
     };
   }, [s]);
@@ -549,10 +700,10 @@ export default function Approvals() {
 
   return (
     <div>
-      <PageHeader title="Approval centre" subtitle="Your final decision on payments, budgets, purchases, tenders and hostel payments." />
+      <PageHeader title="Approval centre" subtitle="Your final decision on payments, budgets, re-appropriations, purchases, tenders and hostel payments." />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat tone="brand" solid icon={<Inbox />} label="Waiting for your decision" value={m.counts.total} sub={m.counts.total ? `${KINDS.filter(k => m.counts[k] > 0).length} of 5 queues have work` : 'Your desk is clear'} />
+        <Stat tone="brand" solid icon={<Inbox />} label="Waiting for your decision" value={m.counts.total} sub={m.counts.total ? `${KINDS.filter(k => m.counts[k] > 0).length} of ${KINDS.length} queues have work` : 'Your desk is clear'} />
         <Stat tone="amber" icon={KIND_ICON[tab]} label={`${TAB_LABEL[tab]} waiting`} value={inr(pendingAmount)} sub={pending.length ? `${pending.length} ${pending.length === 1 ? ONE[tab] : MANY[tab]}` : 'Nothing waiting in this tab'} />
         <Stat tone={oldest && oldest.daysWaiting >= 3 ? 'rose' : 'sky'} icon={<Clock />} label="Longest wait" value={oldest ? (oldest.daysWaiting === 1 ? '1 day' : `${oldest.daysWaiting} days`) : '—'} sub={oldest ? `${oldest.kindLabel} · since ${fmtDate(oldest.since)}` : 'Nothing is waiting'} />
         <Stat tone="leaf" icon={<Stamp />} label="Decided by you this year" value={m.approved + m.sentBack} sub={`${m.approved} approved · ${m.sentBack} sent back`} />
@@ -591,7 +742,7 @@ export default function Approvals() {
                       </div>
                     </div>
                     <div className="text-right">
-                      <div className="text-xs font-semibold text-mute">{q.kind === 'tenders' ? 'Lowest qualified bid' : q.kind === 'budgets' ? 'Budget total' : 'Amount'}</div>
+                      <div className="text-xs font-semibold text-mute">{q.kind === 'tenders' ? 'Lowest qualified bid' : q.kind === 'budgets' ? 'Budget total' : q.kind === 'reapp' ? 'Amount to move' : 'Amount'}</div>
                       <div className="num font-display text-[21px] font-semibold leading-tight tracking-tight">{inr(q.amount)}</div>
                     </div>
                     <Button size="sm" onClick={e => { e.stopPropagation(); setSel({ kind: q.kind, id: q.id }); }}>Review<ChevronRight /></Button>

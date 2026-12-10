@@ -1,24 +1,24 @@
 // The Principal's executive dashboard — the approved "design 10".
-// Funds as a sum per account → the same figures as bars → what is waiting for a decision → trend and budget use.
+// Funds as one sum per block of accounts → the same figures as bars → what is waiting for a decision → trend and budget use.
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ArrowRight, BedDouble, Bell, CircleCheck, School } from 'lucide-react';
+import { ArrowRight, Bell, CircleCheck } from 'lucide-react';
 import { useStore } from '../../lib/store';
-import type { Fund } from '../../lib/types';
-import { BANK_LABEL, FUND_LABEL } from '../../lib/seed';
-import { fundSummary, headRows, monthlyFlow, principalCounts, principalQueue, type ApprovalItem, type ApprovalKind, type FundSummary } from '../../lib/selectors';
-import { fmtDate, fmtDay, fyStart, inr, inrShort } from '../../lib/format';
+import { BLOCK_GRANT } from '../../lib/seed';
+import { accountLabel, headRows, monthlyFlow, principalCounts, principalQueue, type ApprovalItem, type ApprovalKind } from '../../lib/selectors';
+import { fmtDay, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
 import { FundsThisYear } from '../../components/FundsWidget';
 import { Tap } from '../../components/Detail';
 import { approvalDetail, headDetail, type Detail } from '../../lib/details';
-import { Card, CardTitle, HEX, Progress, SectionTitle, cx, useCountUp } from '../../ui';
+import { Card, CardTitle, HEX, Progress, cx, useCountUp } from '../../ui';
 
 const KIND_STYLE: Record<ApprovalKind, { tint: string; solid: string; text: string }> = {
   purchases: { tint: 'bg-amber-tint', solid: 'bg-amber', text: 'text-amber' },
   bills: { tint: 'bg-sky-tint', solid: 'bg-sky', text: 'text-sky' },
   budgets: { tint: 'bg-brand-tint', solid: 'bg-brand', text: 'text-brand' },
+  reapp: { tint: 'bg-brand-tint', solid: 'bg-brand', text: 'text-brand' },
   hostel: { tint: 'bg-leaf-tint', solid: 'bg-leaf', text: 'text-leaf' },
   tenders: { tint: 'bg-rose-tint', solid: 'bg-rose', text: 'text-rose' },
 };
@@ -45,7 +45,7 @@ export default function PrincipalDashboard() {
   const nav = useNavigate();
   const queue = useMemo(() => principalQueue(s, s.today), [s]);
   const counts = useMemo(() => principalCounts(s, s.today), [s]);
-  const flow = useMemo(() => monthlyFlow(s, 'COLLEGE', s.today).map(m => ({ month: m.month, sanctioned: m.received / 1e5, spent: m.spent / 1e5 })), [s]);
+  const flow = useMemo(() => monthlyFlow(s, BLOCK_GRANT, s.today).map(m => ({ month: m.month, sanctioned: m.received / 1e5, spent: m.spent / 1e5 })), [s]);
   const heads = useMemo(() => headRows(s).filter(h => h.allocated > 0).map(h => ({ ...h, pct: Math.round((h.paid / h.allocated) * 100) })).sort((a, b) => b.pct - a.pct).slice(0, 6), [s]);
   const totalCount = useCountUp(counts.total, 500);
   // The greeting follows the real time of day; every business date on the page follows the demo clock.
@@ -76,14 +76,14 @@ export default function PrincipalDashboard() {
           <div className="grid min-h-[200px] place-content-center justify-items-center rounded-[26px] bg-white/60 p-6 text-center">
             <CircleCheck className="h-8 w-8 text-leaf" />
             <div className="mt-2 font-display text-lg font-semibold">Your desk is clear</div>
-            <div className="mt-0.5 max-w-xs text-sm text-[#5B4A1E]">New payments, budgets, purchases, tenders and hostel payments appear here as soon as they reach you.</div>
+            <div className="mt-0.5 max-w-xs text-sm text-[#5B4A1E]">New payments, budgets, re-appropriation notes, purchases, tenders and hostel payments appear here as soon as they reach you.</div>
           </div>
         )}
       </div>
 
       <div className="mt-[26px] grid grid-cols-1 gap-4 xl:grid-cols-12">
         <Card className="xl:col-span-7">
-          <CardTitle title="Receipts and payments" note="College account, cumulative ₹ lakh">
+          <CardTitle title="Receipts and payments" note={`${accountLabel(s, BLOCK_GRANT)}, cumulative ₹ lakh`}>
             <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><i className="h-2.5 w-2.5 rounded-full bg-leaf" />Receipts</span>
             <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><i className="h-2.5 w-2.5 rounded-full bg-brand" />Payments</span>
           </CardTitle>
@@ -105,7 +105,7 @@ export default function PrincipalDashboard() {
           </div>
         </Card>
         <Card className="xl:col-span-5">
-          <CardTitle title="Budget used, by head" note="Spent as a share of each approved head">
+          <CardTitle title="Budget used, by head" note="Block Grant spent as a share of each approved head">
             <button type="button" onClick={() => nav('/principal/budget')} className="text-[13px] font-semibold text-brand">All heads</button>
           </CardTitle>
           {heads.length === 0 ? (
@@ -113,8 +113,8 @@ export default function PrincipalDashboard() {
           ) : (
             <div className="mt-1 grid gap-0.5">
               {heads.map(h => (
-                <Tap key={h.headId} detail={() => headDetail(s, h, 'PRINCIPAL')} chip="none" label={`${h.name}: ${inrShort(h.paid)} of ${inrShort(h.allocated)}`} className="-mx-2 grid grid-cols-[minmax(0,130px)_minmax(0,1fr)_48px] items-center gap-3.5 rounded-2xl px-2 py-2 text-[14.5px] hover:bg-ground">
-                  <span className="truncate">{h.name}</span>
+                <Tap key={h.headId} detail={() => headDetail(s, h, 'PRINCIPAL')} chip="none" label={`${h.code} ${h.name}: ${inrShort(h.paid)} of ${inrShort(h.allocated)}`} className="-mx-2 grid grid-cols-[minmax(0,190px)_minmax(0,1fr)_48px] items-center gap-3.5 rounded-2xl px-2 py-2 text-[14.5px] hover:bg-ground">
+                  <span className="truncate" title={`${h.code} · ${h.name}`}>{h.code} · {h.name}</span>
                   <Progress value={h.pct} />
                   <b className="text-right font-display text-[15px] font-semibold">{h.pct}%</b>
                 </Tap>

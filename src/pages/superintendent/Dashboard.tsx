@@ -1,4 +1,4 @@
-// The Superintendent's desk: the budget position, the college account, and the payments, purchases,
+// The Superintendent's desk: the budget position, the funds in every account, and the payments, purchases,
 // tenders and returned budgets waiting here.
 import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -6,10 +6,12 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { ArrowRight, BadgeCheck, CornerUpLeft, FileCheck2, Gavel, Hourglass, Landmark, NotebookPen, PieChart, ShoppingCart, Undo2, Wallet } from 'lucide-react';
 import { useStore } from '../../lib/store';
 import { approvedBudgetTotal, budgetTotal, headRows, purchaseQuote, sanctionTotal } from '../../lib/selectors';
+import { BLOCK_GRANT, INSTALMENT } from '../../lib/seed';
 import { fmtDate, inr, inrShort } from '../../lib/format';
 import { ROLE_PERSON } from '../../lib/types';
 import { Button, Card, CardTitle, Empty, HEX, SectionTitle, Stat, StatusPill, cx } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
+import { headLabel } from './Budgets';
 import { FundsThisYear } from '../../components/FundsWidget';
 import { Tap, showDetail } from '../../components/Detail';
 import { auditDetail, availableBudgetDetail, billsDetail, budgetDetail, budgetsDetail, fundDetail, purchasesDetail, tendersDetail, type Detail } from '../../lib/details';
@@ -63,6 +65,7 @@ export default function Dashboard() {
     const committed = sum(rows.map(r => r.committed));
     const submitted = s.budgets.filter(b => b.status === 'Submitted');
     const returned = s.budgets.filter(b => b.status === 'Returned');
+    const returnedNotes = (s.reappropriations ?? []).filter(n => n.status === 'Returned');
     const bills = s.bills.filter(b => b.status === 'Pending Verification');
     const purchases = s.purchases.filter(p => p.status === 'Pending Verification');
     const tenders = s.tenders.filter(t => t.status === 'Pending Verification');
@@ -75,7 +78,9 @@ export default function Dashboard() {
       preparedCount: s.budgets.filter(b => b.status !== 'Rejected').length,
       awaiting: sum(submitted.map(budgetTotal)), awaitingCount: submitted.length,
       approvedCount: s.budgets.filter(b => b.status === 'Approved').length,
-      available: approved - paid - committed,
+      // what each head has left, so budget held in a re-appropriation note waiting for the Principal is not counted as free
+      available: sum(rows.map(r => r.available)), held: sum(rows.map(r => r.reservedOut)),
+      returnedNotes, returnedNoteAmount: sum(returnedNotes.map(n => n.amount)),
       bills, billAmount: sum(bills.map(b => b.amount)),
       purchases, purchaseAmount: sum(purchases.map(purchaseQuote)),
       tenders, tenderAmount: sum(tenders.map(t => t.estimate)),
@@ -88,8 +93,21 @@ export default function Dashboard() {
     };
   }, [s]);
 
-  const waitingTotal = m.bills.length + m.purchases.length + m.tenders.length + m.returned.length;
+  const returnedCount = m.returned.length + m.returnedNotes.length;
+  const waitingTotal = m.bills.length + m.purchases.length + m.tenders.length + returnedCount;
   const R = 'SUPERINTENDENT' as const;
+  /** Budgets and re-appropriation notes the Principal sent back: both wait here for correction. */
+  const returnedDetail = (): Detail => ({
+    kicker: 'Returned by the Principal', tone: returnedCount ? 'rose' : 'neutral', label: 'Returned to you', value: inr(m.returnedAmount + m.returnedNoteAmount),
+    sub: returnedCount ? `${returnedCount} to correct` : 'Nothing to correct', title: 'To correct',
+    rows: [
+      ...m.returned.map(b => ({ label: b.title, sub: `Budget · ${INSTALMENT[b.quarter]}`, value: inr(budgetTotal(b)) })),
+      ...m.returnedNotes.map(n => ({ label: `${headLabel(s, n.fromHeadId)} to ${headLabel(s, n.toHeadId)}`, sub: 'Re-appropriation note', value: inr(n.amount) })),
+    ],
+    empty: 'No budget or re-appropriation note needs correction.',
+    note: "Open it, read the Principal's remarks, correct it and put it up again.",
+    action: { label: 'Open budget management', to: m.returnedNotes.length && !m.returned.length ? '/superintendent/budgets?tab=reapp' : '/superintendent/budgets' },
+  });
   const live = s.budgets.filter(b => b.status !== 'Rejected');
   const mine = s.audit.filter(a => a.by === R && a.entity === 'Payment');
 
@@ -100,26 +118,26 @@ export default function Dashboard() {
       </PageHeader>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-6 xl:grid-cols-5">
-        <Stat className="md:col-span-3 xl:col-span-1" tone="brand" solid icon={<Landmark />} label="Government sanctioned" value={inr(m.sanctioned)} sub={`${m.sanctions} ${m.sanctions === 1 ? 'sanction' : 'sanctions'} posted this year`} onClick={() => showDetail(fundDetail(s, 'COLLEGE', 'in', R))} />
-        <Stat className="md:col-span-3 xl:col-span-1" tone="brand" icon={<NotebookPen />} label="Budget prepared" value={inr(m.prepared)} sub={`${m.preparedCount} ${m.preparedCount === 1 ? 'budget' : 'budgets'}, drafts included`} onClick={() => showDetail(budgetsDetail(s, 'Budget prepared', 'Drafts included', 'brand', live, 'No budget has been prepared yet. Start once the first sanction is posted.', 'Every budget prepared this year is counted, whatever its status, except rejected ones.', R))} />
+        <Stat className="md:col-span-3 xl:col-span-1" tone="brand" solid icon={<Landmark />} label="Block Grant received" value={inr(m.sanctioned)} sub={`${m.sanctions} ${m.sanctions === 1 ? 'instalment' : 'instalments'} received this year`} onClick={() => showDetail(fundDetail(s, BLOCK_GRANT, 'in', R))} />
+        <Stat className="md:col-span-3 xl:col-span-1" tone="brand" icon={<NotebookPen />} label="Budget prepared" value={inr(m.prepared)} sub={`${m.preparedCount} ${m.preparedCount === 1 ? 'budget' : 'budgets'}, drafts included`} onClick={() => showDetail(budgetsDetail(s, 'Budget prepared', 'Drafts included', 'brand', live, 'No budget has been prepared yet. Start once the first instalment of the Block Grant is received.', 'Every budget prepared this year is counted, whatever its status, except rejected ones.', R))} />
         <Stat className="md:col-span-2 xl:col-span-1" tone="amber" icon={<Hourglass />} label="Awaiting Principal approval" value={inr(m.awaiting)} sub={m.awaitingCount ? `${m.awaitingCount} submitted` : 'Nothing with the Principal'} onClick={() => showDetail(budgetsDetail(s, 'Awaiting Principal approval', m.awaitingCount ? `${m.awaitingCount} submitted` : 'Nothing with the Principal', 'amber', live.filter(b => b.status === 'Submitted'), 'Nothing is with the Principal right now.', 'A submitted budget cannot be edited until the Principal approves or returns it.', R))} />
         <Stat className="md:col-span-2 xl:col-span-1" tone="sky" icon={<BadgeCheck />} label="Approved budget" value={inr(m.approved)} sub={`${m.approvedCount} approved`} onClick={() => showDetail(budgetsDetail(s, 'Approved budget', `${m.approvedCount} approved`, 'sky', live.filter(b => b.status === 'Approved'), 'No budget has been approved yet.', 'Payments can be entered only against heads in an approved budget.', R))} />
-        <Stat className="col-span-2 md:col-span-2 xl:col-span-1" tone={m.available < 0 ? 'rose' : 'leaf'} icon={<Wallet />} label="Available budget" value={inr(m.available)} sub="Approved less paid and committed" onClick={() => showDetail(availableBudgetDetail(s, R))} />
+        <Stat className="col-span-2 md:col-span-2 xl:col-span-1" tone={m.available < 0 ? 'rose' : 'leaf'} icon={<Wallet />} label="Available budget" value={inr(m.available)} sub={m.held > 0 ? 'Approved less paid, committed and held in notes' : 'Approved less paid and committed'} onClick={() => showDetail(availableBudgetDetail(s, R))} />
       </div>
 
       <FundsThisYear />
 
       <SectionTitle title="Waiting at your desk" note={waitingTotal ? `${waitingTotal} ${waitingTotal === 1 ? 'item needs' : 'items need'} your attention` : 'Your desk is clear'} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <QueueCard open={() => billsDetail('Waiting at your desk', 'Payments awaiting verification', 'from the Accountant', m.bills.length ? 'amber' : 'neutral', m.bills, 'No payment is waiting. One arrives here as soon as the Accountant submits it.', m.bills.length ? 'Check the document, the amount and the budget head, then forward to the Principal.' : undefined, { label: 'Open payment verification', to: '/superintendent/payments' })} icon={<FileCheck2 />} label="Payments awaiting verification" count={m.bills.length} detail={inr(m.billAmount)} idle="No payments to verify" />
+        <QueueCard open={() => billsDetail('Waiting at your desk', 'Payments awaiting verification', 'from the Assistant', m.bills.length ? 'amber' : 'neutral', m.bills, 'No payment is waiting. One arrives here as soon as the Assistant submits it.', m.bills.length ? 'Check the document, the amount and the budget head or payment head, then forward to the Principal.' : undefined, { label: 'Open payment verification', to: '/superintendent/payments' })} icon={<FileCheck2 />} label="Payments awaiting verification" count={m.bills.length} detail={inr(m.billAmount)} idle="No payments to verify" />
         <QueueCard open={() => purchasesDetail(s, m.purchases, R)} icon={<ShoppingCart />} label="Purchases awaiting verification" count={m.purchases.length} detail={inr(m.purchaseAmount)} idle="No purchase requests waiting" />
         <QueueCard open={() => tendersDetail(s, m.tenders, R)} icon={<Gavel />} label="Tenders awaiting review" count={m.tenders.length} detail={`Estimate ${inr(m.tenderAmount)}`} idle="No tenders to review" />
-        <QueueCard open={() => budgetsDetail(s, 'Budgets returned to you', m.returned.length ? `${m.returned.length} to correct` : 'Nothing to correct', m.returned.length ? 'rose' : 'neutral', m.returned, 'No budget needs correction.', 'Open the budget, read the remarks, correct it and submit it again.', R)} icon={<Undo2 />} label="Budgets returned to you" count={m.returned.length} detail={inr(m.returnedAmount)} idle="No budget needs correction" />
+        <QueueCard open={returnedDetail} icon={<Undo2 />} label="Budgets and notes returned to you" count={returnedCount} detail={inr(m.returnedAmount + m.returnedNoteAmount)} idle="Nothing needs correction" />
       </div>
 
       <div className="mt-4 grid grid-cols-12 gap-4">
         <Card className="col-span-12 xl:col-span-8">
-          <CardTitle title="Budget and paid, by head" note="Approved allocation against what has been paid so far">
+          <CardTitle title="Budget and paid, by head" note="Block Grant: approved allocation against what has been paid so far">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><span className="h-2.5 w-2.5 rounded-full bg-brand" />Budget</span>
             <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><span className="h-2.5 w-2.5 rounded-full bg-coral" />Paid</span>
           </CardTitle>
@@ -165,7 +183,7 @@ export default function Dashboard() {
           <Card className="flex-1">
             <CardTitle title="Budgets and their status" />
             {m.budgets.length === 0 ? (
-              <Empty title="No budget prepared yet" body="Start with the original budget for the year once the first sanction is posted.">
+              <Empty title="No budget prepared yet" body="Start with the original budget for the year once the first instalment of the Block Grant is received.">
                 <Button size="sm" onClick={() => nav('/superintendent/budgets')}>Prepare budget</Button>
               </Empty>
             ) : (
@@ -175,7 +193,7 @@ export default function Dashboard() {
                     <button type="button" onClick={() => showDetail(budgetDetail(s, b, R))} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition hover:bg-ground">
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[14.5px] font-semibold">{b.title}</span>
-                        <span className="block truncate text-[12.5px] text-body">Q{b.quarter} · {b.kind} · {fmtDate(b.history[b.history.length - 1]?.at ?? s.today)}</span>
+                        <span className="block truncate text-[12.5px] text-body">{INSTALMENT[b.quarter]} · {b.kind} · {fmtDate(b.history[b.history.length - 1]?.at ?? s.today)}</span>
                       </span>
                       <span className="flex flex-none flex-col items-end gap-1">
                         <span className="num text-[14px] font-semibold">{inr(budgetTotal(b))}</span>

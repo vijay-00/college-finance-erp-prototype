@@ -3,8 +3,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BookText, CalendarDays, Check, ChevronLeft, ChevronRight, Download, Scale } from 'lucide-react';
 import { useStore } from '../../lib/store';
 import type { Fund, Journal } from '../../lib/types';
-import { accountName, bankAmount } from '../../lib/selectors';
-import { FUND_LABEL } from '../../lib/seed';
+import { accountLabel, accountName, deskOf } from '../../lib/selectors';
 import { downloadCsv, fmtDate, fmtDay, inr } from '../../lib/format';
 import { Button, Card, CardTitle, DataTable, Empty, Input, Pill, Stat, cx, type Column } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
@@ -13,11 +12,13 @@ import { VoucherModal } from './GeneralLedger';
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const debitOf = (j: Journal) => sum(j.lines.map(l => l.debit));
 const creditOf = (j: Journal) => sum(j.lines.map(l => l.credit));
-const FUNDS: Fund[] = ['COLLEGE', 'HOSTEL'];
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-function FundPill({ fund }: { fund: Fund }) {
-  return <Pill tone={fund === 'HOSTEL' ? 'leaf' : 'brand'}>{FUND_LABEL[fund]}</Pill>;
+/** The account a voucher belongs to: green for a hostel account, violet for a college account. */
+function AccountPill({ fund }: { fund: Fund }) {
+  const hostel = useStore(st => deskOf(st, fund) === 'HOSTEL');
+  const name = useStore(st => accountLabel(st, fund));
+  return <Pill tone={hostel ? 'leaf' : 'brand'}>{name}</Pill>;
 }
 
 const NAV_BUTTON = 'grid h-11 w-11 flex-none place-items-center rounded-full bg-ground text-ink transition hover:bg-brand-tint hover:text-brand disabled:opacity-40 disabled:hover:bg-ground disabled:hover:text-ink';
@@ -65,7 +66,7 @@ export default function DayBook() {
 
   const columns: Column<Journal>[] = [
     { key: 'voucher', header: 'Voucher no', render: j => <span className="num whitespace-nowrap font-semibold text-brand">{j.voucherNo}</span>, sort: j => j.voucherNo },
-    { key: 'fund', header: 'Fund', render: j => <FundPill fund={j.fund} />, sort: j => j.fund },
+    { key: 'fund', header: 'Account', render: j => <AccountPill fund={j.fund} />, sort: j => accountLabel(s, j.fund) },
     { key: 'narration', header: 'Narration', render: j => <span className="block min-w-[220px] text-body">{j.narration}</span> },
     { key: 'debit', header: 'Debit account', render: j => <span className="font-medium">{sideNames(j, 'debit')}</span>, sort: j => sideNames(j, 'debit') },
     { key: 'credit', header: 'Credit account', render: j => <span className="font-medium">{sideNames(j, 'credit')}</span>, sort: j => sideNames(j, 'credit') },
@@ -81,8 +82,8 @@ export default function DayBook() {
     downloadCsv(`day-book-${date}.csv`, [
       ['Day book', fmtDate(date)],
       [],
-      ['Voucher no', 'Date', 'Type', 'Fund', 'Narration', 'Debit account', 'Credit account', 'Amount'],
-      ...day.all.map(j => [j.voucherNo, j.date, j.kind, FUND_LABEL[j.fund], j.narration, sideNames(j, 'debit'), sideNames(j, 'credit'), debitOf(j)]),
+      ['Voucher no', 'Date', 'Type', 'Account', 'Narration', 'Debit account', 'Credit account', 'Amount'],
+      ...day.all.map(j => [j.voucherNo, j.date, j.kind, accountLabel(s, j.fund), j.narration, sideNames(j, 'debit'), sideNames(j, 'credit'), debitOf(j)]),
       ['', '', '', '', '', '', 'Total debit', day.debit],
       ['', '', '', '', '', '', 'Total credit', day.credit],
     ]);
@@ -96,10 +97,11 @@ export default function DayBook() {
     return days.slice(start, start + 7);
   }, [days, date]);
 
-  const movement = FUNDS.map(f => {
-    const moves = day.all.filter(j => j.fund === f && j.kind !== 'Opening').map(bankAmount);
-    return { fund: f, received: sum(moves.filter(n => n > 0)), paid: -sum(moves.filter(n => n < 0)) };
-  });
+  // What each bank account received and paid out on this day. Money moved between two accounts shows on both.
+  const movement = s.accounts.map(a => {
+    const lines = day.all.filter(j => j.kind !== 'Opening').flatMap(j => j.lines.filter(l => l.account === a.bank));
+    return { fund: a.id, name: a.name, hostel: a.desk === 'HOSTEL', received: sum(lines.map(l => l.debit)), paid: sum(lines.map(l => l.credit)) };
+  }).filter(m => m.received > 0 || m.paid > 0);
 
   const section = (title: string, note: string, icon: ReactNode, iconClass: string, rows: Journal[], cols: Column<Journal>[], emptyText: string) => (
     <Card>
@@ -115,7 +117,7 @@ export default function DayBook() {
 
   return (
     <>
-      <PageHeader title="Day book" subtitle="All vouchers posted on one day, across both accounts.">
+      <PageHeader title="Day book" subtitle="All vouchers posted on one day, across all accounts.">
         <Button variant="soft" icon={<Download />} disabled={day.all.length === 0} onClick={exportCsv}>Export CSV</Button>
       </PageHeader>
 
@@ -166,11 +168,12 @@ export default function DayBook() {
           icon={<Scale />} />
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-x-7 gap-y-1 rounded-[26px] bg-white px-6 py-3.5 text-[13.5px] text-body">
+      <div className="mt-3 flex flex-wrap items-center gap-x-7 gap-y-1.5 rounded-[26px] bg-white px-6 py-3.5 text-[13.5px] text-body">
         <b className="mr-auto font-display text-[15px] font-semibold text-ink">Bank movement on this day</b>
+        {movement.length === 0 && <span>No money came into or went out of any account.</span>}
         {movement.map(m => (
           <span key={m.fund} className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span className="flex items-center gap-2 font-semibold text-ink"><span className={cx('h-2.5 w-2.5 rounded-full', m.fund === 'HOSTEL' ? 'bg-leaf' : 'bg-brand')} />{FUND_LABEL[m.fund]}</span>
+            <span className="flex items-center gap-2 font-semibold text-ink"><span className={cx('h-2.5 w-2.5 rounded-full', m.hostel ? 'bg-leaf' : 'bg-brand')} />{m.name}</span>
             <span>Received<b className="num ml-1.5 font-display text-[15px] font-semibold text-ink">{inr(m.received)}</b></span>
             <span>Paid out<b className="num ml-1.5 font-display text-[15px] font-semibold text-ink">{inr(m.paid)}</b></span>
           </span>
@@ -191,7 +194,7 @@ export default function DayBook() {
           <>
             {section('Receipts', 'Money received into a bank account.', <ArrowDownLeft />, 'bg-leaf', day.receipts, columns, 'No receipts were posted on this day.')}
             {section('Payments', 'Money paid out of a bank account.', <ArrowUpRight />, 'bg-coral', day.payments, columns, 'No payments were posted on this day.')}
-            {section('Journal and contra entries', 'Opening balances, adjustments and transfers between accounts.', <ArrowLeftRight />, 'bg-sky', day.others, otherColumns, 'No journal or contra entries were posted on this day.')}
+            {section('Journal and contra entries', 'Opening balances, adjustments and money moved between accounts.', <ArrowLeftRight />, 'bg-sky', day.others, otherColumns, 'No journal or contra entries were posted on this day.')}
           </>
         )}
       </div>

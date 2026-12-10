@@ -3,28 +3,29 @@ import { useNavigate } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ArrowRight, CornerUpLeft, HandCoins, Hourglass, PiggyBank, Plus, ReceiptIndianRupee, TrendingDown, Users, Wallet } from 'lucide-react';
 import { useStore } from '../../lib/store';
-import { fundSummary, hostelByCategory, monthlyFlow, receiptRows, receiptsPaymentsAccount, type ReceiptRow } from '../../lib/selectors';
-import { BANK_LABEL } from '../../lib/seed';
+import { accountLabel, accountRows, hostelByCategory, receiptRows, receiptsPaymentsAccount, type ReceiptRow } from '../../lib/selectors';
 import { fmtDate, inr, inrShort, pct } from '../../lib/format';
 import type { HostelExpense } from '../../lib/types';
 import { PageHeader } from '../../layout/PageHeader';
 import { Tap, showDetail } from '../../components/Detail';
-import { categoryDetail, collectionDetail, expenseDetail, expensesDetail, freeToSpendDetail, fundDetail, studentsDetail, type Detail } from '../../lib/details';
+import { HostelAccountsCard } from '../../components/FundsWidget';
+import { accountsDetail, accountsFlow, accountsTotal, categoryDetail, collectionDetail, expenseDetail, expensesDetail, freeToSpendDetail, studentsDetail, type Detail } from '../../lib/details';
 import { Button, Card, CardTitle, Empty, HEX, Pill, Stat } from '../../ui';
 
 /** What the Principal wrote when the payment was sent back. (A hostel payment is a HostelExpense underneath.) */
 const principalRemarks = (e: HostelExpense) => [...e.history].reverse().find(h => h.by === 'PRINCIPAL' && h.remarks)?.remarks ?? '';
 
-/** Pop-up card for a hostel receipt that did not come from a student (student receipts use collectionDetail). */
-const otherReceiptDetail = (r: ReceiptRow): Detail => ({
+/** Pop-up card for a hostel receipt that did not come from a student (student receipts use collectionDetail). `into` is the account it reached. */
+const otherReceiptDetail = (r: ReceiptRow, into: string): Detail => ({
   kicker: `Receipt ${r.receiptNo}`, tone: 'leaf', label: r.from || r.headName, value: inr(r.amount), sub: `${fmtDate(r.date)} · ${r.mode}`, title: 'About this receipt',
   rows: [
+    { label: 'Received into', value: into },
     { label: 'Receipt head', value: r.headName },
     { label: 'Received for', value: r.description || r.headName },
     { label: 'Reference number', value: r.refNo || '—' },
     { label: 'Supporting document', value: r.document ?? 'Not attached' },
   ],
-  action: { label: 'Open receipts', to: '/warden/receipts' },
+  action: { label: 'Open receipts', to: `/warden/receipts?account=${encodeURIComponent(r.fund)}` },
 });
 
 function ChartTip({ active, payload, label }: { active?: boolean; label?: string; payload?: { name?: string; value?: number; color?: string }[] }) {
@@ -57,22 +58,25 @@ export default function WardenDashboard() {
   const s = useStore();
   const nav = useNavigate();
 
-  const f = useMemo(() => fundSummary(s, 'HOSTEL'), [s]);
-  const flow = useMemo(() => monthlyFlow(s, 'HOSTEL', s.today), [s]);
+  // The hostel keeps several accounts. The figures on this page are all of them together;
+  // the "Hostel accounts" card below shows each one.
+  const accounts = useMemo(() => accountRows(s, 'HOSTEL'), [s]);
+  const f = useMemo(() => accountsTotal(accounts), [accounts]);
+  const flow = useMemo(() => accountsFlow(s, accounts.map(a => a.account.id)), [s, accounts]);
   const byCategory = useMemo(() => hostelByCategory(s), [s]);
   const categoryTotal = byCategory.reduce((a, c) => a + c.amount, 0);
   const categoryMax = byCategory[0]?.amount ?? 0;
 
   const pending = useMemo(() => s.expenses.filter(e => e.status === 'Pending Principal Approval').slice().reverse(), [s.expenses]);
   const returned = useMemo(() => s.expenses.filter(e => e.status === 'Returned').slice().reverse(), [s.expenses]);
-  // every posted hostel receipt, newest first: from students and from anyone else, under any receipt head
-  const receipts = useMemo(() => receiptRows(s, 'HOSTEL').filter(r => r.status === 'Posted'), [s]);
+  // every posted hostel receipt in every hostel account, newest first: from students and from anyone else, under any receipt head
+  const receipts = useMemo(() => accounts.flatMap(a => receiptRows(s, a.account.id)).filter(r => r.status === 'Posted').sort((a, b) => b.date.localeCompare(a.date) || b.receiptNo.localeCompare(a.receiptNo)), [s, accounts]);
   const latest = receipts.slice(0, 6);
   // counted from the ledger, like the Receipts figure itself, so the two always agree
-  const receiptCount = useMemo(() => receiptsPaymentsAccount(s, 'HOSTEL').receipts.reduce((a, r) => a + r.count, 0), [s]);
+  const receiptCount = useMemo(() => accounts.reduce((n, a) => n + receiptsPaymentsAccount(s, a.account.id).receipts.reduce((x, r) => x + r.count, 0), 0), [s, accounts]);
   const openReceipt = (r: ReceiptRow) => {
     const c = r.source === 'collection' ? s.collections.find(x => x.id === r.id) : undefined;
-    showDetail(c ? collectionDetail(s, c, R) : otherReceiptDetail(r));
+    showDetail(c ? collectionDetail(s, c, R) : otherReceiptDetail(r, accountLabel(s, r.fund)));
   };
   const active = s.students.filter(x => x.active).length;
   const hasFlow = flow.some(m => m.inMonth > 0 || m.outMonth > 0);
@@ -80,17 +84,17 @@ export default function WardenDashboard() {
 
   return (
     <div>
-      <PageHeader title="Hostel dashboard" subtitle={`Hostel account · ${BANK_LABEL.HOSTEL} · as on ${fmtDate(s.today)}`}>
+      <PageHeader title="Hostel dashboard" subtitle={`${accounts.length === 1 ? accountLabel(s, accounts[0].account.id) : `${accounts.length} hostel accounts together`} · as on ${fmtDate(s.today)}`}>
         <Button variant="soft" className="!bg-white" icon={<ReceiptIndianRupee />} onClick={() => nav('/warden/payments?new=1')}>New payment</Button>
         <Button icon={<Plus />} onClick={() => nav('/warden/receipts?new=1')}>New receipt</Button>
       </PageHeader>
 
-      {/* the four hostel figures */}
+      {/* the four hostel figures: every hostel account together */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat tone="sky" label="Opening balance" value={inr(f.opening)} sub="Brought forward on 1 April" icon={<PiggyBank />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'opening', R))} />
-        <Stat tone="leaf" label="Receipts" value={inr(f.moneyIn)} sub={`${receiptCount} ${receiptCount === 1 ? 'receipt' : 'receipts'} this year`} icon={<HandCoins />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'in', R))} />
-        <Stat tone="amber" label="Payments" value={inr(f.spent)} sub={`${Math.round(f.spentPct)}% of opening balance + receipts`} icon={<TrendingDown />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'spent', R))} />
-        <Stat tone="leaf" solid label="Balance" value={inr(f.balance)} sub="Opening + receipts − payments" icon={<Wallet />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'balance', R))} />
+        <Stat tone="sky" label="Opening balance" value={inr(f.opening)} sub="Brought forward on 1 April" icon={<PiggyBank />} onClick={() => showDetail(accountsDetail(s, 'HOSTEL', 'opening', R))} />
+        <Stat tone="leaf" label="Receipts" value={inr(f.moneyIn)} sub={`${receiptCount} ${receiptCount === 1 ? 'receipt' : 'receipts'} this year`} icon={<HandCoins />} onClick={() => showDetail(accountsDetail(s, 'HOSTEL', 'in', R))} />
+        <Stat tone="amber" label="Payments" value={inr(f.spent)} sub={`${Math.round(f.spentPct)}% of opening balance + receipts`} icon={<TrendingDown />} onClick={() => showDetail(accountsDetail(s, 'HOSTEL', 'spent', R))} />
+        <Stat tone="leaf" solid label="Balance" value={inr(f.balance)} sub="Opening + receipts − payments" icon={<Wallet />} onClick={() => showDetail(accountsDetail(s, 'HOSTEL', 'balance', R))} />
       </div>
 
       {/* waiting, free to spend, students */}
@@ -113,6 +117,7 @@ export default function WardenDashboard() {
           </div>
           <p className="mt-auto pr-8 pt-3 text-[13px] leading-snug text-body">
             Money already waiting for the Principal's approval cannot be spent again, so it is set aside from the balance until each payment is decided.
+            {accounts.length > 1 && ' A payment can use only what is free in the account it is paid from.'}
           </p>
         </Tap>
         <div className="grid lg:col-span-3">
@@ -120,10 +125,13 @@ export default function WardenDashboard() {
         </div>
       </div>
 
+      {/* each hostel account */}
+      <HostelAccountsCard className="mt-4" />
+
       {/* charts */}
       <div className="mt-4 grid grid-cols-12 gap-4">
         <Card className="col-span-12 xl:col-span-7">
-          <CardTitle title="Receipts and payments by month" note="What came into and went out of the hostel account each month">
+          <CardTitle title="Receipts and payments by month" note={accounts.length === 1 ? 'What came into and went out of the hostel account each month' : 'What came into and went out of the hostel accounts each month, all accounts together'}>
             <Legend items={[['Receipts', HEX.leaf], ['Payments', HEX.coral]]} />
           </CardTitle>
           {hasFlow ? (
@@ -147,7 +155,7 @@ export default function WardenDashboard() {
         </Card>
 
         <Card className="col-span-12 xl:col-span-5">
-          <CardTitle title="Approved payments by head" note={categoryTotal > 0 ? `${inr(categoryTotal)} approved and posted this year` : 'Posted to the hostel account after approval'} />
+          <CardTitle title="Approved payments by head" note={categoryTotal > 0 ? `${inr(categoryTotal)} approved and posted this year` : 'Posted to the hostel account it is paid from after approval'} />
           {byCategory.length === 0 ? (
             <Empty icon={<ReceiptIndianRupee />} title="No approved payments yet" body="Payment heads appear here once the Principal approves a payment." />
           ) : (
@@ -190,7 +198,7 @@ export default function WardenDashboard() {
                     <span className="grid h-10 w-10 flex-none place-items-center rounded-[14px] bg-amber-tint text-amber-deep"><Hourglass className="h-4 w-4" /></span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14px] font-semibold">{e.description}</span>
-                      <span className="block truncate text-[12.5px] text-body">{e.category} · sent {fmtDate(e.history[e.history.length - 1]?.at ?? e.date)}</span>
+                      <span className="block truncate text-[12.5px] text-body">{e.category} · {accountLabel(s, e.fund)} · sent {fmtDate(e.history[e.history.length - 1]?.at ?? e.date)}</span>
                     </span>
                     <span className="num text-[14px] font-semibold">{inr(e.amount)}</span>
                   </button>
@@ -218,7 +226,7 @@ export default function WardenDashboard() {
                     <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{e.description}</span>
                     <span className="num text-[14px] font-semibold">{inr(e.amount)}</span>
                   </div>
-                  <div className="mt-0.5 text-[12.5px] text-body">{e.expNo} · {e.category}</div>
+                  <div className="mt-0.5 text-[12.5px] text-body">{e.expNo} · {e.category} · {accountLabel(s, e.fund)}</div>
                   <div className="mt-2.5 rounded-xl bg-white px-3 py-2 text-[13px] text-ink">
                     <span className="block text-[11.5px] font-bold uppercase tracking-wider text-rose-deep">Principal's remarks</span>
                     {principalRemarks(e) || 'No remarks were recorded.'}
@@ -234,7 +242,7 @@ export default function WardenDashboard() {
         </Card>
 
         <Card className="flex flex-col">
-          <CardTitle title="Latest receipts" note="Most recent money into the hostel account" />
+          <CardTitle title="Latest receipts" note={accounts.length === 1 ? 'Most recent money into the hostel account' : 'Most recent money into the hostel accounts'} />
           {latest.length === 0 ? (
             <Empty icon={<HandCoins />} title="No receipts yet" body="Each receipt you record gets its own number and is posted at once.">
               <Button size="sm" icon={<Plus />} onClick={() => nav('/warden/receipts?new=1')}>New receipt</Button>
@@ -247,7 +255,7 @@ export default function WardenDashboard() {
                     <span className="grid h-10 w-10 flex-none place-items-center rounded-[14px] bg-leaf-tint text-leaf"><HandCoins className="h-4 w-4" /></span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14px] font-semibold">{r.from || r.headName}</span>
-                      <span className="block truncate text-[12.5px] text-body">{r.receiptNo} · {r.headName} · {fmtDate(r.date)}</span>
+                      <span className="block truncate text-[12.5px] text-body">{r.receiptNo} · {r.headName} · {fmtDate(r.date)}{accounts.length > 1 ? ` · ${accountLabel(s, r.fund)}` : ''}</span>
                     </span>
                     <span className="num text-[14px] font-semibold text-leaf">{inr(r.amount)}</span>
                   </button>

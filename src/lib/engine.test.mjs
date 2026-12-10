@@ -32,37 +32,37 @@ S().login('PRINCIPAL');
 S().loadScenario('loaded');
 let col = sel.fundSummary(S(), 'COLLEGE'), hos = sel.fundSummary(S(), 'HOSTEL');
 eq('college opening', col.opening, 5580000);
-eq('college sanctioned', col.moneyIn, 36000000);
+eq('college received (3 instalments and June interest)', col.moneyIn, 36080833);
 eq('college spent', col.spent, 27580000);
-eq('college balance', col.balance, 14000000);
+eq('college balance', col.balance, 14080833);
 eq('hostel opening', hos.opening, 660000);
-eq('hostel collection', hos.moneyIn, 3400000);
+eq('hostel received (fees and June interest)', hos.moneyIn, 3413913);
 eq('hostel spent', hos.spent, 1920000);
-eq('hostel balance', hos.balance, 2140000);
-eq('approved budget', sel.approvedBudgetTotal(S()), 42500000);
+eq('hostel balance', hos.balance, 2153913);
+eq('approved budget', sel.approvedBudgetTotal(S()), 41500000);
 eq('students', S().students.length, 30);
 yes('at least 20 bills', S().bills.length >= 20);
 allChecks('loaded');
 const q0 = sel.principalQueue(S(), S().today);
-eq('principal queue size', q0.length, 4 + 1 + 1 + 1 + 3);
+eq('principal queue size', q0.length, 4 + 1 + 1 + 1 + 1 + 3); // payments, budget, re-appropriation, purchase, tender, hostel
 
 // ── permissions: a role cannot do another role's work ──
 as('ACCOUNTANT');
 const anyPending = S().bills.find(b => b.status === 'Pending Principal Approval');
 yes('accountant cannot approve a bill', !S().decideBill(anyPending.id, 'approve', '').ok);
-yes('accountant cannot create a budget', !S().saveBudget({ title: 'x', quarter: 3, kind: 'Revised', sanctionRef: '', lines: [{ headId: 'H001', amount: 1000 }], remarks: '' }).ok);
+yes('accountant cannot create a budget', !S().saveBudget({ title: 'x', quarter: 3, kind: 'Revised', sanctionRef: '', lines: [{ headId: 'H3302', amount: 1000 }], remarks: '' }).ok);
 as('WARDEN');
 yes('warden cannot record a sanction', !S().saveSanction({ quarter: 4, refNo: 'X', date: S().today, department: 'd', amount: 1, contra: 1, remarks: '' }).ok);
 
 // ── bill: accountant → superintendent → principal → payment → ledger ──
 as('ACCOUNTANT');
-const before = sel.headRow(S(), 'H005');
-yes('bill over available budget is refused', !S().saveBill({ date: S().today, headId: 'H005', subhead: 'Equipment', vendor: 'Test Vendor', invoiceNo: 'T-1', description: 'Too large', amount: before.available + 1, contra: before.available + 1, tax: 0, remarks: '' }).ok);
-const r1 = S().saveBill({ date: S().today, headId: 'H005', subhead: 'Equipment', vendor: 'Test Vendor', invoiceNo: 'T-2', description: 'Spectrum analyser', amount: 250000, contra: 250000, tax: 38136, remarks: '' });
+const before = sel.headRow(S(), 'H1901');
+yes('bill over available budget is refused', !S().saveBill({ date: S().today, headId: 'H1901', subhead: 'General', vendor: 'Test Vendor', invoiceNo: 'T-1', description: 'Too large', amount: before.available + 1, contra: before.available + 1, tax: 0, remarks: '' }).ok);
+const r1 = S().saveBill({ date: S().today, headId: 'H1901', subhead: 'General', vendor: 'Test Vendor', invoiceNo: 'T-2', description: 'Spectrum analyser', amount: 250000, contra: 250000, tax: 38136, remarks: '' });
 yes('bill draft saved', r1.ok);
-yes('duplicate invoice refused', !S().saveBill({ date: S().today, headId: 'H005', subhead: 'Equipment', vendor: 'Test Vendor', invoiceNo: 'T-2', description: 'dup', amount: 100, contra: 100, tax: 0, remarks: '' }).ok);
+yes('duplicate invoice refused', !S().saveBill({ date: S().today, headId: 'H1901', subhead: 'General', vendor: 'Test Vendor', invoiceNo: 'T-2', description: 'dup', amount: 100, contra: 100, tax: 0, remarks: '' }).ok);
 yes('bill submitted', S().submitBill(r1.id).ok);
-eq('commitment reserved', sel.headRow(S(), 'H005').committed, before.committed + 250000);
+eq('commitment reserved', sel.headRow(S(), 'H1901').committed, before.committed + 250000);
 yes('accountant cannot pay before approval', !S().payBill(r1.id, { mode: 'NEFT', ref: 'X1' }).ok);
 as('SUPERINTENDENT');
 yes('return needs remarks', !S().verifyBill(r1.id, 'return', '').ok);
@@ -74,26 +74,26 @@ as('ACCOUNTANT');
 yes('payment needs a reference', !S().payBill(r1.id, { mode: 'NEFT', ref: '' }).ok);
 yes('accountant pays', S().payBill(r1.id, { mode: 'NEFT', ref: 'NEFT000123' }).ok);
 eq('college spent after payment', sel.fundSummary(S(), 'COLLEGE').spent, 27580000 + 250000);
-eq('head paid after payment', sel.headRow(S(), 'H005').paid, before.paid + 250000);
-eq('commitment released', sel.headRow(S(), 'H005').committed, before.committed);
+eq('head paid after payment', sel.headRow(S(), 'H1901').paid, before.paid + 250000);
+eq('commitment released', sel.headRow(S(), 'H1901').committed, before.committed);
 yes('cannot pay twice', !S().payBill(r1.id, { mode: 'NEFT', ref: 'NEFT000124' }).ok);
 allChecks('after bill flow');
 
 // ── budget: only approved allocations count ──
-const allocBefore = sel.headRow(S(), 'H006').allocated;
+const allocBefore = sel.headRow(S(), 'H6801').allocated;
 as('PRINCIPAL');
 const q3 = S().budgets.find(b => b.status === 'Submitted');
-eq('submitted budget does not count yet', sel.headRow(S(), 'H006').allocated, allocBefore);
+eq('submitted budget does not count yet', sel.headRow(S(), 'H6801').allocated, allocBefore);
 yes('principal approves budget', S().decideBudget(q3.id, 'approve', '').ok);
-eq('approved budget now counts', sel.headRow(S(), 'H006').allocated, allocBefore + 350000);
+eq('approved budget now counts', sel.headRow(S(), 'H6801').allocated, allocBefore + 350000);
 
 // ── sanction: draft does not hit the ledger, posting does ──
 as('ACCOUNTANT');
 const s1 = S().saveSanction({ quarter: 4, refNo: 'HE/TE/2027/Q4/0021', date: S().today, department: 'Higher Education Department', amount: 12000000, contra: 12000000, remarks: '' });
-eq('draft sanction not in ledger', sel.fundSummary(S(), 'COLLEGE').moneyIn, 36000000);
+eq('draft sanction not in ledger', sel.fundSummary(S(), 'COLLEGE').moneyIn, 36080833);
 yes('duplicate sanction ref refused', !S().saveSanction({ quarter: 4, refNo: 'HE/TE/2027/Q4/0021', date: S().today, department: 'x', amount: 5, contra: 5, remarks: '' }).ok);
 yes('sanction posted', S().postSanction(s1.id).ok);
-eq('posted sanction in ledger', sel.fundSummary(S(), 'COLLEGE').moneyIn, 48000000);
+eq('posted sanction in ledger', sel.fundSummary(S(), 'COLLEGE').moneyIn, 48080833);
 allChecks('after sanction and budget');
 
 // ── hostel example: ₹800 in, ₹300 submitted, ₹500 free ──
@@ -124,7 +124,7 @@ allChecks('hostel example');
 // ── fresh year: no budget means no bills ──
 S().loadScenario('fresh');
 as('ACCOUNTANT');
-yes('fresh year: bill refused without approved budget', !S().saveBill({ date: S().today, headId: 'H001', subhead: '', vendor: 'V', invoiceNo: '1', description: 'x', amount: 100, contra: 100, tax: 0, remarks: '' }).ok);
+yes('fresh year: bill refused without approved budget', !S().saveBill({ date: S().today, headId: 'H3302', subhead: '', vendor: 'V', invoiceNo: '1', description: 'x', amount: 100, contra: 100, tax: 0, remarks: '' }).ok);
 allChecks('fresh');
 
 // ── receipts: any number of heads, one head per receipt, drafts do not touch the books ──
@@ -186,27 +186,27 @@ allChecks('fresh');
   as('ACCOUNTANT');
   const count = () => S().journals.length + S().receipts.length + S().sanctions.length + S().bills.length + S().collections.length + S().expenses.length;
   const start = count();
-  const head = S().receiptHeads.find(h => h.fund === 'COLLEGE' && h.kind === 'other');
+  const head = S().receiptHeads.find(h => h.desk === 'COLLEGE' && h.kind === 'other');
   const rc = { fund: 'COLLEGE', headId: head.id, date: S().today, from: 'Canteen contractor', mode: 'Cheque', refNo: 'CHQ-9', description: 'Rent' };
   const r0 = S().saveReceipt({ ...rc, amount: 8000, contra: 0 });
-  yes('receipt without its credit side is refused', !r0.ok && /credit side/.test(r0.error));
+  yes('receipt without its debit side is refused', !r0.ok && /debit side/.test(r0.error));
   const r1 = S().saveReceipt({ ...rc, amount: 8000, contra: 800 });
   yes('receipt whose two sides differ is refused', !r1.ok && /do not agree/.test(r1.error));
   const g = { quarter: 4, refNo: 'HE/TE/DE/0001', date: S().today, department: 'Higher Education Department', remarks: '' };
-  yes('government grant without its credit side is refused', !S().saveSanction({ ...g, amount: 500000, contra: 0 }).ok);
+  yes('government grant without its debit side is refused', !S().saveSanction({ ...g, amount: 500000, contra: 0 }).ok);
   yes('government grant whose two sides differ is refused', !S().saveSanction({ ...g, amount: 500000, contra: 50000 }).ok);
   const room = S().heads.map(h => ({ id: h.id, sub: h.subheads[0] ?? '', ...sel.headRow(S(), h.id) })).find(x => x.available >= 1000);
   yes('a budget head with money is available for the test', !!room);
   const pay = { date: S().today, headId: room.id, subhead: room.sub, vendor: 'Double Entry Traders', invoiceNo: 'DE-1', description: 'Stationery', tax: 0, remarks: '' };
   const p0 = S().saveBill({ ...pay, amount: 1000, contra: 0 });
-  yes('payment without its debit side is refused', !p0.ok && /debit side/.test(p0.error));
+  yes('payment without its credit side is refused', !p0.ok && /credit side/.test(p0.error));
   yes('payment whose two sides differ is refused', !S().saveBill({ ...pay, amount: 1000, contra: 100 }).ok);
   as('WARDEN');
   const st = S().students[0];
-  yes('student receipt without its credit side is refused', !S().recordCollection({ studentId: st.id, amount: 700, contra: 0, mode: 'Cash', description: '' }).ok);
+  yes('student receipt without its debit side is refused', !S().recordCollection({ studentId: st.id, amount: 700, contra: 0, mode: 'Cash', description: '' }).ok);
   yes('student receipt whose two sides differ is refused', !S().recordCollection({ studentId: st.id, amount: 700, contra: 70, mode: 'Cash', description: '' }).ok);
   const hx = { category: S().expenseHeads[0], description: 'Vegetables', vendor: 'Market', remarks: '' };
-  yes('hostel payment without its debit side is refused', !S().submitExpense({ ...hx, amount: 300, contra: 0 }).ok);
+  yes('hostel payment without its credit side is refused', !S().submitExpense({ ...hx, amount: 300, contra: 0 }).ok);
   yes('hostel payment whose two sides differ is refused', !S().submitExpense({ ...hx, amount: 300, contra: 30 }).ok);
   eq('nothing was saved or posted by a one-sided entry', count(), start);
   as('ACCOUNTANT');
@@ -221,5 +221,130 @@ allChecks('fresh');
   allChecks('double entry');
 }
 
-console.log(failed ? `\n${failed} FAILED` : `\nAll engine tests passed (${inr(14000000)} college balance confirmed).`);
+// ── all accounts: every bank account has its own receipts, payments and statement ──
+{
+  S().loadScenario('fresh');
+  as('ACCOUNTANT');
+  const college = sel.accountsOf(S(), 'COLLEGE'), hostel = sel.accountsOf(S(), 'HOSTEL');
+  eq('college has the Block Grant account and 33 others', college.length, 34);
+  eq('hostel starts with four accounts', hostel.length, 4);
+  yes('every account balance comes from its own ledger', sel.accountRows(S()).every(r => r.balance === sel.accountBalance(S(), r.account.bank)));
+  eq('Block Grant heads are the 27 government heads', S().heads.length, 27);
+  eq('ten of them are Non Salary I', S().heads.filter(h => h.group === 'Non Salary I').length, 10);
+  yes('there is no salary head', !S().heads.some(h => /salary/i.test(h.name) && !/non/i.test(h.name)));
+
+  // a receipt into another account, under a head of the college office
+  const fees = S().receiptHeads.find(h => h.id === 'RH-FEE-C');
+  const spf = sel.fundSummary(S(), 'A-SPF');
+  const r = S().saveReceipt({ fund: 'A-SPF', headId: fees.id, date: S().today, from: 'Students', amount: 90000, contra: 90000, mode: 'Bank transfer', refNo: 'U1', description: 'Special fees' });
+  yes('receipt into the Special Fees account', r.ok && S().postReceipt(r.id).ok);
+  eq('Special Fees balance rises', sel.fundSummary(S(), 'A-SPF').balance, spf.balance + 90000);
+  eq('Block Grant balance is untouched', sel.fundSummary(S(), 'COLLEGE').balance, 17580000);
+  yes('the government grant head cannot be used on another account', !sel.receiptHeadsFor(S(), 'A-SPF').some(h => h.kind === 'grant'));
+  yes('warden cannot record into a college account', (as('WARDEN'), !S().saveReceipt({ fund: 'A-SPF', headId: fees.id, date: S().today, from: 'x', amount: 1, contra: 1, mode: 'Cash', refNo: '', description: '' }).ok));
+
+  // a payment from another account: same desks, a payment head instead of a budget head, limited by the account's free balance
+  as('ACCOUNTANT');
+  const pay = { fund: 'A-SPF', category: 'Student activities', date: S().today, headId: '', subhead: '', vendor: 'Sports shop', invoiceNo: 'SP-1', description: 'Sports meet', tax: 0, remarks: '' };
+  yes('payment without a payment head refused', !S().saveBill({ ...pay, category: '', amount: 5000, contra: 5000 }).ok);
+  const freeSpf = sel.fundSummary(S(), 'A-SPF').available;
+  yes('payment above the free balance of the account refused', !S().saveBill({ ...pay, amount: freeSpf + 1, contra: freeSpf + 1 }).ok);
+  const p = S().saveBill({ ...pay, amount: 5000, contra: 5000 });
+  yes('payment from the Special Fees account saved and submitted', p.ok && S().submitBill(p.id).ok);
+  eq('it is set aside from that account', sel.fundSummary(S(), 'A-SPF').pending, 5000);
+  as('SUPERINTENDENT');
+  yes('superintendent verifies it', S().verifyBill(p.id, 'approve', '').ok);
+  as('PRINCIPAL');
+  yes('principal approves it', S().decideBill(p.id, 'approve', '').ok);
+  as('ACCOUNTANT');
+  yes('assistant pays it', S().payBill(p.id, { mode: 'NEFT', ref: 'UTR-SP-1' }).ok);
+  eq('Special Fees balance after paying', sel.fundSummary(S(), 'A-SPF').balance, spf.balance + 90000 - 5000);
+  eq('its statement shows the payment head', sel.receiptsPaymentsAccount(S(), 'A-SPF').payments.find(x => x.label === 'Student activities')?.amount, 5000);
+  yes('no budget head was touched', S().heads.every(h => sel.headRow(S(), h.id).paid === 0));
+
+  // money moved between two accounts: one entry, both statements
+  const ctc = sel.fundSummary(S(), 'A-CTC').balance, crp = sel.fundSummary(S(), 'A-CRP').balance;
+  const tr = { from: 'A-CTC', to: 'A-CRP', amount: 250000, date: S().today, refNo: 'CHQ-1', description: 'Share of consultancy income' };
+  yes('transfer to the same account refused', !S().recordTransfer({ ...tr, to: 'A-CTC' }).ok);
+  yes('transfer above the free balance refused', !S().recordTransfer({ ...tr, amount: ctc + 1 }).ok);
+  yes('transfer between a college and a hostel account refused', !S().recordTransfer({ ...tr, to: 'HOSTEL' }).ok);
+  yes('transfer recorded', S().recordTransfer(tr).ok);
+  eq('the giving account goes down', sel.fundSummary(S(), 'A-CTC').balance, ctc - 250000);
+  eq('the receiving account goes up', sel.fundSummary(S(), 'A-CRP').balance, crp + 250000);
+  eq('shown as a transfer out', sel.receiptsPaymentsAccount(S(), 'A-CTC').payments.find(x => /^Transfer to Corpus Fund/.test(x.label))?.amount, 250000);
+  eq('shown as a transfer in', sel.receiptsPaymentsAccount(S(), 'A-CRP').receipts.find(x => /^Transfer from Consulting/.test(x.label))?.amount, 250000);
+  eq('listed with the receipts of the receiving account', sel.receiptRows(S(), 'A-CRP').filter(x => x.source === 'transfer').length, 1);
+
+  // accounts can be added and renamed; the hostel's accounts are the Warden's to set up
+  yes('assistant cannot add a hostel account', !S().addAccount({ desk: 'HOSTEL', name: 'Mess account', group: 'Hostel', note: '', opening: 0 }).ok);
+  const a = S().addAccount({ desk: 'COLLEGE', name: 'Alumni Fund', group: 'Office', note: 'Donations from alumni', opening: 40000 });
+  yes('assistant adds a college account with an opening balance', a.ok);
+  eq('its opening balance is in the books', sel.fundSummary(S(), a.id).opening, 40000);
+  yes('same account name refused', !S().addAccount({ desk: 'COLLEGE', name: 'alumni fund', group: 'Office', note: '', opening: 0 }).ok);
+  as('WARDEN');
+  const h = S().addAccount({ desk: 'HOSTEL', name: 'Mess account', group: 'Hostel', note: 'Mess charges and provisions', opening: 0 });
+  yes('warden adds a hostel account', h.ok);
+  yes('warden renames a hostel account', S().updateAccount('H-2', 'Hostel caution deposit account', 'Refundable deposits of hostel students').ok);
+  eq('the new name is used', sel.accountLabel(S(), 'H-2'), 'Hostel caution deposit account');
+  yes('warden cannot rename a college account', !S().updateAccount('A-SPF', 'x', '').ok);
+  const st = S().students[0];
+  yes('student receipt into the new hostel account', S().recordCollection({ fund: h.id, studentId: st.id, amount: 1500, contra: 1500, mode: 'Cash', description: 'Mess charges' }).ok);
+  eq('it is in that account only', sel.fundSummary(S(), h.id).balance, 1500);
+  yes('hostel payment from the new account', S().submitExpense({ fund: h.id, category: S().expenseHeads[0], description: 'Provisions', amount: 1000, contra: 1000, vendor: 'Stores', remarks: '' }).ok);
+  yes('it cannot spend more than that account holds', !S().submitExpense({ fund: h.id, category: S().expenseHeads[0], description: 'More', amount: 600, contra: 600, vendor: 'Stores', remarks: '' }).ok);
+  as('PRINCIPAL');
+  yes('principal approves the hostel payment', S().decideExpense(S().expenses.at(-1).id, 'approve', '').ok);
+  eq('it left the account it was paid from', sel.fundSummary(S(), h.id).balance, 500);
+  eq('the first hostel account is untouched', sel.fundSummary(S(), 'HOSTEL').balance, 660000);
+  allChecks('all accounts');
+
+  S().loadScenario('loaded');
+  eq('loaded: Block Grant balance', sel.fundSummary(S(), 'COLLEGE').balance, 14080833);
+  yes('loaded: other accounts have receipts, payments and transfers', sel.fundSummary(S(), 'A-CTC').moneyIn > 0 && sel.fundSummary(S(), 'A-CTC').spent > 0 && S().transfers.length === 4);
+  yes('loaded: every Block Grant payment sits on a real head', S().bills.filter(b => b.fund === 'COLLEGE').every(b => S().heads.some(x => x.id === b.headId)));
+  allChecks('loaded, all accounts');
+}
+
+// ── re-appropriation: budget moved between heads by the Principal's note order ──
+{
+  S().loadScenario('loaded');
+  const ordered = S().reappropriations.filter(m => m.status === 'Approved');
+  eq('loaded: two note orders already made', ordered.length, 2);
+  eq('wages lost what was moved out', sel.headRow(S(), 'H02').allocated, 500000 - 300000);
+  eq('contract payment gained it', sel.headRow(S(), 'H3304').allocated, 2000000 + 300000);
+  const furniture = sel.headRow(S(), 'H0505');
+  eq('budget in a waiting note is set aside', furniture.reservedOut, 150000);
+  as('ACCOUNTANT');
+  yes('assistant cannot put up a re-appropriation', !S().saveReappropriation({ fromHeadId: 'H0503', toHeadId: 'H6801', amount: 1000, reason: 'x' }).ok);
+  as('SUPERINTENDENT');
+  const totalBefore = sel.headRows(S()).reduce((a, r) => a + r.allocated, 0);
+  const water = sel.headRow(S(), 'H0603');
+  yes('same head refused', !S().saveReappropriation({ fromHeadId: 'H0603', toHeadId: 'H0603', amount: 1000, reason: 'x' }).ok);
+  yes('more than is left refused', !S().saveReappropriation({ fromHeadId: 'H0603', toHeadId: 'H6801', amount: water.available + 1, reason: 'x' }).ok);
+  yes('a reason is needed', !S().saveReappropriation({ fromHeadId: 'H0603', toHeadId: 'H6801', amount: 1000, reason: ' ' }).ok);
+  const n = S().saveReappropriation({ fromHeadId: 'H0603', toHeadId: 'H6801', amount: 20000, reason: 'Water charges came in lower than budgeted.' });
+  yes('superintendent puts up a note', n.ok);
+  eq('the amount is set aside from water at once', sel.headRow(S(), 'H0603').available, water.available - 20000);
+  eq('books do not get it until the order', sel.headRow(S(), 'H6801').allocated, sel.headRow(S(), 'H6801').budgeted + sel.headRow(S(), 'H6801').movedIn);
+  as('PRINCIPAL');
+  yes('principal sees it waiting', sel.principalQueue(S(), S().today).some(x => x.kind === 'reapp' && x.id === n.id));
+  yes('return needs remarks', !S().decideReappropriation(n.id, 'return', '').ok);
+  yes('principal returns it', S().decideReappropriation(n.id, 'return', 'Attach the water bills of the last three months.').ok);
+  eq('returned note frees the amount', sel.headRow(S(), 'H0603').available, water.available);
+  as('SUPERINTENDENT');
+  yes('corrected and put up again', S().saveReappropriation({ fromHeadId: 'H0603', toHeadId: 'H6801', amount: 20000, reason: 'Water charges came in lower than budgeted.', document: 'water-bills.pdf' }, n.id).ok);
+  as('PRINCIPAL');
+  const books = sel.headRow(S(), 'H6801');
+  yes('principal orders it', S().decideReappropriation(n.id, 'approve', '').ok);
+  const m = S().reappropriations.find(x => x.id === n.id);
+  eq('the note order number follows the last one', m.noteOrderNo, '1331/A1/' + S().today.slice(0, 4));
+  eq('and is dated today', m.orderDate, S().today);
+  eq('cost of books gains it', sel.headRow(S(), 'H6801').allocated, books.allocated + 20000);
+  eq('water loses it', sel.headRow(S(), 'H0603').allocated, water.allocated - 20000);
+  eq('the Block Grant budget total is unchanged', sel.headRows(S()).reduce((a, r) => a + r.allocated, 0), totalBefore);
+  yes('an ordered note cannot be ordered again', !S().decideReappropriation(n.id, 'approve', '').ok);
+  allChecks('re-appropriation');
+}
+
+console.log(failed ? `\n${failed} FAILED` : `\nAll engine tests passed (${inr(14080833)} Block Grant balance confirmed).`);
 process.exit(failed ? 1 : 0);

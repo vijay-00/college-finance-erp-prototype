@@ -11,7 +11,7 @@ import { PageHeader } from '../../layout/PageHeader';
 
 const GROUPS: { prefix: string; label: string }[] = [
   { prefix: '1', label: 'Bank accounts' },
-  { prefix: '3', label: 'Funds' },
+  { prefix: '3', label: 'Opening balances' },
   { prefix: '4', label: 'Income' },
   { prefix: '5', label: 'Expenses' },
 ];
@@ -145,7 +145,7 @@ export default function TrialBalance() {
         )}
         <div className="mt-4 flex items-start gap-3 rounded-2xl bg-sky-tint px-4 py-3 text-[13.5px] text-body">
           <Info className="mt-0.5 h-4 w-4 flex-none text-sky" />
-          <span>Figures come from posted ledger entries only. A payment counts when the Accountant pays it and a hostel expense when the Principal approves it. Drafts and items waiting for approval are not included.</span>
+          <span>Figures come from posted ledger entries only. A college payment counts when the Assistant pays it and a hostel payment when the Principal approves it. Drafts and items waiting for approval are not included.</span>
         </div>
       </Card>
     </>
