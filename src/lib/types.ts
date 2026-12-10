@@ -65,6 +65,8 @@ export interface ReceiptHead { id: string; fund: Fund; name: string; kind: 'gran
 export interface Receipt {
   id: string; receiptNo: string; fund: Fund; headId: string; date: string; from: string; amount: number; mode: string;
   refNo: string; description: string; document?: string; status: 'Draft' | 'Posted'; history: HistoryEvent[];
+  /** Set when the receipt was booked straight from a bank statement line (bank interest). */
+  bankLineId?: string;
 }
 export type ExpenseStatus = 'Pending Principal Approval' | 'Approved' | 'Returned' | 'Rejected';
 export const EXPENSE_CATEGORIES = ['Food and Groceries', 'Vegetables', 'Milk', 'Gas', 'Kitchen Supplies', 'Cleaning Supplies', 'Maintenance', 'Electricity', 'Water', 'Other Expenses'] as const;

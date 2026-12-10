@@ -8,6 +8,8 @@ import { EXPENSE_CATEGORIES, type ExpenseStatus, type HostelExpense } from '../.
 import { PageHeader } from '../../layout/PageHeader';
 import { Button, Card, CardTitle, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, MoneyInput, Pill, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
 
+// The Warden's Payments page (/warden/payments). A hostel payment is kept as a HostelExpense underneath
+// (s.expenses, submitExpense, decideExpense), and its payment head is the `category` field.
 type Tab = 'all' | 'pending' | 'approved' | 'returned' | 'rejected';
 const TAB_STATUS: Record<Exclude<Tab, 'all'>, ExpenseStatus> = { pending: 'Pending Principal Approval', approved: 'Approved', returned: 'Returned', rejected: 'Rejected' };
 const isTab = (x: string | null): x is Tab => x === 'all' || x === 'pending' || x === 'approved' || x === 'returned' || x === 'rejected';
@@ -26,7 +28,7 @@ function PanelRow({ label, value, tone, big }: { label: string; value: string; t
   );
 }
 
-export default function Expenses() {
+export default function Payments() {
   const s = useStore();
   const [params, setParams] = useSearchParams();
 
@@ -74,16 +76,16 @@ export default function Expenses() {
 
   const save = () => {
     if (!Number.isInteger(form.amount)) { toast('Enter the amount in whole rupees.', 'error'); return; }
-    if (!form.vendor.trim()) { toast('Enter the vendor or shop the payment is from.', 'error'); return; }
+    if (!form.vendor.trim()) { toast('Enter the vendor or shop being paid.', 'error'); return; }
     const input: ExpenseInput = { ...form, description: form.description.trim(), vendor: form.vendor.trim(), remarks: form.remarks.trim() };
     const res = useStore.getState().submitExpense(input, editId);
-    if (report(res, editId ? 'Expense corrected and sent to the Principal again' : 'Expense sent to the Principal for approval')) { setFormOpen(false); setTab(t => (t === 'all' ? t : 'pending')); }
+    if (report(res, editId ? 'Payment corrected and sent to the Principal again' : 'Payment submitted for approval')) { setFormOpen(false); setTab(t => (t === 'all' ? t : 'pending')); }
   };
 
   const columns: Column<HostelExpense>[] = [
-    { key: 'expNo', header: 'Expense no', sort: e => e.expNo, render: e => <span className="num whitespace-nowrap font-semibold">{e.expNo}</span> },
+    { key: 'expNo', header: 'Payment no', sort: e => e.expNo, render: e => <span className="num whitespace-nowrap font-semibold">{e.expNo}</span> },
     { key: 'date', header: 'Date', sort: e => e.date, render: e => <span className="whitespace-nowrap text-body">{fmtDate(e.date)}</span> },
-    { key: 'category', header: 'Category', sort: e => e.category, render: e => e.category },
+    { key: 'category', header: 'Payment head', sort: e => e.category, render: e => e.category },
     { key: 'description', header: 'Description', render: e => (
       <span className="block min-w-[150px]">
         <span className="block font-medium">{e.description}</span>
@@ -91,29 +93,32 @@ export default function Expenses() {
       </span>
     ) },
     { key: 'vendor', header: 'Vendor', sort: e => e.vendor, render: e => <span className="whitespace-nowrap text-body">{e.vendor || '—'}</span> },
+    { key: 'document', header: 'Document', sort: e => (e.document ? 0 : 1), render: e => e.document
+      ? <span title={e.document} aria-label={`Attached: ${e.document}`} className="inline-grid h-7 w-7 place-items-center rounded-full bg-leaf-tint text-leaf"><Paperclip className="h-3.5 w-3.5" /></span>
+      : <span className="text-[12.5px] text-mute">None</span> },
     { key: 'amount', header: 'Amount', align: 'right', sort: e => e.amount, render: e => <span className="font-semibold">{inr(e.amount)}</span> },
     { key: 'status', header: 'Status', sort: e => e.status, render: e => <StatusPill status={e.status} /> },
   ];
 
   return (
     <div>
-      <PageHeader title="Hostel expenses" subtitle="Submit hostel expenses to the Principal. An expense is posted to the hostel account only after it is approved.">
-        <Button icon={<Plus />} onClick={openNew}>Submit expense</Button>
+      <PageHeader title="Payments" subtitle="Submit each hostel payment to the Principal with its supporting document. A payment is posted to the hostel account only after it is approved.">
+        <Button icon={<Plus />} onClick={openNew}>New payment</Button>
       </PageHeader>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat tone="leaf" solid label="Balance" value={inr(f.balance)} sub="In the hostel account today" icon={<Wallet />} />
         <Stat tone="amber" label="Waiting for approval" value={inr(f.pending)} sub={count('Pending Principal Approval') === 0 ? 'Nothing is with the Principal' : `${count('Pending Principal Approval')} with the Principal`} icon={<Hourglass />} />
         <Stat tone="leaf" label="Free to spend" value={inr(f.available)} sub="Balance − waiting for approval" icon={<PiggyBank />} />
-        <Stat tone="sky" label="Approved this year" value={inr(approvedTotal)} sub={`${approvedThisFy.length} ${approvedThisFy.length === 1 ? 'expense' : 'expenses'} posted · FY ${s.fy}`} icon={<CircleCheck />} />
+        <Stat tone="sky" label="Approved this year" value={inr(approvedTotal)} sub={`${approvedThisFy.length} ${approvedThisFy.length === 1 ? 'payment' : 'payments'} posted · FY ${s.fy}`} icon={<CircleCheck />} />
       </div>
 
       {/* the rule, always in view */}
       <div className="mt-3 flex items-start gap-3 rounded-[26px] bg-sky-tint px-5 py-4">
         <span className="grid h-9 w-9 flex-none place-items-center rounded-xl bg-sky text-white"><ShieldCheck className="h-[17px] w-[17px]" /></span>
         <p className="min-w-0 self-center text-[14px] leading-snug text-ink">
-          <span className="font-semibold">An expense is posted to the hostel account only after the Principal approves it.</span>{' '}
-          While it waits, the amount is set aside from the free balance. Returned and rejected expenses free the amount again, and rejected expenses are never posted.
+          <span className="font-semibold">A payment is posted to the hostel account only after the Principal approves it.</span>{' '}
+          While it waits, the amount is set aside from the free balance. Returned and rejected payments free the amount again, and rejected payments are never posted.
         </p>
       </div>
 
@@ -134,7 +139,7 @@ export default function Expenses() {
                   <span className="min-w-0 flex-1 text-[14.5px] font-semibold">{e.description}</span>
                   <span className="num text-[14.5px] font-semibold">{inr(e.amount)}</span>
                 </div>
-                <div className="mt-0.5 text-[12.5px] text-body">{e.expNo} · {e.category} · {e.vendor || 'no vendor'}</div>
+                <div className="mt-0.5 text-[12.5px] text-body">{e.expNo} · {e.category} · {e.vendor || 'no vendor'} · {e.document ? 'document attached' : 'no document attached'}</div>
                 <div className="mt-2.5 rounded-xl bg-rose-tint px-3 py-2 text-[13px]">
                   <span className="block text-[11.5px] font-bold uppercase tracking-wider text-rose-deep">Principal's remarks</span>
                   {principalRemarks(e) || 'No remarks were recorded.'}
@@ -165,14 +170,14 @@ export default function Expenses() {
           columns={columns}
           rowKey={e => e.id}
           pageSize={8}
-          placeholder="Search expense, category or vendor"
-          search={e => `${e.expNo} ${e.category} ${e.description} ${e.vendor} ${e.status}`}
+          placeholder="Search payment, head or vendor"
+          search={e => `${e.expNo} ${e.category} ${e.description} ${e.vendor} ${e.status} ${e.document ?? ''}`}
           onRowClick={e => setDetailId(e.id)}
           empty={all.length === 0
-            ? <Empty icon={<ReceiptIndianRupee />} title="No expenses submitted yet" body="Submit the first hostel expense with its payment. The Principal decides before anything is posted."><Button icon={<Plus />} onClick={openNew}>Submit expense</Button></Empty>
+            ? <Empty icon={<ReceiptIndianRupee />} title="No payments submitted yet" body="Submit the first hostel payment with its supporting document. The Principal decides before anything is posted."><Button icon={<Plus />} onClick={openNew}>New payment</Button></Empty>
             : shown.length > 0
-              ? <Empty icon={<ReceiptIndianRupee />} title="No expense matches" body="Try a different expense number, category or vendor." />
-              : <Empty icon={<ReceiptIndianRupee />} title={`No ${tab} expenses`} body={tab === 'returned' ? 'Nothing has been sent back for correction.' : tab === 'pending' ? 'Nothing is waiting for the Principal.' : tab === 'rejected' ? 'The Principal has not rejected any expense.' : 'Expenses appear here once the Principal approves them.'} />}
+              ? <Empty icon={<ReceiptIndianRupee />} title="No payment matches" body="Try a different payment number, payment head or vendor." />
+              : <Empty icon={<ReceiptIndianRupee />} title={`No ${tab} payments`} body={tab === 'returned' ? 'Nothing has been sent back for correction.' : tab === 'pending' ? 'Nothing is waiting for the Principal.' : tab === 'rejected' ? 'The Principal has not rejected any payment.' : 'Payments appear here once the Principal approves them.'} />}
         />
       </Card>
 
@@ -181,8 +186,8 @@ export default function Expenses() {
         {([
           ['You submit', 'The amount is set aside from the free balance. Nothing is posted yet.', 'bg-white'],
           ['The Principal decides', 'Approve, return for correction, or reject, with remarks.', 'bg-amber-tint'],
-          ['Approved', 'Only now is the expense posted to the hostel account and the balance reduced.', 'bg-leaf-tint'],
-          ['Returned or rejected', 'The amount is free again. Rejected expenses are never posted.', 'bg-rose-tint'],
+          ['Approved', 'Only now is the payment posted to the hostel account and the balance reduced.', 'bg-leaf-tint'],
+          ['Returned or rejected', 'The amount is free again. Rejected payments are never posted.', 'bg-rose-tint'],
         ] as const).map(([head, body, tint], i) => (
           <div key={head} className={cx('flex gap-3 rounded-[26px] p-[18px]', tint)}>
             <span className="num grid h-7 w-7 flex-none place-items-center rounded-full bg-ink text-[12.5px] font-bold text-white">{i + 1}</span>
@@ -193,7 +198,7 @@ export default function Expenses() {
 
       {/* submit or correct */}
       <Modal wide open={formOpen} onClose={() => setFormOpen(false)}
-        title={editId ? 'Correct and resubmit expense' : 'Submit expense'}
+        title={editId ? 'Correct and resubmit payment' : 'New payment'}
         note={editId ? `${editing?.expNo ?? ''} · goes back to the Principal for approval` : 'Goes to the Principal for approval. It is posted to the hostel account only after approval.'}
         footer={<>
           <Button variant="soft" onClick={() => setFormOpen(false)}>Cancel</Button>
@@ -208,10 +213,10 @@ export default function Expenses() {
               </div>
             )}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="Expense date" hint={editing ? 'The original date is kept.' : 'Expenses are always dated today.'}>
+              <Field label="Payment date" hint={editing ? 'The original date is kept.' : 'Payments are always dated today.'}>
                 <Input readOnly tabIndex={-1} value={fmtDate(editing?.date ?? s.today)} className="cursor-default !text-body focus:!bg-ground focus:!ring-0" />
               </Field>
-              <Field label="Category">
+              <Field label="Payment head">
                 <Select value={form.category} onChange={e => set('category', e.target.value)}>
                   {((EXPENSE_CATEGORIES as readonly string[]).includes(form.category) ? [...EXPENSE_CATEGORIES] : [form.category, ...EXPENSE_CATEGORIES]).map(c => <option key={c}>{c}</option>)}
                 </Select>
@@ -223,8 +228,9 @@ export default function Expenses() {
               <Field label="Vendor"><Input value={form.vendor} onChange={e => set('vendor', e.target.value)} placeholder="Shop or supplier name" /></Field>
             </div>
             <div>
-              <span className="mb-1.5 block text-[13px] font-semibold text-body">Supporting payment or receipt</span>
-              <FilePick value={form.document} onChange={name => set('document', name)} label="Attach the payment or receipt" />
+              <span className="mb-1.5 block text-[13px] font-semibold text-body">Supporting document</span>
+              <FilePick value={form.document} onChange={name => set('document', name)} label="Attach the invoice or receipt for this payment" />
+              {!form.document && <span className="mt-1 block text-xs text-mute">Nothing is attached yet. You can still submit, but the Principal expects a document with every payment.</span>}
             </div>
             <Field label="Remarks" hint="Anything the Principal should know before deciding.">
               <Textarea value={form.remarks} onChange={e => set('remarks', e.target.value)} placeholder="Optional" />
@@ -239,14 +245,14 @@ export default function Expenses() {
                 <PanelRow label="Already waiting for approval" value={`− ${inr(f.pending)}`} tone="amber" />
                 <div className="my-1 h-0.5 rounded-full bg-white" />
                 <PanelRow label="Free to spend" value={inr(free)} />
-                <PanelRow label="This expense" value={`− ${inr(form.amount)}`} />
+                <PanelRow label="This payment" value={`− ${inr(form.amount)}`} />
               </div>
               <div className="mt-2 rounded-2xl bg-white px-4 py-3">
-                <PanelRow big label="Free after this expense" value={inr(after)} tone={over ? 'rose' : undefined} />
+                <PanelRow big label="Free after this payment" value={inr(after)} tone={over ? 'rose' : undefined} />
               </div>
               <p className={cx('mt-3 text-[13px] leading-snug', over ? 'font-medium text-rose-deep' : 'text-body')}>
                 {over
-                  ? `This is ${inr(-after)} more than the hostel balance that is free. Reduce the amount, or wait for the expenses already with the Principal to be decided.`
+                  ? `This is ${inr(-after)} more than the hostel balance that is free. Reduce the amount, or wait for the payments already with the Principal to be decided.`
                   : 'Money already waiting for approval cannot be spent again. This amount is set aside as soon as you submit and leaves the account only when the Principal approves.'}
               </p>
             </div>
@@ -296,11 +302,11 @@ export default function Expenses() {
                   <span className="ml-auto"><StatusPill status={detail.status} /></span>
                 </div>
                 <KeyValue items={[
-                  ['Expense no', <span className="num">{detail.expNo}</span>],
-                  ['Expense date', fmtDate(detail.date)],
-                  ['Category', detail.category],
+                  ['Payment no', <span className="num">{detail.expNo}</span>],
+                  ['Payment date', fmtDate(detail.date)],
+                  ['Payment head', detail.category],
                   ['Vendor', detail.vendor || '—'],
-                  ['Supporting payment', detail.document ? <span className="inline-flex items-center gap-1.5"><Paperclip className="h-3.5 w-3.5 text-body" />{detail.document}</span> : 'Not attached'],
+                  ['Supporting document', detail.document ? <span className="inline-flex items-center gap-1.5"><Paperclip className="h-3.5 w-3.5 text-body" />{detail.document}</span> : <span className="text-mute">Not attached</span>],
                   ['Your remarks', detail.remarks || '—'],
                 ]} />
               </div>

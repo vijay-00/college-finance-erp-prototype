@@ -1,3 +1,5 @@
+// The Superintendent's desk: the budget position, the college account, and the payments, purchases,
+// tenders and returned budgets waiting here.
 import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -101,7 +103,7 @@ export default function Dashboard() {
         <Stat className="md:col-span-3 xl:col-span-1" tone="brand" solid icon={<Landmark />} label="Government sanctioned" value={inr(m.sanctioned)} sub={`${m.sanctions} ${m.sanctions === 1 ? 'sanction' : 'sanctions'} posted this year`} onClick={() => showDetail(fundDetail(s, 'COLLEGE', 'in', R))} />
         <Stat className="md:col-span-3 xl:col-span-1" tone="brand" icon={<NotebookPen />} label="Budget prepared" value={inr(m.prepared)} sub={`${m.preparedCount} ${m.preparedCount === 1 ? 'budget' : 'budgets'}, drafts included`} onClick={() => showDetail(budgetsDetail(s, 'Budget prepared', 'Drafts included', 'brand', live, 'No budget has been prepared yet. Start once the first sanction is posted.', 'Every budget prepared this year is counted, whatever its status, except rejected ones.', R))} />
         <Stat className="md:col-span-2 xl:col-span-1" tone="amber" icon={<Hourglass />} label="Awaiting Principal approval" value={inr(m.awaiting)} sub={m.awaitingCount ? `${m.awaitingCount} submitted` : 'Nothing with the Principal'} onClick={() => showDetail(budgetsDetail(s, 'Awaiting Principal approval', m.awaitingCount ? `${m.awaitingCount} submitted` : 'Nothing with the Principal', 'amber', live.filter(b => b.status === 'Submitted'), 'Nothing is with the Principal right now.', 'A submitted budget cannot be edited until the Principal approves or returns it.', R))} />
-        <Stat className="md:col-span-2 xl:col-span-1" tone="sky" icon={<BadgeCheck />} label="Approved budget" value={inr(m.approved)} sub={`${m.approvedCount} approved`} onClick={() => showDetail(budgetsDetail(s, 'Approved budget', `${m.approvedCount} approved`, 'sky', live.filter(b => b.status === 'Approved'), 'No budget has been approved yet.', 'Payments can be raised only against heads in an approved budget.', R))} />
+        <Stat className="md:col-span-2 xl:col-span-1" tone="sky" icon={<BadgeCheck />} label="Approved budget" value={inr(m.approved)} sub={`${m.approvedCount} approved`} onClick={() => showDetail(budgetsDetail(s, 'Approved budget', `${m.approvedCount} approved`, 'sky', live.filter(b => b.status === 'Approved'), 'No budget has been approved yet.', 'Payments can be entered only against heads in an approved budget.', R))} />
         <Stat className="col-span-2 md:col-span-2 xl:col-span-1" tone={m.available < 0 ? 'rose' : 'leaf'} icon={<Wallet />} label="Available budget" value={inr(m.available)} sub="Approved less paid and committed" onClick={() => showDetail(availableBudgetDetail(s, R))} />
       </div>
 
@@ -109,7 +111,7 @@ export default function Dashboard() {
 
       <SectionTitle title="Waiting at your desk" note={waitingTotal ? `${waitingTotal} ${waitingTotal === 1 ? 'item needs' : 'items need'} your attention` : 'Your desk is clear'} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <QueueCard open={() => billsDetail('Waiting at your desk', 'Payments awaiting verification', 'from the Accountant', m.bills.length ? 'amber' : 'neutral', m.bills, 'No payment is waiting. They arrive here when the Accountant submits a payment.', m.bills.length ? 'Check the invoice and the budget head, then forward to the Principal.' : undefined, { label: 'Open payment verification', to: '/superintendent/payments' })} icon={<FileCheck2 />} label="Payments awaiting verification" count={m.bills.length} detail={inr(m.billAmount)} idle="No payments to verify" />
+        <QueueCard open={() => billsDetail('Waiting at your desk', 'Payments awaiting verification', 'from the Accountant', m.bills.length ? 'amber' : 'neutral', m.bills, 'No payment is waiting. One arrives here as soon as the Accountant submits it.', m.bills.length ? 'Check the document, the amount and the budget head, then forward to the Principal.' : undefined, { label: 'Open payment verification', to: '/superintendent/payments' })} icon={<FileCheck2 />} label="Payments awaiting verification" count={m.bills.length} detail={inr(m.billAmount)} idle="No payments to verify" />
         <QueueCard open={() => purchasesDetail(s, m.purchases, R)} icon={<ShoppingCart />} label="Purchases awaiting verification" count={m.purchases.length} detail={inr(m.purchaseAmount)} idle="No purchase requests waiting" />
         <QueueCard open={() => tendersDetail(s, m.tenders, R)} icon={<Gavel />} label="Tenders awaiting review" count={m.tenders.length} detail={`Estimate ${inr(m.tenderAmount)}`} idle="No tenders to review" />
         <QueueCard open={() => budgetsDetail(s, 'Budgets returned to you', m.returned.length ? `${m.returned.length} to correct` : 'Nothing to correct', m.returned.length ? 'rose' : 'neutral', m.returned, 'No budget needs correction.', 'Open the budget, read the remarks, correct it and submit it again.', R)} icon={<Undo2 />} label="Budgets returned to you" count={m.returned.length} detail={inr(m.returnedAmount)} idle="No budget needs correction" />
@@ -117,7 +119,7 @@ export default function Dashboard() {
 
       <div className="mt-4 grid grid-cols-12 gap-4">
         <Card className="col-span-12 xl:col-span-8">
-          <CardTitle title="Budget and paid, by head" note="Approved allocation against payments paid so far">
+          <CardTitle title="Budget and paid, by head" note="Approved allocation against what has been paid so far">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><span className="h-2.5 w-2.5 rounded-full bg-brand" />Budget</span>
             <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><span className="h-2.5 w-2.5 rounded-full bg-coral" />Paid</span>
           </CardTitle>

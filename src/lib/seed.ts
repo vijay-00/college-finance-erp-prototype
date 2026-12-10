@@ -37,8 +37,8 @@ export const RECEIPT_HEAD_SUGGESTIONS: Record<Fund, string[]> = {
 
 export const SCENARIOS: { id: ScenarioId; label: string; note: string; today: string }[] = [
   { id: 'fresh', label: 'Fresh start', note: 'Opening balances and the first government sanction only. Everything else is zero until a desk does it.', today: '2026-04-06' },
-  { id: 'loaded', label: 'Loaded mid-year', note: 'A busy college in December: three sanctions received, payments at every stage, hostel collections and expenses.', today: '2026-12-07' },
-  { id: 'hostel', label: 'Hostel ₹800 / ₹300 example', note: 'One student has paid ₹800 and the Warden has submitted a ₹300 food expense for approval.', today: '2026-04-06' },
+  { id: 'loaded', label: 'Loaded mid-year', note: 'A busy college in December: three government grants received, payments at every stage, hostel receipts and payments.', today: '2026-12-07' },
+  { id: 'hostel', label: 'Hostel ₹800 / ₹300 example', note: 'One student has paid ₹800 and the Warden has submitted a ₹300 food payment for approval.', today: '2026-04-06' },
 ];
 
 const L = 100000;
@@ -377,23 +377,23 @@ function loaded(b: Builder) {
   b.doc('College-account-statement-Apr-Nov-2026.csv', 'Bank Statements', '2026-11-30', 'College account', 'ACCOUNTANT', ['ACCOUNTANT', 'PRINCIPAL']);
   b.doc('Hostel-account-statement-Apr-Nov-2026.csv', 'Bank Statements', '2026-11-30', 'Hostel account', 'ACCOUNTANT', ['ACCOUNTANT', 'PRINCIPAL', 'WARDEN']);
   d.bills.filter(x => x.document).slice(-14).forEach(x => b.doc(x.document!, 'Payments and Invoices', x.date, x.billNo, 'ACCOUNTANT', ['ACCOUNTANT', 'SUPERINTENDENT', 'PRINCIPAL']));
-  d.expenses.slice(-8).forEach(x => b.doc(x.document!, 'Hostel Expense Payments', x.date, x.expNo, 'WARDEN', ['WARDEN', 'PRINCIPAL']));
+  d.expenses.slice(-8).forEach(x => b.doc(x.document!, 'Hostel Payments', x.date, x.expNo, 'WARDEN', ['WARDEN', 'PRINCIPAL']));
 
   // --- unread notifications waiting in each inbox ---
   b.note('2026-12-06', 'PRINCIPAL', 'Budget awaiting approval', 'Q3 revised budget was submitted by the Superintendent.', '/principal/approvals?tab=budgets');
   b.note('2026-12-05', 'PRINCIPAL', 'Payments awaiting approval', '4 verified payments are waiting for your decision.', '/principal/approvals?tab=bills');
   b.note('2026-12-05', 'PRINCIPAL', 'Purchase awaiting approval', 'PR for 40 lab computers was verified and forwarded.', '/principal/approvals?tab=purchases');
   b.note('2026-12-04', 'PRINCIPAL', 'Tender awaiting approval', 'Hostel block roof repair: comparative statement is ready.', '/principal/approvals?tab=tenders');
-  b.note('2026-12-07', 'PRINCIPAL', 'Hostel expense awaiting approval', '3 hostel expenses were submitted by the Warden.', '/principal/approvals?tab=hostel');
+  b.note('2026-12-07', 'PRINCIPAL', 'Hostel payment awaiting approval', '3 hostel payments were submitted by the Warden.', '/principal/approvals?tab=hostel');
   b.note('2026-12-06', 'SUPERINTENDENT', 'New payments awaiting verification', '3 payments were submitted by the Accountant.', '/superintendent/payments');
   b.note('2026-12-06', 'SUPERINTENDENT', 'Purchase request submitted', 'Workshop safety equipment needs verification.', '/superintendent/purchases');
   b.note('2026-10-09', 'PRINCIPAL', 'New government sanction recorded', 'Q3 sanction of ₹1,20,00,000 was posted to the college account.', '/principal/receipts', true);
-  b.note('2026-12-04', 'ACCOUNTANT', 'Payments approved', '2 payments were approved by the Principal and are ready for payment.', '/accountant/payments');
+  b.note('2026-12-04', 'ACCOUNTANT', 'Payments approved', '2 payments were approved by the Principal and are ready to pay.', '/accountant/payments');
   b.note('2026-12-02', 'ACCOUNTANT', 'Payment returned', 'Sports day trophies payment was returned for correction.', '/accountant/payments');
   b.note('2026-07-16', 'ACCOUNTANT', 'Budget approved', 'Q2 revised budget was approved by the Principal.', '/accountant/budget', true);
-  b.note('2026-12-03', 'WARDEN', 'Hostel expense returned', 'Steel plates and tumblers: attach the quotation and resubmit.', '/warden/expenses');
-  b.note('2026-11-29', 'WARDEN', 'Hostel expense rejected', 'Diwali celebration sweets was rejected.', '/warden/expenses');
-  b.note('2026-11-23', 'WARDEN', 'Hostel expense approved', 'Hostel electricity for November was approved.', '/warden/expenses', true);
+  b.note('2026-12-03', 'WARDEN', 'Hostel payment returned', 'Steel plates and tumblers: attach the quotation and resubmit.', '/warden/payments');
+  b.note('2026-11-29', 'WARDEN', 'Hostel payment rejected', 'Diwali celebration sweets was rejected.', '/warden/payments');
+  b.note('2026-11-23', 'WARDEN', 'Hostel payment approved', 'Hostel electricity for November was approved.', '/warden/payments', true);
 }
 
 function hostelExample(b: Builder) {
@@ -410,8 +410,8 @@ function hostelExample(b: Builder) {
   const history: HistoryEvent[] = [];
   b.ev('Hostel expense', xid, history, '2026-04-06', 'WARDEN', 'Submitted for Principal approval');
   d.expenses.push({ id: xid, expNo: b.num('HX/26-27/'), date: '2026-04-06', category: 'Food and Groceries', description: 'Rice and dal for the day', amount: 300, vendor: 'Sri Murugan Stores', document: 'HX-26-27-0001.jpg', remarks: '', status: 'Pending Principal Approval', history });
-  b.note('2026-04-06', 'PRINCIPAL', 'Hostel expense awaiting approval', 'Rice and dal for the day · ₹300 was submitted by the Warden.', '/principal/approvals?tab=hostel');
-  b.note('2026-04-06', 'WARDEN', 'Collection recorded', `${receiptNo} · ₹800 from ${s.name}.`, '/warden/receipts');
+  b.note('2026-04-06', 'PRINCIPAL', 'Hostel payment awaiting approval', 'Rice and dal for the day · ₹300 was submitted by the Warden.', '/principal/approvals?tab=hostel');
+  b.note('2026-04-06', 'WARDEN', 'Receipt recorded', `${receiptNo} · ₹800 from ${s.name}.`, '/warden/receipts');
 }
 
 /** The default: last year's balances brought forward and the first quarter's sanction received. Nothing else has happened yet. */

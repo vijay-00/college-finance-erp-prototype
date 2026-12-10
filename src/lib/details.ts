@@ -1,11 +1,13 @@
 // The "short detail" behind every dashboard tile. Each function reads the live books and returns
 // what the pop-up card shows: the figure, three to five lines that explain it, a note and where to go next.
+// Words: a college or hostel record of money going out is a "payment", money coming in is a "receipt".
+// (Underneath they are still s.bills, s.expenses, s.collections and s.sanctions.)
 import type { AuditEvent, Bill, Budget, Collection, Data, Fund, HostelExpense, Journal, Purchase, Role, Tender } from './types';
 import { ROLE_PATH } from './types';
-import { BANK_LABEL, FUND_LABEL } from './seed';
+import { BANK_LABEL, FUND_LABEL, HOSTEL_FEES_HEAD } from './seed';
 import {
   accountName, bankAmount, budgetTotal, fundSummary, headName, headRow, hostelByCategory, lowestBid, purchaseQuote,
-  studentPaid, vendorName, type ApprovalItem, type ApprovalKind, type HeadRow,
+  receiptHeadName, receiptsByHead, studentPaid, vendorName, type ApprovalItem, type ApprovalKind, type HeadRow,
 } from './selectors';
 import { fmtDate, fyStart, inr, pct } from './format';
 
@@ -40,13 +42,13 @@ function topRows(items: { label: string; amount: number; sub?: string }[], keep:
 export type FundPart = 'account' | 'opening' | 'in' | 'spent' | 'balance';
 function fundAction(role: Role, fund: Fund, part: FundPart): Go {
   if (fund === 'HOSTEL') {
-    if (role === 'PRINCIPAL') return to(role, 'hostel', 'Open hostel management');
-    if (role === 'WARDEN') return part === 'in' ? to(role, 'collections', 'Open hostel collections') : part === 'spent' ? to(role, 'expenses', 'Open hostel expenses') : to(role, 'reports', 'Open hostel reports');
+    if (role === 'PRINCIPAL') return part === 'in' ? to(role, 'receipts', 'Open receipts') : to(role, 'hostel', 'Open hostel management');
+    if (role === 'WARDEN') return part === 'in' ? to(role, 'receipts', 'Open hostel receipts') : part === 'spent' ? to(role, 'payments', 'Open hostel payments') : to(role, 'reports', 'Open hostel reports');
     return role === 'SUPERINTENDENT' ? to(role, 'reports', 'Open reports') : undefined;
   }
-  if (part === 'in') return role === 'WARDEN' ? undefined : to(role, 'sanctions', 'Open government sanction');
+  if (part === 'in') return role === 'WARDEN' ? undefined : to(role, 'receipts', 'Open receipts');
   if (role === 'PRINCIPAL') return part === 'opening' || part === 'account' ? to(role, 'ledger', 'Open general ledger') : to(role, 'budget', 'Open budget monitoring');
-  if (role === 'ACCOUNTANT') return part === 'spent' ? to(role, 'payments', 'Open payments') : part === 'balance' ? to(role, 'budget', 'Open budget overview') : to(role, 'ledger', 'Open general ledger');
+  if (role === 'ACCOUNTANT') return part === 'spent' ? to(role, 'payments?tab=paid', 'Open payments') : part === 'balance' ? to(role, 'budget', 'Open budget overview') : to(role, 'ledger', 'Open general ledger');
   return role === 'SUPERINTENDENT' ? to(role, 'budgets', 'Open budget management') : undefined;
 }
 
@@ -74,28 +76,38 @@ export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail
     };
   }
   if (part === 'in') {
+    // What was received, receipt head by receipt head. Heads with nothing received are left out.
+    const heads = receiptsByHead(s, fund).filter(h => h.amount > 0);
+    const count = sum(heads.map(h => h.count));
+    // Money that reached the account without a receipt, such as interest booked from the bank statement.
+    const unlisted = f.moneyIn - sum(heads.map(h => h.amount));
+    const extra = unlisted > 0 ? [{ label: 'Booked from the bank statement, such as interest', amount: unlisted }] : [];
+    const byHead = () => topRows([...heads.map(h => ({ label: h.name, amount: h.amount, sub: plural(h.count, 'receipt') })), ...extra], heads.length + extra.length <= 5 ? 5 : 4, n => `${n} other receipt ${n === 1 ? 'head' : 'heads'}`);
     if (college) {
+      // The government grant is shown sanction by sanction, quarter after quarter, while everything fits in five lines.
       const posted = s.sanctions.filter(x => x.status === 'Posted').sort((a, b) => a.date.localeCompare(b.date));
-      const max = Math.max(1, ...posted.map(x => x.amount));
-      const rows: DetailRow[] = posted.map(x => ({ label: `Quarter ${x.quarter} · ${fmtDate(x.date)}`, sub: x.refNo, value: inr(x.amount), pct: pct(x.amount, max) }));
-      const other = f.moneyIn - sum(posted.map(x => x.amount));
-      if (other > 0) rows.push({ label: 'Other receipts, such as bank interest', value: inr(other), pct: pct(other, max) });
+      const grant = heads.find(h => h.kind === 'grant');
+      const others = heads.filter(h => h.kind !== 'grant').sort((a, b) => b.amount - a.amount);
+      let rows: DetailRow[];
+      if (grant && posted.length + others.length + extra.length <= 5) {
+        const max = Math.max(1, ...posted.map(x => x.amount), ...others.map(h => h.amount), unlisted);
+        rows = [
+          ...posted.map(x => ({ label: `${grant.name} · Quarter ${x.quarter}`, sub: `${fmtDate(x.date)} · ${x.refNo}`, value: inr(x.amount), pct: pct(x.amount, max) })),
+          ...others.map(h => ({ label: h.name, sub: plural(h.count, 'receipt'), value: inr(h.amount), pct: pct(h.amount, max) })),
+          ...extra.map(x => ({ label: x.label, value: inr(x.amount), pct: pct(x.amount, max) })),
+        ];
+      } else rows = byHead();
       return {
-        kicker, tone: 'leaf', label: inLabel, value: inr(f.moneyIn), sub: posted.length ? `${plural(posted.length, 'sanction')} received this year` : 'No sanction recorded yet',
-        title: 'Sanctions received', rows, empty: 'No sanction has been recorded yet. The Accountant records it when the government order arrives.',
-        note: 'A sanction is counted here once the Accountant posts it to the ledger.', action,
+        kicker, tone: 'leaf', label: inLabel, value: inr(f.moneyIn), sub: count ? `${plural(count, 'receipt')} posted this year` : 'No receipt posted yet',
+        title: 'What was received', rows, empty: 'Nothing has been received yet. The Accountant records each receipt, starting with the government grant when the order arrives.',
+        note: 'A receipt is counted here once the Accountant posts it to the ledger.', action,
       };
     }
-    const groups = new Map<string, number>();
-    s.collections.forEach(c => groups.set(c.description || 'Hostel fee', (groups.get(c.description || 'Hostel fee') ?? 0) + c.amount));
-    const rows = topRows([...groups.entries()].map(([label, amount]) => ({ label, amount })), 4, n => `${n} other kinds of fee`);
-    const other = f.moneyIn - sum(s.collections.map(c => c.amount));
-    if (other > 0) rows.push({ label: 'Other receipts, such as bank interest', value: inr(other) });
     const students = new Set(s.collections.map(c => c.studentId)).size;
     return {
-      kicker, tone: 'leaf', label: inLabel, value: inr(f.moneyIn), sub: s.collections.length ? `${plural(s.collections.length, 'receipt')} from ${plural(students, 'student')}` : 'No collection recorded yet',
-      title: 'What was collected', rows, empty: 'No hostel fee has been collected yet. Each collection the Warden records is added here.',
-      note: 'Hostel money comes only from student fees. There is no government sanction for the hostel.', action,
+      kicker, tone: 'leaf', label: inLabel, value: inr(f.moneyIn), sub: count ? `${plural(count, 'receipt')} this year${students ? ` · ${plural(students, 'student')} paid` : ''}` : 'No receipt recorded yet',
+      title: 'What was received', rows: byHead(), empty: 'Nothing has been received yet. Each receipt the Warden records is added here.',
+      note: 'Hostel money comes from the students and from any other receipt head the Warden adds. There is no government grant for the hostel.', action,
     };
   }
   if (part === 'spent') {
@@ -113,8 +125,8 @@ export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail
     }
     return {
       kicker, tone: 'amber', label: 'Spent', value: inr(f.spent), sub: `${Math.round(f.spentPct)}% of this year's funds`, title: 'Where it went', rows, action,
-      empty: college ? 'Nothing has been spent yet. Spending appears here when the Accountant pays an approved payment.' : 'Nothing has been spent yet. Spending appears here when the Principal approves a hostel expense.',
-      note: college ? 'Only payments that are fully paid are counted here. Approved payments not yet paid are shown under Balance.' : 'Every hostel expense is approved by the Principal before it is counted here.',
+      empty: college ? 'Nothing has been spent yet. Spending appears here once the Accountant pays what the Principal has approved.' : 'Nothing has been spent yet. Spending appears here when the Principal approves a hostel payment.',
+      note: college ? 'Only what has actually been paid is counted here. Payments approved but not yet paid are shown under Balance.' : 'Every hostel payment is approved by the Principal before it is counted here.',
     };
   }
   if (part === 'balance') {
@@ -175,7 +187,7 @@ export function headDetail(s: S, h: HeadRow, role: Role): Detail {
       { label: 'Reserved for payments in progress', value: inr(h.committed), pct: pct(h.committed, h.allocated) },
       { label: 'Left to use', value: inr(h.available), pct: pct(Math.max(0, h.available), h.allocated) },
     ],
-    note: lastPaid ? `Last payment: ${inr(lastPaid.amount)} to ${lastPaid.vendor} on ${fmtDate(lastPaid.payment!.date)}.` : h.committed > 0 ? 'Payments are in progress under this head, but none has been paid yet.' : 'No payment has been raised under this head yet.',
+    note: lastPaid ? `Last payment: ${inr(lastPaid.amount)} to ${lastPaid.vendor} on ${fmtDate(lastPaid.payment!.date)}.` : h.committed > 0 ? 'Payments are in progress under this head, but none has been paid yet.' : 'No payment has been entered under this head yet.',
     action: budgetPage(role),
   };
 }
@@ -217,7 +229,7 @@ export function availableBudgetDetail(s: S, role: Role): Detail {
   };
 }
 
-// ───────── bills, purchases, tenders, hostel expenses ─────────
+// ───────── payments, purchases, tenders, hostel payments ─────────
 export function billDetail(s: S, b: Bill, action: Go): Detail {
   const ev = last(b.history);
   const head = headRow(s, b.headId, b.id);
@@ -235,11 +247,11 @@ export function billDetail(s: S, b: Bill, action: Go): Detail {
   };
 }
 
-/** A stage of the bill pipeline, or a queue of bills at a desk. */
+/** A stage of the payment pipeline, or a queue of payments at a desk. */
 export function billsDetail(kicker: string, label: string, sub: string, tone: DetailTone, list: Bill[], empty: string, note: string | undefined, action: Go): Detail {
   const rows: DetailRow[] = list.slice(0, 5).map(b => ({ label: b.vendor, sub: `${b.billNo} · ${b.description}`, value: inr(b.amount) }));
   if (list.length > 5) rows.push({ label: `and ${list.length - 5} more`, value: inr(sum(list.slice(5).map(b => b.amount))) });
-  return { kicker, tone, label, value: inr(sum(list.map(b => b.amount))), sub: `${plural(list.length, 'bill')} · ${sub}`, title: 'Payments here now', rows, empty, note, action };
+  return { kicker, tone, label, value: inr(sum(list.map(b => b.amount))), sub: `${plural(list.length, 'payment')} · ${sub}`, title: 'Payments here now', rows, empty, note, action };
 }
 
 export function purchasesDetail(s: S, list: Purchase[], role: Role): Detail {
@@ -266,22 +278,22 @@ export function expenseDetail(s: S, e: HostelExpense, action: Go): Detail {
   const rows: DetailRow[] = [
     { label: 'Category', value: e.category },
     { label: 'Paid to', value: e.vendor || '—' },
-    { label: 'Expense date', value: fmtDate(e.date) },
+    { label: 'Payment date', value: fmtDate(e.date) },
   ];
-  if (pending) rows.push({ label: 'Hostel balance now', value: inr(f.balance) }, { label: 'Balance after this expense', value: inr(f.balance - e.amount) });
+  if (pending) rows.push({ label: 'Hostel balance now', value: inr(f.balance) }, { label: 'Balance after this payment', value: inr(f.balance - e.amount) });
   return {
-    kicker: `Hostel expense · ${pending ? 'with the Principal' : e.status}`, tone: e.status === 'Returned' || e.status === 'Rejected' ? 'rose' : e.status === 'Approved' ? 'leaf' : 'amber',
-    label: e.description, value: inr(e.amount), sub: e.expNo, title: 'About this expense', rows,
+    kicker: `Hostel payment · ${pending ? 'with the Principal' : e.status}`, tone: e.status === 'Returned' || e.status === 'Rejected' ? 'rose' : e.status === 'Approved' ? 'leaf' : 'amber',
+    label: e.description, value: inr(e.amount), sub: e.expNo, title: 'About this payment', rows,
     note: ev ? `${ev.action} on ${fmtDate(ev.at)}${ev.remarks ? `: ${ev.remarks}` : '.'}` : undefined, action,
   };
 }
 export function expensesDetail(s: S, list: HostelExpense[], role: Role): Detail {
   const f = fundSummary(s, 'HOSTEL');
   return {
-    kicker: 'Hostel account', tone: 'amber', label: 'Waiting for Principal approval', value: inr(f.pending), sub: list.length ? `${plural(list.length, 'expense')} submitted` : 'Nothing is waiting', title: 'Expenses with the Principal',
+    kicker: 'Hostel account', tone: 'amber', label: 'Waiting for Principal approval', value: inr(f.pending), sub: list.length ? `${plural(list.length, 'payment')} submitted` : 'Nothing is waiting', title: 'Payments with the Principal',
     rows: list.slice(0, 5).map(e => ({ label: e.description, sub: `${e.expNo} · ${e.category}`, value: inr(e.amount) })),
-    empty: 'Nothing is waiting. Expenses you submit stay here until the Principal decides.',
-    note: 'This money is set aside from the balance until each expense is approved, returned or rejected.', action: to(role, 'expenses', 'Open hostel expenses'),
+    empty: 'Nothing is waiting. Payments you submit stay here until the Principal decides.',
+    note: 'This money is set aside from the balance until each payment is approved, returned or rejected.', action: to(role, 'payments', 'Open hostel payments'),
   };
 }
 export function freeToSpendDetail(s: S, role: Role): Detail {
@@ -293,7 +305,7 @@ export function freeToSpendDetail(s: S, role: Role): Detail {
       { label: "− Waiting for the Principal's approval", value: inr(f.pending), pct: pct(f.pending, f.balance) },
       { label: '= Free to spend', value: inr(f.available), pct: pct(Math.max(0, f.available), f.balance) },
     ],
-    note: 'A new expense cannot be more than this figure.', action: to(role, 'expenses', 'Open hostel expenses'),
+    note: 'A new payment cannot be more than this figure.', action: to(role, 'payments', 'Open hostel payments'),
   };
 }
 export function studentsDetail(s: S, role: Role): Detail {
@@ -312,8 +324,8 @@ export function categoryDetail(s: S, category: string, role: Role): Detail {
   const rows: DetailRow[] = list.slice(0, 5).map(e => ({ label: e.description, sub: `${e.expNo} · ${fmtDate(e.date)}`, value: inr(e.amount) }));
   if (list.length > 5) rows.push({ label: `and ${list.length - 5} more`, value: inr(sum(list.slice(5).map(e => e.amount))) });
   return {
-    kicker: 'Approved hostel expenses', tone: 'amber', label: category, value: inr(sum(list.map(e => e.amount))), sub: `${plural(list.length, 'expense')} · ${pct(sum(list.map(e => e.amount)), all)}% of hostel spending`,
-    title: 'Latest in this category', rows, action: to(role, 'expenses', 'Open hostel expenses'),
+    kicker: 'Approved hostel payments', tone: 'amber', label: category, value: inr(sum(list.map(e => e.amount))), sub: `${plural(list.length, 'payment')} · ${pct(sum(list.map(e => e.amount)), all)}% of hostel spending`,
+    title: 'Latest in this category', rows, action: to(role, 'payments', 'Open hostel payments'),
   };
 }
 export function collectionDetail(s: S, c: Collection, role: Role): Detail {
@@ -321,12 +333,13 @@ export function collectionDetail(s: S, c: Collection, role: Role): Detail {
   return {
     kicker: `Receipt ${c.receiptNo}`, tone: 'leaf', label: st?.name ?? 'Student', value: inr(c.amount), sub: `${fmtDate(c.date)} · ${c.mode}`, title: 'About this receipt',
     rows: [
-      { label: 'Received for', value: c.description || 'Hostel fee' },
+      { label: 'Receipt head', value: receiptHeadName(s, c.headId ?? HOSTEL_FEES_HEAD) },
+      { label: 'Received for', value: c.description || '—' },
       { label: 'Roll number', value: st?.roll ?? '—' },
       { label: 'Room', value: st ? `${st.hostel} · ${st.room}` : '—' },
       { label: 'Paid by this student this year', value: inr(studentPaid(s, c.studentId)) },
     ],
-    action: to(role, 'collections', 'Open hostel collections'),
+    action: to(role, 'receipts', 'Open hostel receipts'),
   };
 }
 
@@ -408,12 +421,12 @@ export function approvalDetail(s: S, item: ApprovalItem): Detail {
   if (e) {
     const f = fundSummary(s, 'HOSTEL');
     return {
-      ...base, sub: `${e.expNo} · asked by the Warden · ${waiting}`,
+      ...base, kicker: 'Hostel payment · waiting for you', sub: `${e.expNo} · from the Warden · ${waiting}`,
       rows: [
         { label: 'Category', value: e.category },
         { label: 'Paid to', value: e.vendor || '—' },
         { label: 'Hostel balance now', value: inr(f.balance) },
-        { label: 'Balance after this expense', value: inr(f.balance - e.amount) },
+        { label: 'Balance after this payment', value: inr(f.balance - e.amount) },
       ],
       note: 'Approving pays this from the Hostel account straight away.' + (e.remarks ? ` Warden's remarks: ${e.remarks}` : ''),
     };

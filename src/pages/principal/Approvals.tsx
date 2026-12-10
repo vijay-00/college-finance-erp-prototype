@@ -1,3 +1,5 @@
+// The Principal's approval centre: the final decision on payments, budgets, purchases, tenders and hostel payments.
+// The tab keys are internal ('bills' is the Payments tab, 'hostel' is Hostel payments) and are used in ?tab= links.
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -13,17 +15,17 @@ import { Button, Card, CardTitle, DataTable, DecisionPanel, Empty, KeyValue, Mod
 import { PageHeader } from '../../layout/PageHeader';
 
 const KINDS: ApprovalKind[] = ['bills', 'budgets', 'purchases', 'tenders', 'hostel'];
-const TAB_LABEL: Record<ApprovalKind, string> = { bills: 'Payments', budgets: 'Budgets', purchases: 'Purchases', tenders: 'Tenders', hostel: 'Hostel expenses' };
-const ONE: Record<ApprovalKind, string> = { bills: 'bill', budgets: 'budget', purchases: 'purchase request', tenders: 'tender', hostel: 'hostel expense' };
-const MANY: Record<ApprovalKind, string> = { bills: 'bills', budgets: 'budgets', purchases: 'purchase requests', tenders: 'tenders', hostel: 'hostel expenses' };
+const TAB_LABEL: Record<ApprovalKind, string> = { bills: 'Payments', budgets: 'Budgets', purchases: 'Purchases', tenders: 'Tenders', hostel: 'Hostel payments' };
+const ONE: Record<ApprovalKind, string> = { bills: 'payment', budgets: 'budget', purchases: 'purchase request', tenders: 'tender', hostel: 'hostel payment' };
+const MANY: Record<ApprovalKind, string> = { bills: 'payments', budgets: 'budgets', purchases: 'purchase requests', tenders: 'tenders', hostel: 'hostel payments' };
 const PENDING_STATUS: Record<ApprovalKind, string> = { bills: 'Pending Principal Approval', budgets: 'Submitted', purchases: 'Pending Principal Approval', tenders: 'Pending Principal Approval', hostel: 'Pending Principal Approval' };
 const KIND_ICON: Record<ApprovalKind, ReactNode> = { bills: <FileText />, budgets: <PieChart />, purchases: <ShoppingCart />, tenders: <Gavel />, hostel: <BedDouble /> };
 const DONE: Record<ApprovalKind, Record<Decision, string>> = {
-  bills: { approve: 'Payment approved and ready for payment', return: 'Payment returned for correction', reject: 'Payment rejected' },
+  bills: { approve: 'Payment approved. The Accountant can now pay it', return: 'Payment returned for correction', reject: 'Payment rejected' },
   budgets: { approve: 'Budget approved and open for payments', return: 'Budget returned to the Superintendent', reject: 'Budget rejected' },
   purchases: { approve: 'Purchase approved for ordering', return: 'Purchase request returned for correction', reject: 'Purchase request rejected' },
   tenders: { approve: 'Tender approved and awarded', return: 'Tender returned for correction', reject: 'Tender rejected' },
-  hostel: { approve: 'Hostel expense approved and posted to the hostel ledger', return: 'Hostel expense returned to the Warden', reject: 'Hostel expense rejected' },
+  hostel: { approve: 'Hostel payment approved and posted to the hostel ledger', return: 'Hostel payment returned to the Warden', reject: 'Hostel payment rejected' },
 };
 const TH = 'whitespace-nowrap bg-ground px-3.5 py-2.5 text-[11.5px] font-bold uppercase tracking-wider text-mute first:rounded-l-xl last:rounded-r-xl';
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -111,7 +113,7 @@ function HeadPosition({ s, headId, label, amount, excludeBillId, live }: { s: St
         <div className="mb-1 font-display text-[16px] font-semibold">Budget for {row.name}</div>
         <Line label="Allocated" value={inr(row.allocated)} />
         <Line label="Paid" value={inr(row.paid)} />
-        <Line label={excludeBillId ? 'Committed by other payments' : 'Committed to payments'} value={inr(row.committed)} />
+        <Line label={excludeBillId ? 'Committed by other payments' : 'Committed by payments'} value={inr(row.committed)} />
         <Line label="Available" value={inr(row.available)} strong />
         {live && <>
           <Rule />
@@ -135,7 +137,7 @@ function BillView({ s, b, pending }: { s: State; b: Bill; pending: boolean }) {
     ['Subhead', b.subhead || '—'],
     ['Vendor', b.vendor],
     ['Invoice number', b.invoiceNo || '—'],
-    ['Raised by', person(b.history[0]?.by ?? 'ACCOUNTANT')],
+    ['Entered by', person(b.history[0]?.by ?? 'ACCOUNTANT')],
     ['Financial year', b.fy],
   ];
   if (b.payment) facts.push(['Paid on', `${fmtDate(b.payment.date)} · ${b.payment.mode}`], ['Voucher', <span className="num">{b.payment.voucherNo}</span>]);
@@ -196,7 +198,7 @@ function BudgetView({ s, b }: { s: State; b: Budget }) {
             <Line label="This budget" value={inr(total)} />
             <Line label={counted ? 'Funds not budgeted' : 'Left after approval'} value={inr(remaining)} strong tone={remaining < 0 ? 'rose' : 'leaf'} />
           </div>
-          {remaining < 0 && <Warn tone="amber">Approved budgets would be {inr(-remaining)} ahead of the funds received so far. Bills are still paid only from the actual college balance.</Warn>}
+          {remaining < 0 && <Warn tone="amber">Approved budgets would be {inr(-remaining)} ahead of the funds received so far. Payments are still made only from the actual college balance.</Warn>}
         </div>
       </div>
       <div>
@@ -443,17 +445,17 @@ function ExpenseView({ s, e, pending }: { s: State; e: HostelExpense; pending: b
   return (
     <div className="grid grid-cols-12 gap-5">
       <div className="col-span-12 space-y-4 md:col-span-7">
-        <Hero tone="leaf" label="Expense amount" amount={e.amount} note="Paid from the hostel account" status={e.status} />
+        <Hero tone="leaf" label="Payment amount" amount={e.amount} note="Paid from the hostel account" status={e.status} />
         <KeyValue items={[
-          ['Expense number', <span className="num">{e.expNo}</span>],
+          ['Payment number', <span className="num">{e.expNo}</span>],
           ['Date', fmtDate(e.date)],
           ['Category', e.category],
-          ['Vendor', e.vendor || '—'],
+          ['Paid to', e.vendor || '—'],
           ['Submitted by', person(e.history[0]?.by ?? 'WARDEN')],
           ['Account', 'Hostel account'],
         ]} />
         <TextBlock label="Description">{e.description}</TextBlock>
-        <Attachment label="Receipt" name={e.document} missing="No receipt attached" />
+        <Attachment label="Supporting document" name={e.document} missing="No document attached" />
         <TextBlock label="Warden's remarks" plain>{e.remarks || 'No remarks.'}</TextBlock>
       </div>
       <div className="col-span-12 space-y-3 md:col-span-5">
@@ -466,12 +468,12 @@ function ExpenseView({ s, e, pending }: { s: State; e: HostelExpense; pending: b
           <Rule />
           <Line label="Waiting for your approval" value={inr(f.pending)} />
           {pending && <>
-            <Line label="This expense" value={inr(e.amount)} />
+            <Line label="This payment" value={inr(e.amount)} />
             <Line label="Balance after approval" value={inr(after)} strong tone={after < 0 ? 'rose' : 'leaf'} />
           </>}
         </div>
-        {pending && after < 0 && <Warn>The hostel balance is short by {inr(-after)}. This expense cannot be approved until more is collected.</Warn>}
-        {pending && after >= 0 && <div className="rounded-2xl bg-ground px-4 py-3 text-[13px] text-body">On approval the amount is posted to the hostel ledger at once. There is no separate payment step.</div>}
+        {pending && after < 0 && <Warn>The hostel balance is short by {inr(-after)}. This payment cannot be approved until more is received.</Warn>}
+        {pending && after >= 0 && <div className="rounded-2xl bg-ground px-4 py-3 text-[13px] text-body">On approval the amount is paid and posted to the hostel ledger at once. There is no separate paying step.</div>}
         <HistoryBlock events={e.history} />
       </div>
     </div>
@@ -547,7 +549,7 @@ export default function Approvals() {
 
   return (
     <div>
-      <PageHeader title="Approval centre" subtitle="Your final decision on payments, budgets, purchases, tenders and hostel expenses." />
+      <PageHeader title="Approval centre" subtitle="Your final decision on payments, budgets, purchases, tenders and hostel payments." />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat tone="brand" solid icon={<Inbox />} label="Waiting for your decision" value={m.counts.total} sub={m.counts.total ? `${KINDS.filter(k => m.counts[k] > 0).length} of 5 queues have work` : 'Your desk is clear'} />
@@ -581,7 +583,7 @@ export default function Approvals() {
                     <div className="min-w-0 flex-1 basis-64">
                       <div className="truncate font-display text-[17px] font-semibold tracking-tight">{rec?.title ?? q.title}</div>
                       <div className="mt-0.5 truncate text-[13px] text-body">
-                        <span className="num font-semibold text-ink">{rec?.ref}</span>{rec ? ' · ' : ''}{rec?.sub ?? q.sub}{by ? ` · raised by ${ROLE_LABEL[by]}` : ''}
+                        <span className="num font-semibold text-ink">{rec?.ref}</span>{rec ? ' · ' : ''}{rec?.sub ?? q.sub}{by ? ` · from the ${ROLE_LABEL[by]}` : ''}
                       </div>
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         <Pill tone={q.stage === 'Verified' ? 'sky' : 'brand'}>{q.stage === 'Verified' ? 'Verified by Superintendent' : q.kind === 'hostel' ? 'Submitted by Warden' : 'Submitted by Superintendent'}</Pill>

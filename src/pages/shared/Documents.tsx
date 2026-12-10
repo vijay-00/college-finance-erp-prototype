@@ -7,7 +7,7 @@ import { daysBetween, downloadCsv, fmtDate } from '../../lib/format';
 import { Button, Card, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, Pill, Select, Stat, cx, report, type Column } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
 
-const WARDEN_CATEGORIES = ['Hostel Receipts', 'Hostel Expense Payments'];
+const WARDEN_CATEGORIES = ['Hostel Receipts', 'Hostel Payments'];
 const OFFICE_CATEGORIES = [
   'Government Sanction Orders', 'Budget Documents', 'Payments and Invoices', 'Receipts', 'Payment Vouchers',
   'Purchase Quotations', 'Tender Documents', 'Bank Statements', 'Accounting Reports',

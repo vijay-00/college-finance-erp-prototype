@@ -1,28 +1,147 @@
-// Payment management, kept apart from approval: only bills the Principal has approved appear here.
-// Paying a bill is the moment it is posted to the ledger and a payment voucher is issued.
+// Payments: the one page where the Accountant does everything about a college payment.
+// A payment is entered against an approved budget head with its supporting document, sent to the
+// Superintendent for verification, corrected when it comes back, approved by the Principal and then paid here.
+// Paying is the moment it is posted to the ledger and its payment voucher is issued.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BadgeIndianRupee, CalendarCheck, Check, CircleCheck, Download, Hourglass, Landmark, ReceiptText, TriangleAlert, Wallet } from 'lucide-react';
-import { useStore, type State } from '../../lib/store';
-import { ROLE_LABEL, ROLE_PERSON, type Bill, type Role } from '../../lib/types';
+import { BadgeIndianRupee, Check, CircleCheck, CornerUpLeft, Download, FilePen, FilePlus2, FileText, Hourglass, Info, Landmark, Paperclip, Pencil, ReceiptText, Send, TriangleAlert, Wallet } from 'lucide-react';
+import { useStore, type BillInput, type State } from '../../lib/store';
+import { ROLE_LABEL, ROLE_PERSON, type Bill, type BillStatus, type HistoryEvent, type Role } from '../../lib/types';
 import { ACC, BANK_LABEL, FUND_LABEL, expenseAccount } from '../../lib/seed';
-import { accountName, fundSummary, headName } from '../../lib/selectors';
-import { MONTHS, daysBetween, downloadCsv, fmtDate, fyMonthIndex, inr } from '../../lib/format';
+import { accountName, fundSummary, headName, headRow, type HeadRow } from '../../lib/selectors';
+import { MONTHS, daysBetween, downloadCsv, fmtDate, fyMonthIndex, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
-import { Button, Card, DataTable, Empty, Field, Input, KeyValue, Modal, Pill, SectionTitle, Select, Stat, cx, report, type Column } from '../../ui';
+import { Button, Card, Combo, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, MoneyInput, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
+
+// The tab ids are also the values of the ?tab= parameter that dashboards and notifications link to.
+type TabId = 'all' | 'draft' | 'verification' | 'principal' | 'approved' | 'paid' | 'returned' | 'rejected';
+const TABS: { id: TabId; label: string; status?: BillStatus }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'draft', label: 'Draft', status: 'Draft' },
+  { id: 'verification', label: 'With Superintendent', status: 'Pending Verification' },
+  { id: 'principal', label: 'With Principal', status: 'Pending Principal Approval' },
+  { id: 'approved', label: 'Ready to pay', status: 'Approved' },
+  { id: 'paid', label: 'Paid', status: 'Paid' },
+  { id: 'returned', label: 'Returned', status: 'Returned' },
+  { id: 'rejected', label: 'Rejected', status: 'Rejected' },
+];
+const STATUSES: BillStatus[] = ['Draft', 'Pending Verification', 'Pending Principal Approval', 'Approved', 'Returned', 'Rejected', 'Paid'];
+const isTab = (v: string | null): v is TabId => TABS.some(t => t.id === v);
+const PAYMENT_ACCOUNT = `${FUND_LABEL.COLLEGE} · ${BANK_LABEL.COLLEGE}`;
 
 const MODES = ['NEFT', 'RTGS', 'Cheque', 'UPI'] as const;
 const REF_HINT: Record<string, string> = {
-  NEFT: 'UTR number from the bank confirmation.',
-  RTGS: 'UTR number from the bank confirmation.',
+  NEFT: 'UTR number from the transfer confirmation.',
+  RTGS: 'UTR number from the transfer confirmation.',
   Cheque: 'Cheque number as issued to the vendor.',
-  UPI: 'UPI transaction ID from the bank.',
+  UPI: 'UPI transaction ID from the confirmation.',
 };
-const BANK_ACCOUNT = `${FUND_LABEL.COLLEGE} · ${BANK_LABEL.COLLEGE}`;
 
-const sumOf = (list: Bill[]) => list.reduce((a, b) => a + b.amount, 0);
+const blank = (today: string): BillInput => ({ date: today, headId: '', subhead: '', vendor: '', invoiceNo: '', description: '', amount: 0, tax: 0, document: undefined, remarks: '' });
+const editable = (b: Bill) => b.status === 'Draft' || b.status === 'Returned';
+/** GST slabs a payment can carry. The amount includes the tax, so tax = amount × rate ÷ (100 + rate). */
+const GST_RATES = [0, 5, 12, 18, 28];
+const taxOf = (amount: number, rate: number) => Math.round((amount * rate) / (100 + rate));
+/** The slab a saved payment was most likely entered at, so reopening it does not change its tax. */
+const rateOf = (amount: number, tax: number) => (amount > 0 ? GST_RATES.reduce((best, r) => (Math.abs(taxOf(amount, r) - tax) < Math.abs(taxOf(amount, best) - tax) ? r : best), 18) : 18);
+/** The remarks of the desk that last sent the payment back or turned it down. */
+const lastSetback = (b: Bill): HistoryEvent | undefined => [...b.history].reverse().find(h => /Returned|Rejected/.test(h.action));
 const approvedOn = (b: Bill) => [...b.history].reverse().find(h => h.action === 'Approved')?.at ?? b.date;
+const sumOf = (list: Bill[]) => list.reduce((a, b) => a + b.amount, 0);
+const many = (n: number, one: string, more = one + 's') => `${n} ${n === 1 ? one : more}`;
+
 const ReadOnly = ({ children }: { children: ReactNode }) => <div className="rounded-2xl bg-ground px-4 py-3 text-[14.5px] text-body">{children}</div>;
+function Labelled({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  return <div className={className}><div className="mb-1.5 text-[13px] font-semibold text-body">{label}</div>{children}</div>;
+}
+
+/** Remarks from the desk that returned or rejected the payment, shown where they cannot be missed. */
+function SetbackNote({ bill }: { bill: Bill }) {
+  const e = lastSetback(bill);
+  if (!e || (bill.status !== 'Returned' && bill.status !== 'Rejected')) return null;
+  return (
+    <div className="flex items-start gap-3 rounded-tile bg-rose-tint p-4">
+      <span className="grid h-10 w-10 flex-none place-items-center rounded-[14px] bg-rose text-white"><CornerUpLeft className="h-[17px] w-[17px]" /></span>
+      <div className="min-w-0">
+        <div className="text-[12.5px] font-bold uppercase tracking-wider text-rose-deep">{bill.status === 'Returned' ? 'Returned for correction' : 'Rejected'} by the {ROLE_LABEL[e.by]} · {fmtDate(e.at)}</div>
+        <div className="mt-1 text-[15px] font-medium leading-snug text-ink">{e.remarks ?? 'No remarks were given.'}</div>
+      </div>
+    </div>
+  );
+}
+
+/** Live budget position of the chosen head, and what this payment would leave. */
+function BudgetPanel({ row, amount }: { row: HeadRow | null; amount: number }) {
+  if (!row) {
+    return (
+      <div className="rounded-tile bg-brand-tint p-5">
+        <div className="font-display text-[17px] font-semibold">Budget position</div>
+        <p className="mt-2 text-[13.5px] leading-relaxed text-body">Choose a budget head to see what has been allocated, what is already paid or committed, and what this payment will leave.</p>
+      </div>
+    );
+  }
+  const over = amount > row.available;
+  const after = row.available - amount;
+  const w = (n: number) => `${row.allocated > 0 ? Math.max(0, (n / row.allocated) * 100) : 0}%`;
+  const lines: [string, number, string][] = [
+    ['Total allocated', row.allocated, 'bg-white'],
+    ['Total paid', row.paid, 'bg-leaf'],
+    ['Pending commitments', row.committed, 'bg-amber'],
+  ];
+  return (
+    <div className={cx('rounded-tile p-5 transition-colors', over ? 'bg-rose-tint' : 'bg-brand-tint')}>
+      <div className="text-[12px] font-bold uppercase tracking-wider text-body">Budget position</div>
+      <div className="mt-0.5 font-display text-[18px] font-semibold leading-tight">{row.name}</div>
+
+      <div className="mt-4 flex h-3.5 overflow-hidden rounded-full bg-white">
+        <div className="h-full bg-leaf" style={{ width: w(row.paid) }} />
+        <div className="h-full bg-amber" style={{ width: w(row.committed) }} />
+        <div className={cx('h-full transition-all', over ? 'bg-rose' : 'bg-brand')} style={{ width: w(amount) }} />
+      </div>
+
+      <dl className="mt-4 grid gap-2.5 text-[13.5px]">
+        {lines.map(([k, v, dot]) => (
+          <div key={k} className="flex items-center gap-2">
+            <i className={cx('h-2.5 w-2.5 flex-none rounded-full', dot)} />
+            <dt className="text-body">{k}</dt>
+            <dd className="num ml-auto font-semibold">{inr(v)}</dd>
+          </div>
+        ))}
+        <div className="flex items-center gap-2 pt-1">
+          <i className="h-2.5 w-2.5 flex-none rounded-full bg-transparent" />
+          <dt className="font-semibold text-ink">Available now</dt>
+          <dd className="num ml-auto font-display text-[16px] font-semibold">{inr(row.available)}</dd>
+        </div>
+        <div className="flex items-center gap-2">
+          <i className={cx('h-2.5 w-2.5 flex-none rounded-full', over ? 'bg-rose' : 'bg-brand')} />
+          <dt className="text-body">This payment</dt>
+          <dd className="num ml-auto font-semibold">{amount > 0 ? `− ${inr(amount)}` : inr(0)}</dd>
+        </div>
+      </dl>
+
+      <div className={cx('mt-4 rounded-[20px] p-4 text-white transition-colors', over ? 'bg-rose' : 'bg-brand')}>
+        <div className="text-[12.5px] font-semibold opacity-90">Will remain after this payment</div>
+        <div className="num mt-1 font-display text-[24px] font-semibold leading-tight tracking-tight">{inr(after)}</div>
+      </div>
+      {over && (
+        <div className="mt-3 flex items-start gap-2 text-[13px] font-medium leading-snug text-rose-deep">
+          <TriangleAlert className="mt-0.5 h-4 w-4 flex-none" />
+          <span>This is {inr(amount - row.available)} more than what is available under {row.name}. It will not be accepted until the amount is reduced or a revised budget is approved.</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The supporting document as a line with a paperclip, or a quiet reminder when nothing is attached. */
+function DocumentLine({ name, missing }: { name?: string; missing: string }) {
+  return (
+    <div className={cx('flex items-center gap-3 rounded-2xl bg-ground px-4 py-3 text-[14px]', !name && 'text-body')}>
+      <Paperclip className="h-4 w-4 flex-none" />
+      <span className={cx('min-w-0', name ? 'truncate font-medium' : 'leading-snug')}>{name ?? missing}</span>
+    </div>
+  );
+}
 
 // Amount in words, Indian numbering (lakh and crore).
 const ONES = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
@@ -42,9 +161,9 @@ function inWords(amount: number): string {
   if (n) parts.push(below1000(n));
   return parts.join(' ');
 }
-const rupeesInWords = (amount: number) => { const w = inWords(amount); return `Rupees ${w} only`; };
+const rupeesInWords = (amount: number) => `Rupees ${inWords(amount)} only`;
 
-/** Debit and credit lines of the payment, read from the posted journal (or as they will be posted). */
+/** Debit and credit lines of a payment, read from the posted journal (or as they will be posted when it is paid). */
 function entryLines(s: State, bill: Bill): { side: 'Dr' | 'Cr'; account: string; code: string; amount: number }[] {
   const j = s.journals.find(x => x.refType === 'Payment' && x.refId === bill.id);
   if (j) return j.lines.map(l => ({ side: l.debit > 0 ? 'Dr' as const : 'Cr' as const, account: accountName(s, l.account), code: l.account, amount: l.debit || l.credit }));
@@ -121,6 +240,7 @@ function Voucher({ s, bill }: { s: State; bill: Bill }) {
           ['Payment mode', p.mode],
           ['Transaction reference', p.ref],
           ['Paid from', FUND_LABEL.COLLEGE],
+          ['Supporting document', bill.document ?? 'Not attached'],
         ]} />
       </div>
 
@@ -145,30 +265,112 @@ function Voucher({ s, bill }: { s: State; bill: Bill }) {
 export default function Payments() {
   const s = useStore();
   const [params, setParams] = useSearchParams();
+  const tabParam = params.get('tab');
+  const tab: TabId = isTab(tabParam) ? tabParam : 'all';
+  // enter or correct a payment
+  const [formOpen, setFormOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [form, setForm] = useState<BillInput>(() => blank(s.today));
+  const [gst, setGst] = useState(18);
+  // look at one payment, pay it, see its voucher
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [payId, setPayId] = useState<string | null>(null);
   const [mode, setMode] = useState<string>('NEFT');
   const [ref, setRef] = useState('');
   const [voucherId, setVoucherId] = useState<string | null>(null);
 
   const f = useMemo(() => fundSummary(s, 'COLLEGE'), [s]);
-  const approved = useMemo(() => s.bills.filter(b => b.status === 'Approved').sort((a, b) => approvedOn(a).localeCompare(approvedOn(b))), [s.bills]);
-  const paid = useMemo(() => s.bills.filter(b => b.status === 'Paid' && b.payment).sort((a, b) => b.payment!.date.localeCompare(a.payment!.date) || b.payment!.voucherNo.localeCompare(a.payment!.voucherNo)), [s.bills]);
-  const thisMonth = paid.filter(b => b.payment!.date.slice(0, 7) === s.today.slice(0, 7));
+  const sorted = useMemo(() => [...s.bills].sort((a, b) => b.date.localeCompare(a.date) || b.billNo.localeCompare(a.billNo)), [s.bills]);
+  const by = useMemo(() => {
+    const m = {} as Record<BillStatus, Bill[]>;
+    STATUSES.forEach(k => { m[k] = []; });
+    sorted.forEach(b => m[b.status].push(b));
+    // Ready to pay: the longest-approved first. Paid: the latest voucher first.
+    m.Approved.sort((a, b) => approvedOn(a).localeCompare(approvedOn(b)));
+    m.Paid.sort((a, b) => (b.payment?.date ?? '').localeCompare(a.payment?.date ?? '') || (b.payment?.voucherNo ?? '').localeCompare(a.payment?.voucherNo ?? ''));
+    return m;
+  }, [sorted]);
+  const status = TABS.find(t => t.id === tab)?.status;
+  const rows = status ? by[status] : sorted;
+  const inApproval = [...by['Pending Verification'], ...by['Pending Principal Approval']];
+  const returned = by.Returned;
+  const approved = by.Approved;
+  const paid = by.Paid;
+  const paidThisMonth = paid.filter(b => b.payment?.date.slice(0, 7) === s.today.slice(0, 7));
   const monthLabel = `${MONTHS[fyMonthIndex(s.today)]} ${s.today.slice(0, 4)}`;
+
+  const editing = s.bills.find(b => b.id === editId) ?? null;
+  const detail = s.bills.find(b => b.id === detailId) ?? null;
   const paying = s.bills.find(b => b.id === payId) ?? null;
   const voucher = s.bills.find(b => b.id === voucherId) ?? null;
+  const heads = useMemo(() => s.heads.map(h => ({ head: h, row: headRow(s, h.id, editId ?? undefined) })), [s, editId]);
+  const chosen = heads.find(x => x.head.id === form.headId) ?? null;
+  const short = paying ? f.balance < paying.amount : false;
 
-  const openPay = (id: string) => { setMode('NEFT'); setRef(''); setPayId(id); };
+  const set = <K extends keyof BillInput>(k: K, v: BillInput[K]) => setForm(x => ({ ...x, [k]: v }));
+  // Tax is never typed: it follows the amount and the GST rate.
+  const setAmount = (n: number) => setForm(x => ({ ...x, amount: n, tax: taxOf(n, gst) }));
+  const changeGst = (r: number) => { setGst(r); setForm(x => ({ ...x, tax: taxOf(x.amount, r) })); };
+  const setTab = (id: TabId) => setParams(id === 'all' ? {} : { tab: id }, { replace: true });
+  const openNew = () => { setEditId(null); setGst(18); setForm(blank(s.today)); setFormOpen(true); };
+  const openEdit = (b: Bill) => {
+    setDetailId(null);
+    setEditId(b.id);
+    setGst(rateOf(b.amount, b.tax));
+    setForm({ date: b.date, headId: b.headId, subhead: b.subhead, vendor: b.vendor, invoiceNo: b.invoiceNo, description: b.description, amount: b.amount, tax: b.tax, document: b.document, remarks: b.remarks });
+    setFormOpen(true);
+  };
+  const openPay = (id: string) => { setDetailId(null); setMode('NEFT'); setRef(''); setPayId(id); };
+  const openVoucher = (id: string) => { setDetailId(null); setVoucherId(id); };
 
-  // The dashboard and the bill page link here with ?pay=<bill id>.
+  // Dashboards and notifications land here with ?new=1 (open the new-payment form) or ?pay=<id> (open the pay
+  // dialog of that approved payment). Either one is used once and then removed, so a refresh does not reopen it.
   useEffect(() => {
-    const id = params.get('pay');
-    if (!id) return;
-    if (s.bills.some(b => b.id === id && b.status === 'Approved')) openPay(id);
-    setParams({}, { replace: true });
+    const wantsNew = params.get('new') === '1';
+    const target = params.get('pay');
+    if (!wantsNew && !target) return;
+    if (target) {
+      const b = s.bills.find(x => x.id === target);
+      if (b?.status === 'Approved') openPay(b.id);
+      else if (b) setDetailId(b.id); // no longer waiting to be paid: show where it stands instead
+    } else openNew();
+    const next = new URLSearchParams(params);
+    next.delete('new');
+    next.delete('pay');
+    setParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
 
+  const persist = (submit: boolean) => {
+    if (!form.date) { toast('Enter the payment date.', 'error'); return; }
+    if (form.date > s.today) { toast('The payment date cannot be after today.', 'error'); return; }
+    if (form.tax > form.amount) { toast('The tax amount cannot be more than the payment amount.', 'error'); return; }
+    const input: BillInput = { ...form, subhead: form.subhead, vendor: form.vendor.trim(), invoiceNo: form.invoiceNo.trim(), description: form.description.trim(), remarks: form.remarks.trim() };
+    const before = editing?.document;
+    const wasReturned = editing?.status === 'Returned';
+    const saved = s.saveBill(input, editId ?? undefined);
+    if (!saved.ok) { report(saved, ''); return; }
+    const id = saved.id ?? editId;
+    if (!id) return;
+    const billNo = useStore.getState().bills.find(b => b.id === id)?.billNo ?? 'Payment';
+    // A newly attached document is also filed in the document store, linked to the payment number.
+    if (input.document && input.document !== before) {
+      const up = s.uploadDocument(input.document, 'Payments and Invoices', billNo);
+      if (!up.ok) toast(up.error, 'error');
+    }
+    if (!submit) {
+      report(saved, editId ? `${billNo} updated` : `${billNo} saved as a draft`);
+      setFormOpen(false);
+      return;
+    }
+    // The payment now exists, so if submitting fails the form keeps editing it instead of creating a second one.
+    setEditId(id);
+    if (report(s.submitBill(id), wasReturned ? `${billNo} corrected and sent for verification` : `${billNo} submitted for verification`)) setFormOpen(false);
+    else toast(`Your changes to ${billNo} are saved. It has not been submitted.`);
+  };
+  const submitFromDetail = (b: Bill) => {
+    if (report(s.submitBill(b.id), b.status === 'Returned' ? `${b.billNo} sent again for verification` : `${b.billNo} submitted for verification`)) setDetailId(null);
+  };
   const pay = () => {
     if (!paying) return;
     const id = paying.id;
@@ -176,102 +378,336 @@ export default function Payments() {
     setPayId(null);
     setVoucherId(id);
   };
-  const exportHistory = () => downloadCsv(`payments-${s.fy}.csv`, [
-    ['Voucher number', 'Payment date', 'Payment number', 'Vendor', 'Budget head', 'Mode', 'Transaction reference', 'Amount'],
-    ...paid.map(b => [b.payment!.voucherNo, b.payment!.date, b.billNo, b.vendor, headName(s, b.headId), b.payment!.mode, b.payment!.ref, b.amount]),
+
+  const exportCsv = () => downloadCsv(`payments-${tab}-${s.fy}.csv`, [
+    ['Payment number', 'Payment date', 'Budget head', 'Subhead', 'Vendor', 'Invoice number', 'Description', 'Amount', 'Tax', 'Supporting document', 'Status', 'Voucher number', 'Paid on', 'Payment mode', 'Transaction reference'],
+    ...rows.map(b => [b.billNo, b.date, headName(s, b.headId), b.subhead, b.vendor, b.invoiceNo, b.description, b.amount, b.tax, b.document ?? '', b.status, b.payment?.voucherNo ?? '', b.payment?.date ?? '', b.payment?.mode ?? '', b.payment?.ref ?? '']),
   ]);
   const exportVoucher = (b: Bill) => {
     if (!b.payment) return;
-    downloadCsv(`${b.payment.voucherNo}.csv`, [
+    downloadCsv(`payment-voucher-${b.payment.voucherNo}.csv`, [
       ['Payment voucher', b.payment.voucherNo],
-      ['Payment date', b.payment.date],
+      ['Paid on', b.payment.date],
       ['Paid to', b.vendor],
       ['Towards', b.description],
       ['Budget head', headName(s, b.headId)],
       ['Payment number', b.billNo],
       ['Vendor invoice', b.invoiceNo],
+      ['Supporting document', b.document ?? ''],
       ['Amount', b.amount],
       ['Amount in words', rupeesInWords(b.amount)],
       ['Payment mode', b.payment.mode],
       ['Transaction reference', b.payment.ref],
-      ['Paid from', BANK_ACCOUNT],
+      ['Paid from', PAYMENT_ACCOUNT],
       [],
       ['Entry', 'Account', 'Debit', 'Credit'],
       ...entryLines(s, b).map(l => [l.side, `${l.account} (${l.code})`, l.side === 'Dr' ? l.amount : '', l.side === 'Cr' ? l.amount : '']),
     ]);
   };
 
-  const columns: Column<Bill>[] = [
-    { key: 'voucher', header: 'Voucher no.', sort: b => b.payment!.voucherNo, render: b => <span className="whitespace-nowrap font-semibold">{b.payment!.voucherNo}</span> },
-    { key: 'date', header: 'Date', sort: b => b.payment!.date, render: b => <span className="whitespace-nowrap text-body">{fmtDate(b.payment!.date)}</span> },
-    { key: 'bill', header: 'Payment no.', sort: b => b.billNo, render: b => <span className="whitespace-nowrap">{b.billNo}</span> },
-    { key: 'vendor', header: 'Vendor', sort: b => b.vendor, render: b => <span className="block max-w-[230px] truncate">{b.vendor}</span> },
-    { key: 'mode', header: 'Mode', sort: b => b.payment!.mode, render: b => <Pill tone="neutral">{b.payment!.mode}</Pill> },
-    { key: 'ref', header: 'Reference', render: b => <span className="num whitespace-nowrap text-body">{b.payment!.ref}</span> },
-    { key: 'amount', header: 'Amount', align: 'right', sort: b => b.amount, render: b => <span className="font-semibold">{inr(b.amount)}</span> },
+  // ── table columns ──
+  // The list is the same on every tab; what changes is the second line of the first cell and the last column.
+  // Cells are stacked two lines deep so the whole row fits without scrolling sideways on a desktop screen.
+  const twoLine = (top: ReactNode, under: ReactNode) => (
+    <span className="block whitespace-nowrap">
+      <span className="block font-semibold">{top}</span>
+      <span className="block text-[12.5px] font-normal text-body">{under}</span>
+    </span>
+  );
+  const noCol: Column<Bill> = { key: 'no', header: 'Payment no.', sort: b => b.billNo, render: b => twoLine(b.billNo, fmtDate(b.date)) };
+  const noApprovedCol: Column<Bill> = {
+    key: 'no', header: 'Payment no.', sort: b => approvedOn(b), render: b => {
+      const days = Math.max(0, daysBetween(approvedOn(b), s.today));
+      return twoLine(b.billNo, days === 0 ? 'Approved today' : `Approved ${many(days, 'day')} ago`);
+    },
+  };
+  const headCol: Column<Bill> = { key: 'head', header: 'Head', sort: b => headName(s, b.headId), render: b => <span className="block max-w-[170px] truncate">{headName(s, b.headId)}</span> };
+  // Vendor, what the payment is for, and (when it was sent back) the remarks of the desk that returned it.
+  const vendorCol: Column<Bill> = {
+    key: 'vendor', header: 'Vendor', sort: b => b.vendor, render: b => {
+      const back = b.status === 'Returned' ? lastSetback(b) : undefined;
+      return (
+        <span className="block max-w-[250px]">
+          <span className="block truncate font-medium">{b.vendor}</span>
+          <span className="block truncate text-[12.5px] text-body">{b.description}</span>
+          {back?.remarks && <span className="mt-0.5 block truncate text-[12.5px] font-medium text-rose-deep">{ROLE_LABEL[back.by]}: {back.remarks}</span>}
+        </span>
+      );
+    },
+  };
+  // The paperclip column: filled when a supporting document is attached, a dash when it is not.
+  const docCol: Column<Bill> = {
+    key: 'doc', header: 'Document', sort: b => (b.document ? 0 : 1), render: b => (b.document
+      ? <span title={b.document} aria-label={`Document attached: ${b.document}`} className="inline-grid h-7 w-7 place-items-center rounded-full bg-brand-tint text-brand"><Paperclip className="h-3.5 w-3.5" /></span>
+      : <span title="No document attached" aria-label="No document attached" className="inline-grid h-7 w-7 place-items-center text-mute">—</span>),
+  };
+  const amountCol: Column<Bill> = { key: 'amount', header: 'Amount', align: 'right', sort: b => b.amount, render: b => <span className="font-semibold">{inr(b.amount)}</span> };
+  const statusCol: Column<Bill> = { key: 'status', header: 'Status', sort: b => b.status, render: b => <StatusPill status={b.status} /> };
+  // The quickest next step for the row, without opening it first. Used on the tabs where every row has the same status.
+  const actionCol: Column<Bill> = {
+    key: 'action', header: '', align: 'right', render: b => {
+      const stop = (run: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); run(); };
+      if (b.status === 'Approved') return <Button size="sm" icon={<BadgeIndianRupee />} onClick={stop(() => openPay(b.id))}>Pay now</Button>;
+      if (b.status === 'Paid') return <Button size="sm" variant="soft" icon={<ReceiptText />} onClick={stop(() => openVoucher(b.id))}>Voucher</Button>;
+      if (editable(b)) return <Button size="sm" variant="soft" icon={<Pencil />} onClick={stop(() => openEdit(b))}>{b.status === 'Returned' ? 'Correct' : 'Edit'}</Button>;
+      return null;
+    },
+  };
+  const voucherCols: Column<Bill>[] = [
+    { key: 'voucher', header: 'Voucher no.', sort: b => b.payment?.voucherNo ?? '', render: b => twoLine(b.payment?.voucherNo ?? '—', b.payment ? `Paid on ${fmtDate(b.payment.date)}` : '') },
+    { key: 'no', header: 'Payment no.', sort: b => b.billNo, render: b => <span className="whitespace-nowrap">{b.billNo}</span> },
+    { key: 'vendor', header: 'Vendor', sort: b => b.vendor, render: b => <span className="block max-w-[210px] truncate font-medium">{b.vendor}</span> },
+    { key: 'mode', header: 'Mode and reference', sort: b => b.payment?.mode ?? '', render: b => twoLine(<span className="font-medium">{b.payment?.mode ?? '—'}</span>, <span className="num">{b.payment?.ref ?? ''}</span>) },
   ];
+  const columns: Column<Bill>[] = tab === 'paid' ? [...voucherCols, docCol, amountCol, actionCol]
+    : tab === 'approved' ? [noApprovedCol, headCol, vendorCol, docCol, amountCol, actionCol]
+    : tab === 'draft' || tab === 'returned' ? [noCol, headCol, vendorCol, docCol, amountCol, actionCol]
+    : [noCol, headCol, vendorCol, docCol, amountCol, statusCol];
 
-  const short = paying ? f.balance < paying.amount : false;
+  const emptyFor: Record<TabId, { title: string; body: string }> = {
+    all: { title: 'No payments yet', body: 'Enter the first payment against an approved budget head and attach its document. It goes to the Superintendent for verification, then to the Principal, and comes back here to be paid.' },
+    draft: { title: 'No drafts', body: 'A payment you save without submitting waits here until you send it for verification.' },
+    verification: { title: 'Nothing is with the Superintendent', body: 'Payments you submit wait here until the Superintendent verifies them.' },
+    principal: { title: 'Nothing is with the Principal', body: 'Verified payments wait here for the final approval.' },
+    approved: { title: 'Nothing is ready to pay', body: 'A payment arrives here as soon as the Principal approves it. Use Pay now to pay it and issue its voucher.' },
+    paid: { title: 'Nothing has been paid yet', body: 'When you use Pay now on an approved payment, its voucher is listed here and the amount appears in the ledger.' },
+    returned: { title: 'Nothing has been returned', body: 'Payments sent back for correction appear here with the remarks of the desk that returned them.' },
+    rejected: { title: 'No rejected payments', body: 'Payments turned down by the Superintendent or the Principal are kept here for the record.' },
+  };
 
   return (
     <>
-      <PageHeader title="Payments" subtitle="Pay payments the Principal has approved. Each payment is posted to the ledger and gets a voucher." />
+      <PageHeader title="Payments" subtitle="Enter each payment with its document, follow it through verification and approval, then pay it and issue the voucher.">
+        <Button icon={<FilePlus2 />} onClick={openNew}>New payment</Button>
+      </PageHeader>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat tone="amber" label="Awaiting payment" value={inr(sumOf(approved))} sub={approved.length ? `${approved.length} approved ${approved.length === 1 ? 'bill' : 'bills'}` : 'No approved payment is waiting'} icon={<Hourglass />} />
-        <Stat tone="leaf" label="Paid this month" value={inr(sumOf(thisMonth))} sub={`${thisMonth.length} ${thisMonth.length === 1 ? 'payment' : 'payments'} in ${monthLabel}`} icon={<CalendarCheck />} />
-        <Stat tone="leaf" label={`Paid in FY ${s.fy}`} value={inr(sumOf(paid))} sub={`${paid.length} ${paid.length === 1 ? 'bill' : 'bills'} paid and posted`} icon={<BadgeIndianRupee />} />
-        <Stat solid tone="brand" label="College bank balance" value={inr(f.balance)} sub={BANK_LABEL.COLLEGE} icon={<Wallet />} />
+      <div className="five-up">
+        <Stat tone="brand" label="Drafts with you" value={by.Draft.length} sub={by.Draft.length ? `${inr(sumOf(by.Draft))} not yet submitted` : 'Nothing waiting to be submitted'} icon={<FilePen />} onClick={() => setTab('draft')} />
+        <Stat tone="amber" label="In verification and approval" value={inApproval.length} sub={inApproval.length ? `${inr(sumOf(inApproval))} reserved against budget` : 'Nothing is with the other desks'} icon={<Hourglass />} onClick={() => setTab(by['Pending Verification'].length || !by['Pending Principal Approval'].length ? 'verification' : 'principal')} />
+        <Stat tone="sky" label="Approved, ready to pay" value={approved.length} sub={approved.length ? `${inr(sumOf(approved))} to pay` : 'Nothing is due'} icon={<BadgeIndianRupee />} onClick={() => setTab('approved')} />
+        <Stat tone="rose" label="Returned to you" value={returned.length} sub={returned.length ? `${inr(sumOf(returned))} to correct and send again` : 'Nothing to correct'} icon={<CornerUpLeft />} onClick={() => setTab('returned')} />
+        <Stat tone="leaf" label={`Paid in FY ${s.fy}`} value={inr(sumOf(paid))} sub={paid.length ? `${many(paid.length, 'voucher')} · ${inr(sumOf(paidThisMonth))} in ${monthLabel}` : 'No voucher issued yet'} icon={<CircleCheck />} onClick={() => setTab('paid')} />
       </div>
 
-      <SectionTitle title="Approved, waiting for payment" note={approved.length ? 'Oldest approval first' : undefined} />
-      {approved.length === 0 ? (
-        <Card>
-          <Empty icon={<CircleCheck />} title="Nothing is waiting for payment" body="Payments arrive here as soon as the Principal approves them. Until then there is nothing to pay." />
-        </Card>
-      ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {approved.map(b => {
-            const days = Math.max(0, daysBetween(approvedOn(b), s.today));
-            return (
-              <div key={b.id} className="flex min-h-[212px] flex-col rounded-[26px] bg-sky-tint p-5">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11.5px] font-bold uppercase tracking-[.1em] text-sky">{b.billNo}</span>
-                  <span className="ml-auto text-[12px] text-body">{days === 0 ? 'Approved today' : `Approved ${days} ${days === 1 ? 'day' : 'days'} ago`}</span>
-                </div>
-                <div className="mt-2 truncate font-display text-[18px] font-semibold tracking-tight">{b.vendor}</div>
-                <div className="mt-0.5 line-clamp-2 text-[13.5px] leading-snug text-body">{b.description}</div>
-                <div className="mt-1 text-[12.5px] text-body">{headName(s, b.headId)}{b.subhead ? ` · ${b.subhead}` : ''}</div>
-                <div className="mt-auto flex items-end gap-3 pt-4">
-                  <div className="num font-display text-[24px] font-semibold leading-none tracking-tight">{inr(b.amount)}</div>
-                  <Button size="sm" className="ml-auto" icon={<BadgeIndianRupee />} onClick={() => openPay(b.id)}>Process payment</Button>
-                </div>
-              </div>
-            );
-          })}
+      {returned.length > 0 && tab !== 'returned' && (
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-tile bg-rose-tint px-5 py-3.5">
+          <CornerUpLeft className="h-4 w-4 flex-none text-rose-deep" />
+          <div className="min-w-0 flex-1 text-[14px]">
+            <b className="font-semibold">{returned.length === 1 ? `${returned[0].billNo} was returned for correction.` : `${returned.length} payments were returned for correction.`}</b>
+            <span className="ml-1.5 text-body">{returned.length === 1 ? lastSetback(returned[0])?.remarks : 'Read the remarks, correct them and send them again.'}</span>
+          </div>
+          <Button size="sm" variant="danger" className="!bg-white" onClick={() => (returned.length === 1 ? openEdit(returned[0]) : setTab('returned'))}>{returned.length === 1 ? 'Correct it now' : 'Show returned payments'}</Button>
         </div>
       )}
 
-      <SectionTitle title="Payment history" note="Every payment made from the college account this year" />
-      <Card>
+      <div className="mt-4">
+        <Tabs tabs={TABS.map(t => ({ id: t.id, label: t.label, count: t.status ? by[t.status].length : sorted.length }))} value={tab} onChange={setTab} />
+      </div>
+
+      {/* what the college account can bear, shown where the paying is done */}
+      {tab === 'approved' && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1.5 rounded-tile bg-sky-tint px-5 py-3.5 text-[14px]">
+          <span className="flex items-center gap-2 font-semibold"><Wallet className="h-4 w-4 text-sky" />{FUND_LABEL.COLLEGE}</span>
+          <span className="text-body">Balance now <b className="num ml-1 font-semibold text-ink">{inr(f.balance)}</b></span>
+          <span className="text-body">Approved and waiting <b className="num ml-1 font-semibold text-ink">{inr(sumOf(approved))}</b></span>
+          <span className="text-body">Balance after paying all <b className={cx('num ml-1 font-semibold', f.balance < sumOf(approved) ? 'text-rose-deep' : 'text-ink')}>{inr(f.balance - sumOf(approved))}</b></span>
+          {approved.length > 0 && <span className="ml-auto text-[12.5px] text-body">Oldest approval first</span>}
+        </div>
+      )}
+
+      <Card className="mt-3">
         <DataTable
-          rows={paid}
+          key={tab}
+          rows={rows}
           columns={columns}
           rowKey={b => b.id}
           pageSize={10}
-          search={b => `${b.payment!.voucherNo} ${b.billNo} ${b.vendor} ${b.payment!.mode} ${b.payment!.ref} ${headName(s, b.headId)}`}
-          placeholder="Search voucher, payment or vendor"
-          onRowClick={b => setVoucherId(b.id)}
-          toolbar={paid.length > 0 ? <Button size="sm" variant="soft" icon={<Download />} onClick={exportHistory}>Export</Button> : undefined}
-          empty={<Empty icon={<ReceiptText />} title="No payments yet" body="Once you pay an approved payment, its voucher is listed here and the amount appears in the ledger." />}
+          search={b => `${b.billNo} ${b.vendor} ${b.description} ${headName(s, b.headId)} ${b.invoiceNo} ${b.status} ${b.document ?? ''} ${b.payment ? `${b.payment.voucherNo} ${b.payment.mode} ${b.payment.ref}` : ''}`}
+          placeholder={tab === 'paid' ? 'Search voucher, vendor or reference' : 'Search payment, vendor or head'}
+          onRowClick={b => setDetailId(b.id)}
+          toolbar={rows.length > 0 ? <Button size="sm" variant="soft" icon={<Download />} onClick={exportCsv}>Export</Button> : undefined}
+          empty={(
+            <Empty icon={tab === 'paid' ? <ReceiptText /> : tab === 'approved' ? <CircleCheck /> : <FileText />} title={emptyFor[tab].title} body={emptyFor[tab].body}>
+              {(tab === 'all' || tab === 'draft') && <Button icon={<FilePlus2 />} onClick={openNew}>New payment</Button>}
+            </Empty>
+          )}
         />
       </Card>
 
-      {/* process a payment */}
+      {/* enter a new payment, or edit or correct one */}
+      <Modal
+        wide
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        title={editing ? (editing.status === 'Returned' ? `Correct ${editing.billNo}` : `Edit ${editing.billNo}`) : 'New payment'}
+        note={editing ? 'Change what is needed, then save or send it for verification.' : 'A payment reserves budget as soon as it is submitted, and reaches the ledger only when you pay it.'}
+        footer={(
+          <>
+            <Button variant="ghost" onClick={() => setFormOpen(false)}>Cancel</Button>
+            <Button variant="soft" onClick={() => persist(false)}>{editing ? 'Save changes' : 'Save draft'}</Button>
+            <Button icon={<Send />} onClick={() => persist(true)}>{editing?.status === 'Returned' ? 'Save and resubmit' : 'Save and submit'}</Button>
+          </>
+        )}
+      >
+        <div className="grid gap-4">
+          {editing && <SetbackNote bill={editing} />}
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_292px]">
+            <div className="grid grid-cols-1 content-start gap-4 sm:grid-cols-2">
+              <Field label="Payment number">
+                <ReadOnly>{editing ? editing.billNo : 'Given when you save'}</ReadOnly>
+              </Field>
+              <Field label="Payment date">
+                <Input type="date" max={s.today} value={form.date} onChange={e => set('date', e.target.value)} />
+              </Field>
+              <Field label="Budget head" hint="Only heads with an approved budget can be chosen.">
+                <Select value={form.headId} onChange={e => { const h = s.heads.find(x => x.id === e.target.value); setForm(x => ({ ...x, headId: e.target.value, subhead: h?.subheads[0] ?? '' })); }}>
+                  <option value="">Choose a head</option>
+                  {heads.map(({ head, row }) => (
+                    <option key={head.id} value={head.id} disabled={row.allocated <= 0}>
+                      {head.code} · {head.name} · {row.allocated > 0 ? `${inrShort(row.available)} available` : 'no approved budget'}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Subhead">
+                <Select value={form.subhead} disabled={!chosen} onChange={e => set('subhead', e.target.value)}>
+                  {!chosen && <option value="">Choose a head first</option>}
+                  {chosen?.head.subheads.map(sub => <option key={sub} value={sub}>{sub}</option>)}
+                </Select>
+              </Field>
+              <Field label="Vendor name">
+                <Combo value={form.vendor} onChange={v => set('vendor', v)} placeholder="Type a name or pick one" newLabel="New vendor, used as typed" options={s.vendors.map(v => ({ value: v.name, hint: v.category }))} />
+              </Field>
+              <Field label="Invoice number">
+                <Input value={form.invoiceNo} onChange={e => set('invoiceNo', e.target.value)} placeholder="As printed on the vendor invoice" />
+              </Field>
+              {/* The document travels with the payment to the Superintendent and the Principal. Not mandatory, but expected. */}
+              <Labelled label="Supporting document" className="sm:col-span-2">
+                <FilePick value={form.document} onChange={name => set('document', name)} label="Attach the vendor invoice or the order copy" />
+                <span className="mt-1 block text-xs text-mute">{form.document ? 'Attached. The Superintendent and the Principal see it with the payment.' : 'Nothing attached yet. A payment is expected to carry its document; you can still save without one.'}</span>
+              </Labelled>
+              <Field label="Description" className="sm:col-span-2">
+                <Textarea rows={2} value={form.description} onChange={e => set('description', e.target.value)} placeholder="What the payment is for" />
+              </Field>
+              <Field label="Payment amount" hint="Total payable to the vendor, tax included.">
+                <MoneyInput value={form.amount} onChange={setAmount} />
+              </Field>
+              <Labelled label="Tax amount">
+                <div className="flex gap-2">
+                  <Select aria-label="GST rate" className="!w-[112px] flex-none" value={gst} onChange={e => changeGst(Number(e.target.value))}>
+                    {GST_RATES.map(r => <option key={r} value={r}>{r === 0 ? 'No GST' : `GST ${r}%`}</option>)}
+                  </Select>
+                  <div aria-live="polite" className="num flex min-w-0 flex-1 items-center rounded-2xl bg-brand-tint px-4 text-[14.5px] font-semibold text-ink">{inr(form.tax)}</div>
+                </div>
+                <span className="mt-1 block text-xs text-mute">{gst === 0 ? 'No tax on this payment.' : `Worked out for you: GST at ${gst}% inside the payment amount.`}</span>
+              </Labelled>
+              <Field label="Financial year">
+                <ReadOnly>FY {s.fy}</ReadOnly>
+              </Field>
+              <Field label="Paid from">
+                <ReadOnly>{PAYMENT_ACCOUNT}</ReadOnly>
+              </Field>
+              <Field label="Remarks" className="sm:col-span-2">
+                <Textarea rows={2} value={form.remarks} onChange={e => set('remarks', e.target.value)} placeholder="Notes for the Superintendent" />
+              </Field>
+            </div>
+            <div className="md:sticky md:top-0 md:self-start">
+              <BudgetPanel row={chosen?.row ?? null} amount={form.amount} />
+              <div className="mt-3 flex items-start gap-2 px-1 text-[12.5px] leading-relaxed text-body">
+                <Info className="mt-0.5 h-3.5 w-3.5 flex-none text-brand" />
+                <span>Pending commitments are payments already submitted or approved under this head but not yet paid.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* one payment in full, with the action that fits its status */}
+      <Modal
+        wide
+        open={!!detail}
+        onClose={() => setDetailId(null)}
+        title={detail?.billNo ?? ''}
+        note={detail ? `${detail.vendor} · ${headName(s, detail.headId)}` : undefined}
+        footer={detail && editable(detail) ? (
+          <>
+            <Button variant="soft" icon={<Pencil />} onClick={() => openEdit(detail)}>{detail.status === 'Returned' ? 'Correct this payment' : 'Edit'}</Button>
+            <Button icon={<Send />} onClick={() => submitFromDetail(detail)}>{detail.status === 'Returned' ? 'Resubmit for verification' : 'Submit for verification'}</Button>
+          </>
+        ) : detail?.status === 'Approved' ? (
+          <Button icon={<BadgeIndianRupee />} onClick={() => openPay(detail.id)}>Pay now</Button>
+        ) : detail?.status === 'Paid' && detail.payment ? (
+          <Button icon={<ReceiptText />} onClick={() => openVoucher(detail.id)}>View voucher</Button>
+        ) : undefined}
+      >
+        {detail && (
+          <div className="grid gap-5">
+            <SetbackNote bill={detail} />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+              <div className={cx('rounded-tile p-5', detail.status === 'Paid' ? 'bg-leaf-tint' : detail.status === 'Approved' ? 'bg-sky-tint' : detail.status === 'Returned' || detail.status === 'Rejected' ? 'bg-ground' : detail.status === 'Draft' ? 'bg-brand-tint' : 'bg-amber-tint')}>
+                <div className="flex items-center gap-2 text-[13px] font-semibold text-body">Payment amount<StatusPill status={detail.status} /></div>
+                <div className="num mt-1 font-display text-[30px] font-semibold leading-tight tracking-tight">{inr(detail.amount)}</div>
+                <div className="mt-0.5 text-[13px] text-body">{detail.tax > 0 ? `Includes tax of ${inr(detail.tax)}` : 'No tax recorded'}</div>
+              </div>
+              <div className="rounded-tile bg-ground p-5 sm:min-w-[250px]">
+                <div className="text-[13px] font-semibold text-body">{headName(s, detail.headId)} · available now</div>
+                <div className="num mt-1 font-display text-[22px] font-semibold tracking-tight">{inr(headRow(s, detail.headId).available)}</div>
+                <div className="mt-0.5 text-[12.5px] text-body">{detail.status === 'Paid' ? 'This payment is already counted as paid' : detail.status === 'Draft' || detail.status === 'Returned' || detail.status === 'Rejected' ? 'This payment is not reserving budget' : 'After reserving this payment'}</div>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-semibold text-mute">Description</div>
+              <div className="mt-1 text-[15px]">{detail.description}</div>
+            </div>
+            <KeyValue cols={3} items={[
+              ['Payment number', detail.billNo],
+              ['Payment date', fmtDate(detail.date)],
+              ['Financial year', `FY ${detail.fy}`],
+              ['Budget head', headName(s, detail.headId)],
+              ['Subhead', detail.subhead || '—'],
+              ['Vendor', detail.vendor],
+              ['Invoice number', detail.invoiceNo || '—'],
+              ['Paid from', PAYMENT_ACCOUNT],
+            ]} />
+            <div>
+              <div className="mb-1 text-xs font-semibold text-mute">Supporting document</div>
+              <DocumentLine name={detail.document} missing={editable(detail) ? 'Nothing attached. A document is expected with every payment. Edit this payment to attach it.' : 'Nothing was attached to this payment.'} />
+            </div>
+            {detail.remarks && (
+              <div>
+                <div className="text-xs font-semibold text-mute">Remarks</div>
+                <div className="mt-1 text-[14.5px]">{detail.remarks}</div>
+              </div>
+            )}
+
+            {detail.payment && (
+              <div className="rounded-tile bg-leaf-tint p-5">
+                <div className="mb-3 flex items-center gap-2 font-display text-[16px] font-semibold"><BadgeIndianRupee className="h-4 w-4 text-leaf" />Paid</div>
+                <KeyValue cols={3} items={[
+                  ['Voucher number', detail.payment.voucherNo],
+                  ['Paid on', fmtDate(detail.payment.date)],
+                  ['Payment mode', detail.payment.mode],
+                  ['Transaction reference', detail.payment.ref],
+                  ['Paid from', PAYMENT_ACCOUNT],
+                  ['Amount paid', inr(detail.amount)],
+                ]} />
+              </div>
+            )}
+
+            <div>
+              <div className="mb-3 font-display text-[16px] font-semibold">History</div>
+              <Timeline events={detail.history} />
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* pay an approved payment: this posts it to the ledger and issues the voucher */}
       <Modal
         open={!!paying}
         onClose={() => setPayId(null)}
-        title="Process payment"
+        title="Pay now"
         note={paying ? `${paying.billNo} · approved by the Principal on ${fmtDate(approvedOn(paying))}` : undefined}
         footer={paying ? (
           <>
@@ -296,11 +732,12 @@ export default function Payments() {
               <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[12.5px] text-body">
                 <span>Head <b className="font-semibold text-ink">{headName(s, paying.headId)}{paying.subhead ? ` · ${paying.subhead}` : ''}</b></span>
                 <span>Invoice <b className="font-semibold text-ink">{paying.invoiceNo || '—'}</b></span>
+                <span className="inline-flex items-center gap-1"><Paperclip className="h-3.5 w-3.5" /><b className="font-semibold text-ink">{paying.document ?? 'No document attached'}</b></span>
               </div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="Payment date" hint="Payments are dated today.">
+              <Field label="Paid on" hint="The voucher is dated today.">
                 <ReadOnly>{fmtDate(s.today)}</ReadOnly>
               </Field>
               <Field label="Payment mode">
@@ -308,8 +745,8 @@ export default function Payments() {
                   {MODES.map(m => <option key={m} value={m}>{m}</option>)}
                 </Select>
               </Field>
-              <Field label="Bank account">
-                <ReadOnly>{BANK_ACCOUNT}</ReadOnly>
+              <Field label="Paid from">
+                <ReadOnly>{PAYMENT_ACCOUNT}</ReadOnly>
               </Field>
               <Field label="Transaction reference" hint={REF_HINT[mode]}>
                 <Input value={ref} onChange={e => setRef(e.target.value)} placeholder={mode === 'Cheque' ? 'Cheque number' : 'Reference number'} />
@@ -320,21 +757,21 @@ export default function Payments() {
               <div className="mb-2 text-xs font-bold uppercase tracking-wider text-mute">Ledger entry that will be posted</div>
               <EntryTable s={s} bill={paying} />
               <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-2xl bg-white px-4 py-3 text-[13.5px]">
-                <span className="text-body">Bank balance now <b className="num ml-1 font-semibold text-ink">{inr(f.balance)}</b></span>
-                <span className="text-body">After this payment <b className={cx('num ml-1 font-semibold', short ? 'text-rose-deep' : 'text-ink')}>{inr(f.balance - paying.amount)}</b></span>
+                <span className="text-body">Balance now <b className="num ml-1 font-semibold text-ink">{inr(f.balance)}</b></span>
+                <span className="text-body">After paying <b className={cx('num ml-1 font-semibold', short ? 'text-rose-deep' : 'text-ink')}>{inr(f.balance - paying.amount)}</b></span>
               </div>
             </div>
             {short && (
               <div className="flex items-start gap-2.5 rounded-tile bg-rose-tint p-4 text-[13.5px] font-medium leading-snug text-rose-deep">
                 <TriangleAlert className="mt-0.5 h-4 w-4 flex-none" />
-                <span>The college account does not have enough balance for this payment. It can be paid after the next sanction is posted.</span>
+                <span>The college account does not have enough balance for this. It can be paid after the next receipt is posted.</span>
               </div>
             )}
           </div>
         )}
       </Modal>
 
-      {/* voucher */}
+      {/* the payment voucher */}
       <Modal
         wide
         open={!!voucher}

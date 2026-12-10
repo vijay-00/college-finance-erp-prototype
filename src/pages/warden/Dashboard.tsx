@@ -3,17 +3,29 @@ import { useNavigate } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ArrowRight, CornerUpLeft, HandCoins, Hourglass, PiggyBank, Plus, ReceiptIndianRupee, TrendingDown, Users, Wallet } from 'lucide-react';
 import { useStore } from '../../lib/store';
-import { fundSummary, hostelByCategory, monthlyFlow, studentName } from '../../lib/selectors';
+import { fundSummary, hostelByCategory, monthlyFlow, receiptRows, receiptsPaymentsAccount, type ReceiptRow } from '../../lib/selectors';
 import { BANK_LABEL } from '../../lib/seed';
 import { fmtDate, inr, inrShort, pct } from '../../lib/format';
 import type { HostelExpense } from '../../lib/types';
 import { PageHeader } from '../../layout/PageHeader';
 import { Tap, showDetail } from '../../components/Detail';
-import { categoryDetail, collectionDetail, expenseDetail, expensesDetail, freeToSpendDetail, fundDetail, studentsDetail } from '../../lib/details';
+import { categoryDetail, collectionDetail, expenseDetail, expensesDetail, freeToSpendDetail, fundDetail, studentsDetail, type Detail } from '../../lib/details';
 import { Button, Card, CardTitle, Empty, HEX, Pill, Stat } from '../../ui';
 
-/** What the Principal wrote when the expense was sent back. */
+/** What the Principal wrote when the payment was sent back. (A hostel payment is a HostelExpense underneath.) */
 const principalRemarks = (e: HostelExpense) => [...e.history].reverse().find(h => h.by === 'PRINCIPAL' && h.remarks)?.remarks ?? '';
+
+/** Pop-up card for a hostel receipt that did not come from a student (student receipts use collectionDetail). */
+const otherReceiptDetail = (r: ReceiptRow): Detail => ({
+  kicker: `Receipt ${r.receiptNo}`, tone: 'leaf', label: r.from || r.headName, value: inr(r.amount), sub: `${fmtDate(r.date)} · ${r.mode}`, title: 'About this receipt',
+  rows: [
+    { label: 'Receipt head', value: r.headName },
+    { label: 'Received for', value: r.description || r.headName },
+    { label: 'Reference number', value: r.refNo || '—' },
+    { label: 'Supporting document', value: r.document ?? 'Not attached' },
+  ],
+  action: { label: 'Open receipts', to: '/warden/receipts' },
+});
 
 function ChartTip({ active, payload, label }: { active?: boolean; label?: string; payload?: { name?: string; value?: number; color?: string }[] }) {
   if (!active || !payload?.length) return null;
@@ -53,7 +65,15 @@ export default function WardenDashboard() {
 
   const pending = useMemo(() => s.expenses.filter(e => e.status === 'Pending Principal Approval').slice().reverse(), [s.expenses]);
   const returned = useMemo(() => s.expenses.filter(e => e.status === 'Returned').slice().reverse(), [s.expenses]);
-  const latest = useMemo(() => s.collections.slice(-6).reverse(), [s.collections]);
+  // every posted hostel receipt, newest first: from students and from anyone else, under any receipt head
+  const receipts = useMemo(() => receiptRows(s, 'HOSTEL').filter(r => r.status === 'Posted'), [s]);
+  const latest = receipts.slice(0, 6);
+  // counted from the ledger, like the Collection figure itself, so the two always agree
+  const receiptCount = useMemo(() => receiptsPaymentsAccount(s, 'HOSTEL').receipts.reduce((a, r) => a + r.count, 0), [s]);
+  const openReceipt = (r: ReceiptRow) => {
+    const c = r.source === 'collection' ? s.collections.find(x => x.id === r.id) : undefined;
+    showDetail(c ? collectionDetail(s, c, R) : otherReceiptDetail(r));
+  };
   const active = s.students.filter(x => x.active).length;
   const hasFlow = flow.some(m => m.inMonth > 0 || m.outMonth > 0);
   const R = 'WARDEN' as const;
@@ -61,14 +81,14 @@ export default function WardenDashboard() {
   return (
     <div>
       <PageHeader title="Hostel dashboard" subtitle={`Hostel account · ${BANK_LABEL.HOSTEL} · as on ${fmtDate(s.today)}`}>
-        <Button variant="soft" className="!bg-white" icon={<ReceiptIndianRupee />} onClick={() => nav('/warden/expenses?new=1')}>Submit expense</Button>
-        <Button icon={<Plus />} onClick={() => nav('/warden/collections?new=1')}>Record collection</Button>
+        <Button variant="soft" className="!bg-white" icon={<ReceiptIndianRupee />} onClick={() => nav('/warden/payments?new=1')}>New payment</Button>
+        <Button icon={<Plus />} onClick={() => nav('/warden/receipts?new=1')}>New receipt</Button>
       </PageHeader>
 
       {/* the four hostel figures */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat tone="sky" label="Opening balance" value={inr(f.opening)} sub="Brought forward on 1 April" icon={<PiggyBank />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'opening', R))} />
-        <Stat tone="leaf" label="Collection" value={inr(f.moneyIn)} sub={`${s.collections.length} receipts issued this year`} icon={<HandCoins />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'in', R))} />
+        <Stat tone="leaf" label="Collection" value={inr(f.moneyIn)} sub={`${receiptCount} ${receiptCount === 1 ? 'receipt' : 'receipts'} this year`} icon={<HandCoins />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'in', R))} />
         <Stat tone="amber" label="Spent" value={inr(f.spent)} sub={`${Math.round(f.spentPct)}% of opening balance + collection`} icon={<TrendingDown />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'spent', R))} />
         <Stat tone="leaf" solid label="Balance" value={inr(f.balance)} sub="Opening + collection − spent" icon={<Wallet />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'balance', R))} />
       </div>
@@ -76,7 +96,7 @@ export default function WardenDashboard() {
       {/* waiting, free to spend, students */}
       <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-12">
         <div className="grid lg:col-span-3">
-          <Stat tone="amber" label="Waiting for Principal approval" value={inr(f.pending)} sub={pending.length === 0 ? 'Nothing is waiting' : `${pending.length} ${pending.length === 1 ? 'expense' : 'expenses'} submitted`} icon={<Hourglass />} onClick={() => showDetail(expensesDetail(s, pending, R))} />
+          <Stat tone="amber" label="Waiting for Principal approval" value={inr(f.pending)} sub={pending.length === 0 ? 'Nothing is waiting' : `${pending.length} ${pending.length === 1 ? 'payment' : 'payments'} submitted`} icon={<Hourglass />} onClick={() => showDetail(expensesDetail(s, pending, R))} />
         </div>
         <Tap detail={() => freeToSpendDetail(s, R)} chip="br" className="flex flex-col rounded-[26px] bg-leaf-tint p-[18px] lg:col-span-6">
           <div className="flex items-start gap-3">
@@ -92,7 +112,7 @@ export default function WardenDashboard() {
             </div>
           </div>
           <p className="mt-auto pr-8 pt-3 text-[13px] leading-snug text-body">
-            Money already waiting for the Principal's approval cannot be spent again, so it is set aside from the balance until each expense is decided.
+            Money already waiting for the Principal's approval cannot be spent again, so it is set aside from the balance until each payment is decided.
           </p>
         </Tap>
         <div className="grid lg:col-span-3">
@@ -103,8 +123,8 @@ export default function WardenDashboard() {
       {/* charts */}
       <div className="mt-4 grid grid-cols-12 gap-4">
         <Card className="col-span-12 xl:col-span-7">
-          <CardTitle title="Collection and expenditure by month" note="What came into and went out of the hostel account each month">
-            <Legend items={[['Collection', HEX.leaf], ['Expenditure', HEX.coral]]} />
+          <CardTitle title="Receipts and payments by month" note="What came into and went out of the hostel account each month">
+            <Legend items={[['Receipts', HEX.leaf], ['Payments', HEX.coral]]} />
           </CardTitle>
           {hasFlow ? (
             <div className="h-[280px]">
@@ -114,22 +134,22 @@ export default function WardenDashboard() {
                   <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: HEX.body }} />
                   <YAxis axisLine={false} tickLine={false} width={68} tick={{ fontSize: 12, fill: HEX.body }} tickFormatter={(v: number) => inrShort(v)} />
                   <Tooltip cursor={{ fill: '#F4F3F8' }} content={<ChartTip />} />
-                  <Bar name="Collection" dataKey="inMonth" fill={HEX.leaf} radius={[8, 8, 0, 0]} maxBarSize={26} />
-                  <Bar name="Expenditure" dataKey="outMonth" fill={HEX.coral} radius={[8, 8, 0, 0]} maxBarSize={26} />
+                  <Bar name="Receipts" dataKey="inMonth" fill={HEX.leaf} radius={[8, 8, 0, 0]} maxBarSize={26} />
+                  <Bar name="Payments" dataKey="outMonth" fill={HEX.coral} radius={[8, 8, 0, 0]} maxBarSize={26} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           ) : (
-            <Empty icon={<HandCoins />} title="No money has moved yet" body="Record the first hostel collection and the chart starts here.">
-              <Button size="sm" icon={<Plus />} onClick={() => nav('/warden/collections?new=1')}>Record collection</Button>
+            <Empty icon={<HandCoins />} title="No money has moved yet" body="Record the first hostel receipt and the chart starts here.">
+              <Button size="sm" icon={<Plus />} onClick={() => nav('/warden/receipts?new=1')}>New receipt</Button>
             </Empty>
           )}
         </Card>
 
         <Card className="col-span-12 xl:col-span-5">
-          <CardTitle title="Approved expenses by category" note={categoryTotal > 0 ? `${inr(categoryTotal)} approved and posted this year` : 'Posted to the hostel account after approval'} />
+          <CardTitle title="Approved payments by head" note={categoryTotal > 0 ? `${inr(categoryTotal)} approved and posted this year` : 'Posted to the hostel account after approval'} />
           {byCategory.length === 0 ? (
-            <Empty icon={<ReceiptIndianRupee />} title="No approved expenses yet" body="Categories appear here once the Principal approves an expense." />
+            <Empty icon={<ReceiptIndianRupee />} title="No approved payments yet" body="Payment heads appear here once the Principal approves a payment." />
           ) : (
             <ul className="space-y-0">
               {byCategory.slice(0, 7).map(c => (
@@ -146,7 +166,7 @@ export default function WardenDashboard() {
                  </Tap>
                 </li>
               ))}
-              {byCategory.length > 7 && <li className="text-xs text-mute">and {byCategory.length - 7} smaller {byCategory.length - 7 === 1 ? 'category' : 'categories'}, in Hostel reports</li>}
+              {byCategory.length > 7 && <li className="text-xs text-mute">and {byCategory.length - 7} smaller {byCategory.length - 7 === 1 ? 'head' : 'heads'}, in Hostel reports</li>}
             </ul>
           )}
         </Card>
@@ -159,14 +179,14 @@ export default function WardenDashboard() {
             {pending.length > 0 && <Pill tone="amber">{pending.length}</Pill>}
           </CardTitle>
           {pending.length === 0 ? (
-            <Empty icon={<Hourglass />} title="Nothing is waiting" body="Expenses you submit stay here until the Principal decides.">
-              <Button size="sm" variant="soft" icon={<Plus />} onClick={() => nav('/warden/expenses?new=1')}>Submit expense</Button>
+            <Empty icon={<Hourglass />} title="Nothing is waiting" body="Payments you submit stay here until the Principal decides.">
+              <Button size="sm" variant="soft" icon={<Plus />} onClick={() => nav('/warden/payments?new=1')}>New payment</Button>
             </Empty>
           ) : (
             <ul className="-mx-2 space-y-0.5">
               {pending.slice(0, 5).map(e => (
                 <li key={e.id}>
-                  <button type="button" onClick={() => showDetail(expenseDetail(s, e, { label: 'Open hostel expenses', to: '/warden/expenses' }))} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition hover:bg-ground">
+                  <button type="button" onClick={() => showDetail(expenseDetail(s, e, { label: 'Open payments', to: '/warden/payments' }))} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition hover:bg-ground">
                     <span className="grid h-10 w-10 flex-none place-items-center rounded-[14px] bg-amber-tint text-amber-deep"><Hourglass className="h-4 w-4" /></span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14px] font-semibold">{e.description}</span>
@@ -179,7 +199,7 @@ export default function WardenDashboard() {
             </ul>
           )}
           {pending.length > 0 && (
-            <button type="button" onClick={() => nav('/warden/expenses')} className="mt-auto flex items-center gap-1.5 self-start pt-3 text-[13px] font-semibold text-brand">Open hostel expenses <ArrowRight className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => nav('/warden/payments')} className="mt-auto flex items-center gap-1.5 self-start pt-3 text-[13px] font-semibold text-brand">Open payments <ArrowRight className="h-3.5 w-3.5" /></button>
           )}
         </Card>
 
@@ -188,12 +208,12 @@ export default function WardenDashboard() {
             {returned.length > 0 && <Pill tone="rose">{returned.length}</Pill>}
           </CardTitle>
           {returned.length === 0 ? (
-            <Empty icon={<CornerUpLeft />} title="Nothing was returned" body="If the Principal sends an expense back, the remarks show here." />
+            <Empty icon={<CornerUpLeft />} title="Nothing was returned" body="If the Principal sends a payment back, the remarks show here." />
           ) : (
             <ul className="space-y-2.5">
               {returned.slice(0, 3).map(e => (
                 <li key={e.id}>
-                 <Tap detail={() => expenseDetail(s, e, { label: 'Correct this expense', to: '/warden/expenses?tab=returned' })} chip="none" className="block w-full rounded-tile bg-rose-tint p-4">
+                 <Tap detail={() => expenseDetail(s, e, { label: 'Correct this payment', to: '/warden/payments?tab=returned' })} chip="none" className="block w-full rounded-tile bg-rose-tint p-4">
                   <div className="flex items-baseline gap-3">
                     <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{e.description}</span>
                     <span className="num text-[14px] font-semibold">{inr(e.amount)}</span>
@@ -209,34 +229,34 @@ export default function WardenDashboard() {
             </ul>
           )}
           {returned.length > 0 && (
-            <button type="button" onClick={() => nav('/warden/expenses?tab=returned')} className="mt-auto flex items-center gap-1.5 self-start pt-3 text-[13px] font-semibold text-brand">Correct in hostel expenses <ArrowRight className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => nav('/warden/payments?tab=returned')} className="mt-auto flex items-center gap-1.5 self-start pt-3 text-[13px] font-semibold text-brand">Correct in Payments <ArrowRight className="h-3.5 w-3.5" /></button>
           )}
         </Card>
 
         <Card className="flex flex-col">
-          <CardTitle title="Latest receipts" note="Most recent hostel collections" />
+          <CardTitle title="Latest receipts" note="Most recent money into the hostel account" />
           {latest.length === 0 ? (
-            <Empty icon={<HandCoins />} title="No receipts yet" body="Each collection you record issues a numbered receipt.">
-              <Button size="sm" icon={<Plus />} onClick={() => nav('/warden/collections?new=1')}>Record collection</Button>
+            <Empty icon={<HandCoins />} title="No receipts yet" body="Each receipt you record gets its own number and is posted at once.">
+              <Button size="sm" icon={<Plus />} onClick={() => nav('/warden/receipts?new=1')}>New receipt</Button>
             </Empty>
           ) : (
             <ul className="-mx-2 space-y-0.5">
-              {latest.map(c => (
-                <li key={c.id}>
-                  <button type="button" onClick={() => showDetail(collectionDetail(s, c, R))} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition hover:bg-ground">
+              {latest.map(r => (
+                <li key={r.key}>
+                  <button type="button" onClick={() => openReceipt(r)} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition hover:bg-ground">
                     <span className="grid h-10 w-10 flex-none place-items-center rounded-[14px] bg-leaf-tint text-leaf"><HandCoins className="h-4 w-4" /></span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[14px] font-semibold">{studentName(s, c.studentId)}</span>
-                      <span className="block truncate text-[12.5px] text-body">{c.receiptNo} · {fmtDate(c.date)} · {c.mode}</span>
+                      <span className="block truncate text-[14px] font-semibold">{r.from || r.headName}</span>
+                      <span className="block truncate text-[12.5px] text-body">{r.receiptNo} · {r.headName} · {fmtDate(r.date)}</span>
                     </span>
-                    <span className="num text-[14px] font-semibold text-leaf">{inr(c.amount)}</span>
+                    <span className="num text-[14px] font-semibold text-leaf">{inr(r.amount)}</span>
                   </button>
                 </li>
               ))}
             </ul>
           )}
           {latest.length > 0 && (
-            <button type="button" onClick={() => nav('/warden/collections')} className="mt-auto flex items-center gap-1.5 self-start pt-3 text-[13px] font-semibold text-brand">Open hostel collections <ArrowRight className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => nav('/warden/receipts')} className="mt-auto flex items-center gap-1.5 self-start pt-3 text-[13px] font-semibold text-brand">Open receipts <ArrowRight className="h-3.5 w-3.5" /></button>
           )}
         </Card>
       </div>

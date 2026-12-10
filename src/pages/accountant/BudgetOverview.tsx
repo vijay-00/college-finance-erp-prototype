@@ -1,5 +1,5 @@
 // Budget overview for the Accountant: read-only. Shows what the Principal has approved for each head,
-// how much of it is paid or committed to bills in progress, and what is still free to bill against.
+// how much of it is paid or committed to payments in progress, and what is still free for new payments.
 import { useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { BadgeIndianRupee, Download, Hourglass, Info, PieChart, Wallet } from 'lucide-react';
@@ -120,7 +120,7 @@ export default function BudgetOverview() {
           <div className="mt-auto flex items-start gap-2.5 pt-4 text-[13px] leading-relaxed text-body">
             <Info className="mt-0.5 h-4 w-4 flex-none text-brand" />
             <span>
-              Only approved budgets can be billed against.
+              Payments can be entered only against approved budgets.
               {waiting.length > 0 && ` ${waiting.length === 1 ? 'One budget is' : `${waiting.length} budgets are`} with the Principal and ${waiting.length === 1 ? 'does' : 'do'} not add to any head until approved.`}
             </span>
           </div>
@@ -128,7 +128,7 @@ export default function BudgetOverview() {
       </div>
 
       <Card className="mt-4">
-        <CardTitle title="Head-wise position" note={unfunded > 0 ? `${unfunded} ${unfunded === 1 ? 'head has' : 'heads have'} no approved allocation and cannot be billed` : 'Paid comes from the ledger. Committed is payments in progress.'} />
+        <CardTitle title="Head-wise position" note={unfunded > 0 ? `${unfunded} ${unfunded === 1 ? 'head has' : 'heads have'} no approved allocation, so no payment can be entered against ${unfunded === 1 ? 'it' : 'them'}` : 'Paid comes from the ledger. Committed is payments in progress.'} />
         <DataTable
           rows={rows}
           columns={columns}
@@ -137,7 +137,7 @@ export default function BudgetOverview() {
           search={r => `${r.code} ${r.name}`}
           placeholder="Search a budget head"
           toolbar={rows.length > 0 ? <Button size="sm" variant="soft" icon={<Download />} onClick={exportCsv}>Export</Button> : undefined}
-          empty={<Empty icon={<PieChart />} title="No head has an approved allocation" body="Payments can be raised only after the Principal approves a budget. Ask the Superintendent to submit one once the sanction is posted." />}
+          empty={<Empty icon={<PieChart />} title="No head has an approved allocation" body="Payments can be entered only after the Principal approves a budget. Ask the Superintendent to submit one once the sanction is posted." />}
         />
       </Card>
 

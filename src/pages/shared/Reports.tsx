@@ -8,8 +8,8 @@ import {
   ReceiptIndianRupee, Search, ShieldCheck, ShoppingCart, Users, Wallet, type LucideIcon,
 } from 'lucide-react';
 import { useStore, type State } from '../../lib/store';
-import { ROLE_LABEL, EXPENSE_CATEGORIES, type AuditEvent, type Bill, type Collection, type Fund, type HostelExpense, type Purchase, type Role, type Sanction, type Tender } from '../../lib/types';
-import { fundSummary, headName, headRows, isCommitted, lowestBid, monthlyFlow, purchaseQuote, vendorName, type HeadRow } from '../../lib/selectors';
+import { ROLE_LABEL, EXPENSE_CATEGORIES, type AuditEvent, type Bill, type Fund, type HostelExpense, type Purchase, type Role, type Tender } from '../../lib/types';
+import { fundSummary, headName, headRows, isCommitted, lowestBid, monthlyFlow, purchaseQuote, receiptRows, vendorName, type HeadRow, type ReceiptRow } from '../../lib/selectors';
 import { BANK_LABEL, FUND_LABEL } from '../../lib/seed';
 import { daysBetween, downloadCsv, fmtDate, fyStart, inr, inrShort, pct, quarterOf } from '../../lib/format';
 import { Button, Card, CardTitle, DataTable, Empty, HEX, Input, Pill, Progress, Select, Stat, StatusPill, cx, type Column, type Tone } from '../../ui';
@@ -23,15 +23,15 @@ interface Entry { id: ReportId; title: string; blurb: string; group: string; ico
 const OFFICE: Role[] = ['ACCOUNTANT', 'SUPERINTENDENT', 'PRINCIPAL'];
 const ACCOUNTS: Role[] = ['ACCOUNTANT', 'PRINCIPAL'];
 const CATALOGUE: Entry[] = [
-  { id: 'sanctions', title: 'Government sanction report', blurb: 'Sanction orders received, quarter by quarter', group: 'Budget', icon: Landmark, roles: OFFICE },
+  { id: 'sanctions', title: 'College receipts report', blurb: 'Every receipt of the College account, by receipt head', group: 'Receipts and payments', icon: Landmark, roles: OFFICE },
   { id: 'headwise', title: 'Head-wise budget report', blurb: 'Allocated, paid, committed and available', group: 'Budget', icon: PieChart, roles: OFFICE },
   { id: 'bve', title: 'Budget vs expenditure', blurb: 'Approved budget against money paid, with a chart', group: 'Budget', icon: BarChart3, roles: OFFICE },
-  { id: 'bills', title: 'Payments register', blurb: 'Every payment, by status and budget head', group: 'Payments and payments', icon: FileText, roles: OFFICE },
-  { id: 'outstanding', title: 'Outstanding payments', blurb: 'Payments raised but not yet paid', group: 'Payments and payments', icon: Hourglass, roles: OFFICE },
-  { id: 'payments', title: 'Payment report', blurb: 'Paid payments with voucher and bank reference', group: 'Payments and payments', icon: BadgeIndianRupee, roles: ACCOUNTS },
+  { id: 'bills', title: 'Payments register', blurb: 'Every payment, by status and budget head', group: 'Receipts and payments', icon: FileText, roles: OFFICE },
+  { id: 'outstanding', title: 'Outstanding payments', blurb: 'Payments raised but not yet paid', group: 'Receipts and payments', icon: Hourglass, roles: OFFICE },
+  { id: 'payments', title: 'Payment report', blurb: 'Payments made, with voucher and bank reference', group: 'Receipts and payments', icon: BadgeIndianRupee, roles: ACCOUNTS },
   { id: 'funds', title: 'General fund summary', blurb: 'College and Hostel accounts, four figures each', group: 'Funds', icon: Wallet, roles: ACCOUNTS },
-  { id: 'collections', title: 'Hostel collection report', blurb: 'Hostel fee receipts from students', group: 'Hostel', icon: HandCoins, roles: ACCOUNTS },
-  { id: 'hostelExpenses', title: 'Hostel expense report', blurb: 'Hostel expenses by category and status', group: 'Hostel', icon: ReceiptIndianRupee, roles: ACCOUNTS },
+  { id: 'collections', title: 'Hostel receipts report', blurb: 'Every receipt of the Hostel account, by receipt head', group: 'Hostel', icon: HandCoins, roles: ACCOUNTS },
+  { id: 'hostelExpenses', title: 'Hostel payments report', blurb: 'Hostel payments by head and status', group: 'Hostel', icon: ReceiptIndianRupee, roles: ACCOUNTS },
   { id: 'purchases', title: 'Purchase report', blurb: 'Requisitions, quotations and purchase orders', group: 'Procurement', icon: ShoppingCart, roles: OFFICE },
   { id: 'tenders', title: 'Tender report', blurb: 'Tenders, bids received and awards', group: 'Procurement', icon: Gavel, roles: OFFICE },
   { id: 'audit', title: 'Audit trail report', blurb: 'Who did what, and when', group: 'Control', icon: ShieldCheck, roles: ['PRINCIPAL'] },
@@ -69,6 +69,8 @@ function recordLabel(s: State, a: AuditEvent): string {
     case 'Tender': return s.tenders.find(x => x.id === a.entityId)?.refNo ?? a.entityId;
     case 'Hostel expense': return s.expenses.find(x => x.id === a.entityId)?.expNo ?? a.entityId;
     case 'Collection': return s.collections.find(x => x.id === a.entityId)?.receiptNo ?? a.entityId;
+    case 'Receipt': return s.receipts.find(x => x.id === a.entityId)?.receiptNo ?? a.entityId;
+    case 'Receipt head': return s.receiptHeads.find(x => x.id === a.entityId)?.name ?? a.entityId;
     case 'Student': return s.students.find(x => x.id === a.entityId)?.roll ?? a.entityId;
     case 'Document': return s.documents.find(x => x.id === a.entityId)?.name ?? a.entityId;
     case 'Budget head': return s.heads.find(x => x.id === a.entityId)?.name ?? a.entityId;
@@ -147,30 +149,37 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
 
   switch (id) {
     case 'sanctions': {
-      const rows = s.sanctions.filter(x => (f.quarter === 'all' || String(x.quarter) === f.quarter) && (!f.from || x.date >= f.from) && (!f.to || x.date <= f.to) && is(x.status, f.status));
-      return def<Sanction>({
-        rows, rowKey: x => x.id, unit: 'sanction orders',
-        filters: { quarter: true, range: true, selects: [{ slot: 'status', label: 'Status', options: ['Draft', 'Posted'] }] },
+      // every receipt of the College account, whatever its head: government grant, bank interest and the heads the Accountant added
+      const all = receiptRows(s, 'COLLEGE');
+      const rows = all.filter(x => inPeriod(x.date) && is(x.status, f.status) && is(x.headName, f.extra));
+      return def<ReceiptRow>({
+        rows, rowKey: x => x.key, unit: 'receipts',
+        filters: { quarter: true, range: true, selects: [
+          { slot: 'status', label: 'Status', options: ['Draft', 'Posted'] },
+          { slot: 'extra', label: 'Receipt head', options: s.receiptHeads.filter(h => h.fund === 'COLLEGE').map(h => h.name) },
+        ] },
         cols: [
-          { key: 'quarter', header: 'Quarter', get: x => `Q${x.quarter}` },
-          { key: 'ref', header: 'Reference no', get: x => x.refNo, strong: true },
-          { key: 'date', header: 'Order date', kind: 'date', get: x => x.date },
-          { key: 'dept', header: 'Department', get: x => x.department },
-          { key: 'bank', header: 'Credited to', get: x => x.bankAccount },
+          { key: 'no', header: 'Receipt no', get: x => x.receiptNo, strong: true },
+          { key: 'date', header: 'Date', kind: 'date', get: x => x.date },
+          { key: 'head', header: 'Receipt head', get: x => x.headName },
+          { key: 'from', header: 'Received from', get: x => x.from },
+          { key: 'ref', header: 'Reference', get: x => x.refNo },
+          { key: 'doc', header: 'Document', get: x => x.document ?? '' },
           { key: 'amount', header: 'Amount', kind: 'money', get: x => x.amount, total: true, strong: true },
           { key: 'status', header: 'Status', kind: 'status', get: x => x.status },
         ],
         tiles: rs => {
           const posted = rs.filter(x => x.status === 'Posted'), drafts = rs.filter(x => x.status === 'Draft');
+          const grant = posted.filter(x => x.source === 'sanction');
           return [
-            { label: 'Government sanctioned', value: inr(sum(posted.map(x => x.amount))), sub: 'Posted to the college account', tone: 'brand', solid: true, icon: <Landmark /> },
-            { label: 'Sanction orders', value: rs.length, sub: `${posted.length} posted`, tone: 'sky', icon: <FileText /> },
-            { label: 'Drafts not yet posted', value: inr(sum(drafts.map(x => x.amount))), sub: `${drafts.length} ${drafts.length === 1 ? 'draft' : 'drafts'}`, tone: 'amber', icon: <Hourglass /> },
-            { label: 'Quarters covered', value: [...new Set(posted.map(x => `Q${x.quarter}`))].sort().join(', ') || 'None', sub: `FY ${s.fy}`, tone: 'leaf', icon: <CalendarClock /> },
+            { label: 'Received', value: inr(sum(posted.map(x => x.amount))), sub: 'Recorded in the college account', tone: 'brand', solid: true, icon: <Landmark /> },
+            { label: 'Government grant', value: inr(sum(grant.map(x => x.amount))), sub: `${grant.length} sanction ${grant.length === 1 ? 'order' : 'orders'}`, tone: 'leaf', icon: <FileText /> },
+            { label: 'All other heads', value: inr(sum(posted.map(x => x.amount)) - sum(grant.map(x => x.amount))), sub: `${posted.length - grant.length} ${posted.length - grant.length === 1 ? 'receipt' : 'receipts'}`, tone: 'sky', icon: <Layers /> },
+            { label: 'Drafts not yet recorded', value: inr(sum(drafts.map(x => x.amount))), sub: `${drafts.length} ${drafts.length === 1 ? 'draft' : 'drafts'}`, tone: 'amber', icon: <Hourglass /> },
           ];
         },
-        note: 'A sanction counts as received only after the Accountant posts it to the ledger.',
-        empty: 'No sanction order matches these filters.',
+        note: 'A receipt counts as received only after the Accountant records it in the ledger.',
+        empty: 'No receipt matches these filters.',
       });
     }
 
@@ -291,7 +300,7 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
             { label: 'Oldest payment', value: rs.length ? `${Math.max(...rs.map(age))} days` : 'None', sub: 'Since the payment date', tone: 'brand', icon: <CalendarClock /> },
           ];
         },
-        note: 'Rejected payments are closed and are left out. Paid payments are in the payment report.',
+        note: 'Rejected payments are closed and are left out. Payments already made are in the payment report.',
         empty: 'No outstanding payment matches these filters. Every payment in this view is paid.',
       });
     }
@@ -362,27 +371,26 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
     }
 
     case 'collections': {
-      const student = (c: Collection) => s.students.find(x => x.id === c.studentId);
-      const rows = s.collections.filter(c => inPeriod(c.date) && is(c.mode, f.extra)).slice().reverse();
-      const modes = [...new Set(s.collections.map(c => c.mode))].sort();
-      return def<Collection>({
-        rows, rowKey: c => c.id, unit: 'receipts',
-        filters: { quarter: true, range: true, selects: [{ slot: 'extra', label: 'Payment mode', options: modes }] },
+      // every recorded receipt of the Hostel account, from students or not
+      const all = receiptRows(s, 'HOSTEL').filter(x => x.status === 'Posted');
+      const rows = all.filter(x => inPeriod(x.date) && is(x.headName, f.extra));
+      return def<ReceiptRow>({
+        rows, rowKey: x => x.key, unit: 'receipts',
+        filters: { quarter: true, range: true, selects: [{ slot: 'extra', label: 'Receipt head', options: s.receiptHeads.filter(h => h.fund === 'HOSTEL').map(h => h.name) }] },
         cols: [
-          { key: 'no', header: 'Receipt no', get: c => c.receiptNo, strong: true },
-          { key: 'date', header: 'Date', kind: 'date', get: c => c.date },
-          { key: 'student', header: 'Student', get: c => student(c)?.name ?? '' },
-          { key: 'roll', header: 'Student ID', get: c => student(c)?.roll ?? '', nowrap: true },
-          { key: 'hostel', header: 'Hostel', get: c => student(c)?.hostel ?? '' },
-          { key: 'desc', header: 'Towards', get: c => c.description },
-          { key: 'mode', header: 'Mode', get: c => c.mode },
-          { key: 'amount', header: 'Amount', kind: 'money', get: c => c.amount, total: true, strong: true },
+          { key: 'no', header: 'Receipt no', get: x => x.receiptNo, strong: true },
+          { key: 'date', header: 'Date', kind: 'date', get: x => x.date },
+          { key: 'head', header: 'Receipt head', get: x => x.headName },
+          { key: 'from', header: 'Received from', get: x => x.from },
+          { key: 'desc', header: 'Towards', get: x => x.description },
+          { key: 'mode', header: 'Mode', get: x => x.mode },
+          { key: 'amount', header: 'Amount', kind: 'money', get: x => x.amount, total: true, strong: true },
         ],
         tiles: rs => [
-          { label: 'Collection', value: inr(sum(rs.map(c => c.amount))), sub: 'Into the hostel account', tone: 'leaf', solid: true, icon: <HandCoins /> },
+          { label: 'Collection', value: inr(sum(rs.map(x => x.amount))), sub: 'Into the hostel account', tone: 'leaf', solid: true, icon: <HandCoins /> },
           { label: 'Receipts issued', value: rs.length, sub: 'In this view', tone: 'leaf', icon: <FileText /> },
-          { label: 'Students who paid', value: new Set(rs.map(c => c.studentId)).size, sub: `of ${s.students.filter(x => x.active).length} on the register`, tone: 'sky', icon: <Users /> },
-          { label: 'Largest receipt', value: inr(rs.length ? Math.max(...rs.map(c => c.amount)) : 0), sub: 'Single receipt', tone: 'brand', icon: <Layers /> },
+          { label: 'From students', value: inr(sum(rs.filter(x => x.source === 'collection').map(x => x.amount))), sub: `${new Set(rs.filter(x => x.source === 'collection').map(x => x.from)).size} students paid`, tone: 'sky', icon: <Users /> },
+          { label: 'Largest receipt', value: inr(rs.length ? Math.max(...rs.map(x => x.amount)) : 0), sub: 'Single receipt', tone: 'brand', icon: <Layers /> },
         ],
         empty: 'No hostel receipt falls in this period.',
       });
@@ -391,15 +399,15 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
     case 'hostelExpenses': {
       const rows = s.expenses.filter(e => inPeriod(e.date) && is(e.status, f.status) && is(e.category, f.extra)).slice().reverse();
       return def<HostelExpense>({
-        rows, rowKey: e => e.id, unit: 'expenses',
+        rows, rowKey: e => e.id, unit: 'payments',
         filters: { quarter: true, range: true, selects: [
           { slot: 'status', label: 'Status', options: ['Pending Principal Approval', 'Approved', 'Returned', 'Rejected'] },
-          { slot: 'extra', label: 'Category', options: [...EXPENSE_CATEGORIES] },
+          { slot: 'extra', label: 'Payment head', options: [...EXPENSE_CATEGORIES] },
         ] },
         cols: [
-          { key: 'no', header: 'Expense no', get: e => e.expNo, strong: true },
+          { key: 'no', header: 'Payment no', get: e => e.expNo, strong: true },
           { key: 'date', header: 'Date', kind: 'date', get: e => e.date },
-          { key: 'category', header: 'Category', get: e => e.category },
+          { key: 'category', header: 'Payment head', get: e => e.category },
           { key: 'desc', header: 'Description', get: e => e.description, wide: true },
           { key: 'vendor', header: 'Paid to', get: e => e.vendor },
           { key: 'amount', header: 'Amount', kind: 'money', get: e => e.amount, total: true, strong: true },
@@ -411,11 +419,11 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
             { label: 'Spent', value: inr(sum(approved.map(e => e.amount))), sub: `${approved.length} approved and posted`, tone: 'leaf', solid: true, icon: <ReceiptIndianRupee /> },
             { label: 'Waiting for the Principal', value: inr(sum(pending.map(e => e.amount))), sub: `${pending.length} not yet in the ledger`, tone: 'amber', icon: <Hourglass /> },
             { label: 'Returned or rejected', value: inr(sum(back.map(e => e.amount))), sub: `${back.length} sent back to the Warden`, tone: 'rose', icon: <FileText /> },
-            { label: 'Expenses', value: rs.length, sub: 'In this view', tone: 'sky', icon: <Layers /> },
+            { label: 'Payments', value: rs.length, sub: 'In this view', tone: 'sky', icon: <Layers /> },
           ];
         },
-        note: 'A hostel expense reaches the ledger only when the Principal approves it.',
-        empty: 'No hostel expense matches these filters.',
+        note: 'A hostel payment reaches the ledger only when the Principal approves it.',
+        empty: 'No hostel payment matches these filters.',
       });
     }
 

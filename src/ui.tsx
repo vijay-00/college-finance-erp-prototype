@@ -374,8 +374,8 @@ export function Timeline({ events }: { events: HistoryEvent[] }) {
       {events.map((e, i) => (
         <li key={i} className="relative flex gap-3 pb-4 last:pb-0">
           {i < events.length - 1 && <span className="absolute left-[9px] top-5 h-full w-0.5 bg-line" />}
-          <span className={cx('relative mt-1 h-5 w-5 flex-none rounded-full', /Reject|Return/.test(e.action) ? 'bg-rose-tint' : /\bApproved\b|Paid|Payment|posted|Verified|awarded|received|recorded/i.test(e.action) ? 'bg-leaf-tint' : 'bg-brand-tint')}>
-            <span className={cx('absolute inset-[6px] rounded-full', /Reject|Return/.test(e.action) ? 'bg-rose' : /\bApproved\b|Paid|Payment|posted|Verified|awarded|received|recorded/i.test(e.action) ? 'bg-leaf' : 'bg-brand')} />
+          <span className={cx('relative mt-1 h-5 w-5 flex-none rounded-full', /Reject|Return/.test(e.action) ? 'bg-rose-tint' : /\bApproved\b|Paid|Payment processed|posted|Verified|awarded|received|recorded/i.test(e.action) ? 'bg-leaf-tint' : 'bg-brand-tint')}>
+            <span className={cx('absolute inset-[6px] rounded-full', /Reject|Return/.test(e.action) ? 'bg-rose' : /\bApproved\b|Paid|Payment processed|posted|Verified|awarded|received|recorded/i.test(e.action) ? 'bg-leaf' : 'bg-brand')} />
           </span>
           <div>
             <div className="text-[14px] font-semibold">{e.action}</div>

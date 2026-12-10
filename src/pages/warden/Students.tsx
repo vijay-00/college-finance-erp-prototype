@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BedDouble, HandCoins, Pencil, Plus, UserPlus, Users } from 'lucide-react';
 import { useStore, type StudentInput } from '../../lib/store';
-import { studentPaid } from '../../lib/selectors';
+import { receiptHeadName, studentPaid } from '../../lib/selectors';
+import { HOSTEL_FEES_HEAD } from '../../lib/seed';
 import { fmtDate, inr } from '../../lib/format';
 import type { Student } from '../../lib/types';
 import { PageHeader } from '../../layout/PageHeader';
@@ -38,6 +39,7 @@ export default function Students() {
   const rows: Row[] = useMemo(() => s.students.map(st => ({ ...st, paid: studentPaid(s, st.id) })), [s]);
   const shown = useMemo(() => rows.filter(r => (hostel === 'All' || r.hostel === hostel) && (status === 'All' || (status === 'Active') === r.active)), [rows, hostel, status]);
   const active = rows.filter(r => r.active).length;
+  // money received from students only; receipts from anyone else are on the Receipts page
   const totalCollected = rows.reduce((a, r) => a + r.paid, 0);
 
   const detail = detailId ? rows.find(r => r.id === detailId) : undefined;
@@ -75,7 +77,7 @@ export default function Students() {
 
   return (
     <div>
-      <PageHeader title="Student management" subtitle="The hostel register: who stays where, and what each student has paid">
+      <PageHeader title="Student management" subtitle="The hostel register: who stays where, and what has been received from each student">
         <Button icon={<UserPlus />} onClick={openNew}>Add student</Button>
       </PageHeader>
 
@@ -85,11 +87,11 @@ export default function Students() {
           const inHostel = rows.filter(r => r.hostel === h);
           return <Stat key={h} tone="sky" label={h} value={inHostel.filter(r => r.active).length} sub={`${inHostel.length} on the register`} icon={<BedDouble />} />;
         })}
-        <Stat tone="leaf" solid label="Total collected" value={inr(totalCollected)} sub={`${s.collections.length} receipts issued`} icon={<HandCoins />} />
+        <Stat tone="leaf" solid label="Received from students" value={inr(totalCollected)} sub={`${s.collections.length} ${s.collections.length === 1 ? 'receipt' : 'receipts'} issued`} icon={<HandCoins />} />
       </div>
 
       <Card className="mt-4">
-        <CardTitle title="Hostel register" note="Select a student to see the full payment history" />
+        <CardTitle title="Hostel register" note="Select a student to see every receipt issued to them" />
         <DataTable
           rows={shown}
           columns={columns}
@@ -110,7 +112,7 @@ export default function Students() {
             </Select>
           </>}
           empty={rows.length === 0
-            ? <Empty icon={<Users />} title="The hostel register is empty" body="Add the first student to start recording hostel collections."><Button icon={<UserPlus />} onClick={openNew}>Add student</Button></Empty>
+            ? <Empty icon={<Users />} title="The hostel register is empty" body="Add the first student to start recording receipts from students."><Button icon={<UserPlus />} onClick={openNew}>Add student</Button></Empty>
             : <Empty icon={<Users />} title="No student matches" body="Try a different name, room or hostel." />}
         />
       </Card>
@@ -146,7 +148,7 @@ export default function Students() {
         <div className="mt-4 flex items-center gap-3 rounded-2xl bg-ground px-4 py-3.5">
           <div className="min-w-0">
             <div className="text-[14px] font-semibold">{form.active ? 'Active in the hostel' : 'Inactive'}</div>
-            <div className="text-[12.5px] text-body">{form.active ? 'Counted in the hostel strength.' : 'Has left the hostel. The payment history is kept.'}</div>
+            <div className="text-[12.5px] text-body">{form.active ? 'Counted in the hostel strength.' : 'Has left the hostel. The receipts already issued are kept.'}</div>
           </div>
           <div className="ml-auto"><Toggle on={form.active} onChange={v => set('active', v)} label="Active in the hostel" /></div>
         </div>
@@ -156,7 +158,7 @@ export default function Students() {
       <Modal wide open={!!detail} onClose={() => setDetailId(null)} title={detail?.name ?? ''} note={detail ? `${detail.roll} · ${detail.hostel} · Room ${detail.room}` : undefined}
         footer={detail && <>
           <Button variant="soft" icon={<Pencil />} onClick={() => { const st = detail; setDetailId(null); openEdit(st); }}>Edit details</Button>
-          <Button icon={<HandCoins />} onClick={() => nav(`/warden/collections?new=1&student=${encodeURIComponent(detail.id)}`)}>Record collection for this student</Button>
+          <Button icon={<HandCoins />} onClick={() => nav(`/warden/receipts?new=1&student=${encodeURIComponent(detail.id)}`)}>New receipt for this student</Button>
         </>}>
         {detail && (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -183,21 +185,21 @@ export default function Students() {
               </div>
             </div>
             <div className="lg:col-span-7">
-              <div className="mb-2.5 font-display text-[15px] font-semibold">Collection history</div>
+              <div className="mb-2.5 font-display text-[15px] font-semibold">Receipts from this student</div>
               {history.length === 0 ? (
                 <div className="rounded-tile bg-ground">
-                  <Empty icon={<HandCoins />} title="Nothing collected yet" body="Record the first collection and the receipt appears here." />
+                  <Empty icon={<HandCoins />} title="No receipts yet" body="Record the first receipt from this student and it appears here." />
                 </div>
               ) : (
                 <div>
                   <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.4fr)_auto] gap-3 rounded-xl bg-ground px-3.5 py-2.5 text-[11.5px] font-bold uppercase tracking-wider text-mute">
-                    <span>Receipt no · date</span><span>Description · mode</span><span className="text-right">Amount</span>
+                    <span>Receipt no · date</span><span>Description · receipt head</span><span className="text-right">Amount</span>
                   </div>
                   <ul>
                     {history.map(c => (
                       <li key={c.id} className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.4fr)_auto] items-center gap-3 rounded-xl px-3.5 py-2.5 text-[13.5px] transition hover:bg-[#FAF9FD]">
                         <span className="min-w-0"><span className="num block truncate font-semibold">{c.receiptNo}</span><span className="block text-[12.5px] text-body">{fmtDate(c.date)}</span></span>
-                        <span className="min-w-0"><span className="block truncate">{c.description}</span><span className="block text-[12.5px] text-body">{c.mode}</span></span>
+                        <span className="min-w-0"><span className="block truncate">{c.description}</span><span className="block truncate text-[12.5px] text-body">{receiptHeadName(s, c.headId ?? HOSTEL_FEES_HEAD)} · {c.mode}</span></span>
                         <span className="num whitespace-nowrap text-right font-semibold">{inr(c.amount)}</span>
                       </li>
                     ))}

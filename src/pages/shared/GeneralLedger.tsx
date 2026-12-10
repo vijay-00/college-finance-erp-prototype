@@ -28,7 +28,8 @@ function referenceOf(d: Data, j: Journal): string {
     case 'Payment': { const b = d.bills.find(x => x.id === j.refId); return b ? `Payment ${b.billNo}` : 'Payment'; }
     case 'Sanction': { const x = d.sanctions.find(y => y.id === j.refId); return x ? `Sanction order ${x.refNo}` : 'Government sanction'; }
     case 'Collection': { const c = d.collections.find(x => x.id === j.refId); return c ? `Hostel receipt ${c.receiptNo}` : 'Hostel receipt'; }
-    case 'Expense': { const e = d.expenses.find(x => x.id === j.refId); return e ? `Hostel expense ${e.expNo}` : 'Hostel expense'; }
+    case 'Expense': { const e = d.expenses.find(x => x.id === j.refId); return e ? `Hostel payment ${e.expNo}` : 'Hostel payment'; }
+    case 'Receipt': { const r = d.receipts.find(x => x.id === j.refId); return r ? `Receipt ${r.receiptNo}` : 'Receipt'; }
     case 'BankLine': return 'Bank statement line';
     case 'Opening': return 'Balance brought forward';
     default: return j.refType || '—';

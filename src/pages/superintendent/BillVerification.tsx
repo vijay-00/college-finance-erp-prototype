@@ -1,5 +1,7 @@
+// Payment verification: the Superintendent's first-level check of every payment the Accountant submits,
+// before it goes to the Principal. Shown at /superintendent/payments.
 import { useMemo, useState } from 'react';
-import { Check, CornerUpLeft, FileCheck2, Hourglass, Paperclip, Send, TriangleAlert, X, XCircle } from 'lucide-react';
+import { Check, CornerUpLeft, FileCheck2, Hourglass, Paperclip, Send, TriangleAlert, X } from 'lucide-react';
 import { useStore, type Decision } from '../../lib/store';
 import { headName, headRow, lastEventAt } from '../../lib/selectors';
 import { daysBetween, fmtDate, inr } from '../../lib/format';
@@ -27,23 +29,23 @@ function BudgetLine({ label, value, strong, tone }: { label: string; value: stri
   );
 }
 
-/** Everything the desk needs to verify one bill. Holds the checklist and remarks, so it is keyed by bill. */
+/** Everything the desk needs to verify one payment. Holds the checklist and remarks, so it is keyed by payment. */
 function BillBody({ bill, onDone }: { bill: Bill; onDone: () => void }) {
   const s = useStore();
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const [remarks, setRemarks] = useState('');
   const pending = bill.status === 'Pending Verification';
-  // While the bill is in the pipeline it is itself part of "committed", so leave it out to show the position it lands on.
+  // While the payment is in the pipeline it is itself part of "committed", so leave it out to show the position it lands on.
   const committedNow = pending || bill.status === 'Pending Principal Approval' || bill.status === 'Approved';
   const row = headRow(s, bill.headId, committedNow ? bill.id : undefined);
   const after = row.available - bill.amount;
   const short = committedNow && after < 0;
 
   const checklist: { id: string; title: string; detail: string }[] = [
-    { id: 'head', title: 'Correct budget head', detail: `The expense belongs under ${row.name}${bill.subhead ? ` · ${bill.subhead}` : ''}.` },
+    { id: 'head', title: 'Correct budget head', detail: `The payment belongs under ${row.name}${bill.subhead ? ` · ${bill.subhead}` : ''}.` },
     { id: 'amount', title: 'Amount accuracy', detail: `${inr(bill.amount)} agrees with the vendor invoice${bill.tax ? `, tax of ${inr(bill.tax)} included` : ''}.` },
     { id: 'description', title: 'Description', detail: 'The description says clearly what was bought or what work was done.' },
-    { id: 'documents', title: 'Supporting documents', detail: bill.document ? `${bill.document} is attached and matches the payment.` : 'No document is attached to this payment.' },
+    { id: 'documents', title: 'Supporting document', detail: bill.document ? `${bill.document} is attached and agrees with the payment.` : 'No document is attached. Tick this only if none is needed for this payment.' },
     { id: 'budget', title: 'Budget availability', detail: `${inr(row.available)} is available under ${row.name}; this payment needs ${inr(bill.amount)}.` },
   ];
   const ticked = checklist.filter(c => ticks[c.id]).length;
@@ -60,7 +62,7 @@ function BillBody({ bill, onDone }: { bill: Bill; onDone: () => void }) {
         <div className="col-span-12 space-y-4 md:col-span-7">
           <div className="flex items-center gap-4 rounded-tile bg-brand-tint p-4">
             <div>
-              <div className="text-[13px] font-semibold text-body">Requested amount</div>
+              <div className="text-[13px] font-semibold text-body">Payment amount</div>
               <div className="num font-display text-[26px] font-semibold leading-tight tracking-tight">{inr(bill.amount)}</div>
               <div className="num text-xs text-body">{bill.tax ? `Includes tax of ${inr(bill.tax)}` : 'No tax recorded'}</div>
             </div>
@@ -82,7 +84,7 @@ function BillBody({ bill, onDone }: { bill: Bill; onDone: () => void }) {
             <div className="text-xs font-semibold text-mute">Supporting document</div>
             <div className={cx('mt-1 flex items-center gap-3 rounded-2xl px-4 py-3 text-[14px]', bill.document ? 'bg-ground' : 'bg-rose-tint text-rose-deep')}>
               <Paperclip className="h-4 w-4 flex-none" />
-              <span className="truncate font-medium">{bill.document ?? 'Nothing attached. Return the payment if a document is required.'}</span>
+              <span className="truncate font-medium">{bill.document ?? 'Nothing attached. Return the payment if a document is needed.'}</span>
             </div>
           </div>
           <div>
@@ -107,7 +109,7 @@ function BillBody({ bill, onDone }: { bill: Bill; onDone: () => void }) {
           {short && (
             <div className="flex items-start gap-3 rounded-2xl bg-rose-tint px-4 py-3 text-[13.5px] text-rose-deep">
               <TriangleAlert className="mt-0.5 h-4 w-4 flex-none" />
-              <span>The head is short by {inr(-after)}. The bill cannot be forwarded; return it to the Accountant.</span>
+              <span>The head is short by {inr(-after)}. This payment cannot be forwarded. Return it to the Accountant.</span>
             </div>
           )}
           <div className="rounded-tile bg-ground p-4">
@@ -183,7 +185,7 @@ export default function BillVerification() {
   const openPending = open?.status === 'Pending Verification';
 
   const columns: Column<Handled>[] = [
-    { key: 'no', header: 'Payment no', render: h => <span className="num font-semibold">{h.bill.billNo}</span>, sort: h => h.bill.billNo },
+    { key: 'no', header: 'Payment no.', render: h => <span className="num font-semibold">{h.bill.billNo}</span>, sort: h => h.bill.billNo },
     { key: 'vendor', header: 'Vendor', render: h => <div className="max-w-[240px]"><div className="truncate font-medium">{h.bill.vendor}</div><div className="truncate text-[12.5px] text-body">{h.bill.description}</div></div>, sort: h => h.bill.vendor },
     { key: 'head', header: 'Budget head', render: h => <span className="text-body">{headName(s, h.bill.headId)}</span>, sort: h => headName(s, h.bill.headId) },
     { key: 'amount', header: 'Amount', align: 'right', render: h => <span className="font-semibold">{inr(h.bill.amount)}</span>, sort: h => h.bill.amount },
@@ -194,10 +196,10 @@ export default function BillVerification() {
 
   return (
     <div>
-      <PageHeader title="Payment verification" subtitle="First-level check of every payment the Accountant raises, before it goes to the Principal." />
+      <PageHeader title="Payment verification" subtitle="Your first-level check of every payment the Accountant submits, before it goes to the Principal." />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat tone="amber" solid={m.queue.length > 0} icon={<Hourglass />} label="Awaiting verification" value={m.queue.length} sub={m.queue.length ? `${m.queue.length === 1 ? 'bill' : 'bills'} at your desk` : 'Your queue is clear'} />
+        <Stat tone="amber" solid={m.queue.length > 0} icon={<Hourglass />} label="Awaiting verification" value={m.queue.length} sub={m.queue.length ? `${m.queue.length === 1 ? 'payment' : 'payments'} at your desk` : 'Your queue is clear'} />
         <Stat tone="brand" icon={<FileCheck2 />} label="Amount awaiting verification" value={inr(m.queueAmount)} sub={m.queue.length ? `Oldest came in on ${fmtDate(lastEventAt(m.queue[0]))}` : 'Nothing waiting'} />
         <Stat tone="sky" icon={<Send />} label="Forwarded to Principal" value={m.forwarded.length} sub={`${m.withPrincipal} with the Principal now`} />
         <Stat tone="rose" icon={<CornerUpLeft />} label="Returned or rejected" value={m.returned.length + m.rejected.length} sub={`${m.returned.length} returned · ${m.rejected.length} rejected`} />
@@ -229,7 +231,7 @@ export default function BillVerification() {
                 </div>
                 <div className="mt-auto flex items-end gap-3 pt-4">
                   <div>
-                    <div className="text-xs font-semibold text-mute">Requested</div>
+                    <div className="text-xs font-semibold text-mute">Amount</div>
                     <div className="num font-display text-[22px] font-semibold leading-tight tracking-tight">{inr(b.amount)}</div>
                   </div>
                   <Button size="sm" className="ml-auto" icon={<FileCheck2 />} onClick={e => { e.stopPropagation(); setOpenId(b.id); }}>Verify</Button>

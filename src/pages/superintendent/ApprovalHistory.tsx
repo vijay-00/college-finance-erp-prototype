@@ -1,3 +1,5 @@
+// Approval history: everything the Superintendent's desk has done, read from the audit trail.
+// The audit entity of a college payment is the string 'Payment'.
 import { useMemo, useState, type ReactNode } from 'react';
 import { BadgeCheck, CornerUpLeft, Download, History, ListChecks, Send } from 'lucide-react';
 import { useStore, type State } from '../../lib/store';
@@ -9,7 +11,7 @@ import { PageHeader } from '../../layout/PageHeader';
 
 const ENTITIES = ['Payment', 'Budget', 'Purchase', 'Tender', 'Budget head'] as const;
 type Filter = 'All' | (typeof ENTITIES)[number];
-const ENTITY_TONE: Record<string, Tone> = { Bill: 'brand', Budget: 'sky', Purchase: 'amber', Tender: 'leaf', 'Budget head': 'neutral' };
+const ENTITY_TONE: Record<string, Tone> = { Payment: 'brand', Budget: 'sky', Purchase: 'amber', Tender: 'leaf', 'Budget head': 'neutral' };
 const isVerified = (a: string) => /verified/i.test(a);
 const isSentBack = (a: string) => /^(Returned|Rejected)/.test(a);
 const actionDot = (a: string) => (isSentBack(a) ? 'bg-rose' : isVerified(a) ? 'bg-leaf' : /submitted/i.test(a) ? 'bg-sky' : 'bg-brand');

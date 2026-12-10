@@ -5,15 +5,12 @@ import { RoleArea } from './layout/Shell';
 import Login from './pages/Login';
 
 import AccountantDashboard from './pages/accountant/Dashboard';
-import Sanctions from './pages/accountant/Sanctions';
 import BudgetOverview from './pages/accountant/BudgetOverview';
-import Bills from './pages/accountant/Bills';
 import Payments from './pages/accountant/Payments';
 import Purchases from './pages/accountant/Purchases';
 import Tenders from './pages/accountant/Tenders';
 
 import SuperintendentDashboard from './pages/superintendent/Dashboard';
-import SanctionOverview from './pages/superintendent/SanctionOverview';
 import Budgets from './pages/superintendent/Budgets';
 import BillVerification from './pages/superintendent/BillVerification';
 import PurchaseVerification from './pages/superintendent/PurchaseVerification';
@@ -28,10 +25,11 @@ import AuditTrail from './pages/principal/AuditTrail';
 
 import WardenDashboard from './pages/warden/Dashboard';
 import Students from './pages/warden/Students';
-import Collections from './pages/warden/Collections';
-import Expenses from './pages/warden/Expenses';
+import WardenPayments from './pages/warden/Expenses';
 import HostelReports from './pages/warden/HostelReports';
 
+import Receipts from './pages/shared/Receipts';
+import ReceiptsPayments from './pages/shared/ReceiptsPayments';
 import GeneralLedger from './pages/shared/GeneralLedger';
 import DayBook from './pages/shared/DayBook';
 import TrialBalance from './pages/shared/TrialBalance';
@@ -52,10 +50,13 @@ export default function App() {
 
       <Route path="/accountant" element={<RoleArea role="ACCOUNTANT" />}>
         <Route index element={<AccountantDashboard />} />
-        <Route path="sanctions" element={<Sanctions />} />
-        <Route path="budget" element={<BudgetOverview />} />
-        <Route path="bills" element={<Bills />} />
+        <Route path="receipts" element={<Receipts />} />
         <Route path="payments" element={<Payments />} />
+        <Route path="receipts-payments" element={<ReceiptsPayments />} />
+        <Route path="budget" element={<BudgetOverview />} />
+        {/* old addresses, kept so saved links and old notices still land somewhere sensible */}
+        <Route path="sanctions" element={<Navigate to="/accountant/receipts" replace />} />
+        <Route path="bills" element={<Navigate to="/accountant/payments" replace />} />
         <Route path="purchases" element={<Purchases />} />
         <Route path="tenders" element={<Tenders />} />
         <Route path="ledger" element={<GeneralLedger />} />
@@ -70,9 +71,12 @@ export default function App() {
 
       <Route path="/superintendent" element={<RoleArea role="SUPERINTENDENT" />}>
         <Route index element={<SuperintendentDashboard />} />
-        <Route path="sanctions" element={<SanctionOverview />} />
+        <Route path="receipts" element={<Receipts />} />
         <Route path="budgets" element={<Budgets />} />
-        <Route path="bills" element={<BillVerification />} />
+        <Route path="payments" element={<BillVerification />} />
+        <Route path="receipts-payments" element={<ReceiptsPayments />} />
+        <Route path="sanctions" element={<Navigate to="/superintendent/receipts" replace />} />
+        <Route path="bills" element={<Navigate to="/superintendent/payments" replace />} />
         <Route path="purchases" element={<PurchaseVerification />} />
         <Route path="tenders" element={<TenderReview />} />
         <Route path="history" element={<ApprovalHistory />} />
@@ -85,7 +89,9 @@ export default function App() {
       <Route path="/principal" element={<RoleArea role="PRINCIPAL" />}>
         <Route index element={<PrincipalDashboard />} />
         <Route path="approvals" element={<Approvals />} />
-        <Route path="sanctions" element={<SanctionOverview />} />
+        <Route path="receipts" element={<Receipts />} />
+        <Route path="receipts-payments" element={<ReceiptsPayments />} />
+        <Route path="sanctions" element={<Navigate to="/principal/receipts" replace />} />
         <Route path="budget" element={<BudgetMonitoring />} />
         <Route path="hostel" element={<HostelOverview />} />
         <Route path="bank" element={<BankReconciliation />} />
@@ -102,8 +108,11 @@ export default function App() {
       <Route path="/warden" element={<RoleArea role="WARDEN" />}>
         <Route index element={<WardenDashboard />} />
         <Route path="students" element={<Students />} />
-        <Route path="collections" element={<Collections />} />
-        <Route path="expenses" element={<Expenses />} />
+        <Route path="receipts" element={<Receipts />} />
+        <Route path="payments" element={<WardenPayments />} />
+        <Route path="receipts-payments" element={<ReceiptsPayments />} />
+        <Route path="collections" element={<Navigate to="/warden/receipts" replace />} />
+        <Route path="expenses" element={<Navigate to="/warden/payments" replace />} />
         <Route path="reports" element={<HostelReports />} />
         <Route path="documents" element={<Documents />} />
         <Route path="notifications" element={<Notifications />} />

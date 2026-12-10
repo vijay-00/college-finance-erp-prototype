@@ -12,11 +12,9 @@ export function accountName(d: Data, code: string): string {
     [ACC.HOSTEL_BANK]: 'Hostel bank account',
     [ACC.OPENING_COLLEGE]: 'College fund · opening balance',
     [ACC.OPENING_HOSTEL]: 'Hostel fund · opening balance',
-    [ACC.SANCTION]: 'Government sanction received',
-    [ACC.HOSTEL_FEES]: 'Hostel fee collections',
     [ACC.BANK_INTEREST]: 'Bank interest received',
     [ACC.BANK_CHARGES]: 'Bank charges',
-    [ACC.HOSTEL_EXPENSE]: 'Hostel expenses',
+    [ACC.HOSTEL_EXPENSE]: 'Hostel payments',
   };
   if (fixed[code]) return fixed[code];
   const receiptHead = d.receiptHeads.find(h => h.account === code);
@@ -205,8 +203,8 @@ export function receiptsPaymentsAccount(d: Data, fund: Fund, upTo?: string): { o
   const bank = BANK_OF[fund];
   let opening = 0;
   const rec = new Map<string, RpLine>(), pay = new Map<string, RpLine>();
-  const add = (m: Map<string, RpLine>, account: string, amount: number) => {
-    const line = m.get(account) ?? { account, label: accountName(d, account).replace(/ received$| expenses$/, ''), amount: 0, count: 0 };
+  const add = (m: Map<string, RpLine>, account: string, amount: number, label?: string) => {
+    const line = m.get(account) ?? { account, label: label ?? accountName(d, account).replace(/ received$| expenses$/, ''), amount: 0, count: 0 };
     line.amount += amount; line.count += 1; m.set(account, line);
   };
   for (const j of d.journals) {
@@ -216,7 +214,9 @@ export function receiptsPaymentsAccount(d: Data, fund: Fund, upTo?: string): { o
     for (const l of j.lines) {
       if (l.account === bank) continue;
       if (l.credit > 0) add(rec, l.account, l.credit);
-      if (l.debit > 0) add(pay, l.account, l.debit);
+      // every hostel payment goes to one ledger account, so the payment head (its category) is what the line is named after
+      const category = l.account === ACC.HOSTEL_EXPENSE && j.refType === 'Expense' ? d.expenses.find(e => e.id === j.refId)?.category : undefined;
+      if (l.debit > 0) add(pay, category ? `${l.account}:${category}` : l.account, l.debit, category);
     }
   }
   const receipts = [...rec.values()].sort((a, b) => a.account.localeCompare(b.account));
@@ -266,7 +266,7 @@ export function checks(d: Data): Check[] {
   add('Posted sanctions are in the ledger exactly once; drafts are not', d.sanctions.every(s => posted('Sanction', s.id) === (s.status === 'Posted' ? 1 : 0)));
   add('Approved hostel expenses are posted once; pending, returned and rejected are not', d.expenses.every(e => posted('Expense', e.id) === (e.status === 'Approved' ? 1 : 0)));
   add('Hostel expenses waiting for approval do not exceed the hostel balance', hos.pending <= hos.balance);
-  add('Every hostel receipt is in the ledger exactly once', d.collections.every(x => posted('Collection', x.id) === 1) && d.receipts.every(x => posted('Receipt', x.id) === (x.status === 'Posted' ? 1 : 0)));
+  add('Every hostel receipt is in the ledger exactly once', d.collections.every(x => posted('Collection', x.id) === 1) && d.receipts.every(x => posted('Receipt', x.id) + (x.bankLineId ? posted('BankLine', x.bankLineId) : 0) === (x.status === 'Posted' ? 1 : 0)));
   const uniq = (xs: string[]) => new Set(xs).size === xs.length;
   add('Payment, receipt and voucher numbers are unique', uniq(d.bills.map(b => b.billNo)) && uniq([...d.collections.map(x => x.receiptNo), ...d.receipts.map(x => x.receiptNo)]) && uniq(d.journals.map(j => j.voucherNo)));
   add('Only approved budgets count towards allocations', d.budgets.filter(b => b.status !== 'Approved').every(b => b.history.every(h => h.action !== 'Approved') || b.status === 'Approved'));

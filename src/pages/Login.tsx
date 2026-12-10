@@ -11,10 +11,10 @@ const LoginScene = lazy(() => import('./LoginScene'));
 /** Demo sign-in only: these four accounts exist in the browser, nowhere else. */
 const DEMO_PASSWORD = 'tpgit-demo';
 const ACCOUNTS: { role: Role; username: string; does: string; icon: typeof Calculator; tint: string; solid: string }[] = [
-  { role: 'ACCOUNTANT', username: 'accountant', does: 'Records sanctions, raises bills, makes payments', icon: Calculator, tint: 'bg-sky-tint', solid: 'bg-sky' },
-  { role: 'SUPERINTENDENT', username: 'superintendent', does: 'Prepares the budget, verifies bills', icon: ClipboardCheck, tint: 'bg-amber-tint', solid: 'bg-amber' },
-  { role: 'PRINCIPAL', username: 'principal', does: 'Approves budgets, bills and hostel expenses', icon: ShieldCheck, tint: 'bg-brand-tint', solid: 'bg-brand' },
-  { role: 'WARDEN', username: 'warden', does: 'Hostel students, collections and expenses', icon: BedDouble, tint: 'bg-leaf-tint', solid: 'bg-leaf' },
+  { role: 'ACCOUNTANT', username: 'accountant', does: 'Records receipts, enters payments and pays them once approved', icon: Calculator, tint: 'bg-sky-tint', solid: 'bg-sky' },
+  { role: 'SUPERINTENDENT', username: 'superintendent', does: 'Prepares the budget, verifies payments', icon: ClipboardCheck, tint: 'bg-amber-tint', solid: 'bg-amber' },
+  { role: 'PRINCIPAL', username: 'principal', does: 'Approves budgets, college payments and hostel payments', icon: ShieldCheck, tint: 'bg-brand-tint', solid: 'bg-brand' },
+  { role: 'WARDEN', username: 'warden', does: 'Hostel students, receipts and payments', icon: BedDouble, tint: 'bg-leaf-tint', solid: 'bg-leaf' },
 ];
 
 export default function Login() {
@@ -57,7 +57,7 @@ export default function Login() {
             </Suspense>
           </div>
           <h1 className="max-w-lg text-[40px] font-semibold leading-[1.08] tracking-tight">Every rupee, from sanction to payment.</h1>
-          <p className="mt-3 max-w-md text-[15px] leading-relaxed text-body">Government sanctions, budgets, bills, payments and the hostel account, with each desk seeing exactly what it is responsible for.</p>
+          <p className="mt-3 max-w-md text-[15px] leading-relaxed text-body">Receipts, budgets, payments and the hostel account, with each desk seeing exactly what it is responsible for.</p>
           <div className="mt-6 inline-flex items-center gap-2 self-start rounded-full bg-white px-3.5 py-2 text-xs font-semibold text-body">
             <span className="rounded-md bg-brand px-2 py-[3px] text-[10px] font-extrabold tracking-[.14em] text-white">DEMO</span>
             Proof of concept. All names and figures are invented.

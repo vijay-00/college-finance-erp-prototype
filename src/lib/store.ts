@@ -236,7 +236,7 @@ export const useStore = create<State>()(persist(immer((set) => {
       post(s, 'Receipt', 'COLLEGE', `Government sanction Q${x.quarter} · ${x.refNo}`, 'Sanction', id, [
         { account: ACC.COLLEGE_BANK, debit: x.amount, credit: 0 }, { account: ACC.SANCTION, debit: 0, credit: x.amount },
       ]);
-      ev(s, 'Sanction', id, x.history, 'Sanction recorded and posted', inr(x.amount));
+      ev(s, 'Sanction', id, x.history, 'Government grant recorded and posted', inr(x.amount));
       notify(s, 'PRINCIPAL', 'New government sanction recorded', `Q${x.quarter} sanction of ${inr(x.amount)} was posted to the college account.`, '/principal/receipts');
       notify(s, 'ACCOUNTANT', 'Government sanction recorded', `${x.refNo} · ${inr(x.amount)} is in the college account ledger.`, '/accountant/receipts');
       return ok(id);
@@ -451,6 +451,16 @@ export const useStore = create<State>()(persist(immer((set) => {
         : post(s, 'Payment', line.fund, `Bank charges · ${line.description}`, 'BankLine', lineId, [{ account: ACC.BANK_CHARGES, debit: amt, credit: 0 }, { account: bank, debit: 0, credit: amt }]);
       line.matchedJournalId = j.id;
       line.note = line.amount > 0 ? 'Booked as bank interest' : 'Booked as bank charges';
+      // Interest is money received, so it also appears on the Receipts page under the account's "Bank interest" head.
+      const interestHead = line.amount > 0 ? s.receiptHeads.find(h => h.fund === line.fund && h.account === ACC.BANK_INTEREST) : undefined;
+      if (interestHead) {
+        const prefix = line.fund === 'COLLEGE' ? 'RC/26-27/' : 'HR/26-27/';
+        s.receipts.push({
+          id: uid(s, 'RC'), receiptNo: nextNo(prefix, [...s.receipts.map(r => r.receiptNo), ...s.collections.map(c => c.receiptNo)]), fund: line.fund, headId: interestHead.id, date: s.today,
+          from: 'Bank', amount: amt, mode: 'Bank credit', refNo: j.voucherNo, description: line.description, status: 'Posted', bankLineId: lineId,
+          history: [{ at: s.today, by: s.role!, action: 'Booked from the bank statement', remarks: inr(amt) }],
+        });
+      }
       s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: line.note, entity: 'Bank statement', entityId: lineId, detail: `${j.voucherNo} · ${inr(amt)}` });
       return ok();
     }),
@@ -599,7 +609,7 @@ export const useStore = create<State>()(persist(immer((set) => {
       if (decision === 'approve') {
         b.status = 'Approved';
         ev(s, 'Payment', id, b.history, 'Approved', remarks);
-        notify(s, 'ACCOUNTANT', 'Payment approved', `${b.billNo} · ${inr(b.amount)} is ready for payment.`, '/accountant/payments');
+        notify(s, 'ACCOUNTANT', 'Payment approved', `${b.billNo} · ${inr(b.amount)} is ready to pay.`, '/accountant/payments');
       } else {
         b.status = decision === 'return' ? 'Returned' : 'Rejected';
         ev(s, 'Payment', id, b.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
@@ -640,22 +650,22 @@ export const useStore = create<State>()(persist(immer((set) => {
     }),
     decideExpense: (id, decision, remarks) => act('PRINCIPAL', s => {
       const e = s.expenses.find(y => y.id === id);
-      if (!e) return fail('Expense not found.');
-      if (e.status !== 'Pending Principal Approval') return fail('This expense is not waiting for your approval.');
+      if (!e) return fail('Payment not found.');
+      if (e.status !== 'Pending Principal Approval') return fail('This payment is not waiting for your approval.');
       const r = needRemarks(decision, remarks);
       if (r) return fail(r);
       if (decision === 'approve') {
-        if (accountBalance(s, ACC.HOSTEL_BANK) < e.amount) return fail('The hostel account does not have enough balance for this expense.');
+        if (accountBalance(s, ACC.HOSTEL_BANK) < e.amount) return fail('The hostel account does not have enough balance for this payment.');
         e.status = 'Approved';
         post(s, 'Payment', 'HOSTEL', `${e.expNo} · ${e.category} · ${e.description}`, 'Expense', id, [
           { account: ACC.HOSTEL_EXPENSE, debit: e.amount, credit: 0 }, { account: ACC.HOSTEL_BANK, debit: 0, credit: e.amount },
         ]);
         ev(s, 'Hostel expense', id, e.history, 'Approved', remarks);
-        notify(s, 'WARDEN', 'Hostel expense approved', `${e.description} · ${inr(e.amount)} was approved and posted.`, '/warden/expenses');
+        notify(s, 'WARDEN', 'Hostel payment approved', `${e.description} · ${inr(e.amount)} was approved and posted.`, '/warden/payments');
       } else {
         e.status = decision === 'return' ? 'Returned' : 'Rejected';
         ev(s, 'Hostel expense', id, e.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
-        notify(s, 'WARDEN', decision === 'return' ? 'Hostel expense returned' : 'Hostel expense rejected', `${e.description}: ${remarks}`, '/warden/expenses');
+        notify(s, 'WARDEN', decision === 'return' ? 'Hostel payment returned' : 'Hostel payment rejected', `${e.description}: ${remarks}`, '/warden/payments');
       }
       return ok(id);
     }),
@@ -688,31 +698,31 @@ export const useStore = create<State>()(persist(immer((set) => {
       post(s, 'Receipt', 'HOSTEL', `${receiptNo} · ${st.name} · ${input.description.trim() || head.name}`, 'Collection', id, [
         { account: ACC.HOSTEL_BANK, debit: input.amount, credit: 0 }, { account: head.account, debit: 0, credit: input.amount },
       ]);
-      s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Hostel collection recorded', entity: 'Collection', entityId: id, detail: `${receiptNo} · ${st.name} · ${inr(input.amount)}` });
-      notify(s, 'WARDEN', 'Collection recorded', `${receiptNo} · ${inr(input.amount)} from ${st.name}.`, '/warden/receipts');
+      s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Hostel receipt recorded', entity: 'Collection', entityId: id, detail: `${receiptNo} · ${st.name} · ${inr(input.amount)}` });
+      notify(s, 'WARDEN', 'Receipt recorded', `${receiptNo} · ${inr(input.amount)} from ${st.name}.`, '/warden/receipts');
       return ok(id);
     }),
     submitExpense: (input, id) => act('WARDEN', s => {
-      if (!input.description.trim()) return fail('Describe the expense.');
+      if (!input.description.trim()) return fail('Describe what the payment is for.');
       if (!(input.amount > 0)) return fail('Amount must be more than zero.');
       const f = fundSummary(s, 'HOSTEL');
       const free = f.available + (id && s.expenses.find(e => e.id === id)?.status === 'Pending Principal Approval' ? s.expenses.find(e => e.id === id)!.amount : 0);
       if (input.amount > free) return fail(`Only ${inr(free)} of the hostel balance is free. ${inr(f.pending)} is already waiting for the Principal's approval.`);
       if (id) {
         const e = s.expenses.find(y => y.id === id);
-        if (!e) return fail('Expense not found.');
-        if (e.status !== 'Returned') return fail('Only a returned expense can be corrected and resubmitted.');
+        if (!e) return fail('Payment not found.');
+        if (e.status !== 'Returned') return fail('Only a returned payment can be corrected and resubmitted.');
         Object.assign(e, input);
         e.status = 'Pending Principal Approval';
         ev(s, 'Hostel expense', id, e.history, 'Corrected and resubmitted for Principal approval');
-        notify(s, 'PRINCIPAL', 'Hostel expense awaiting approval', `${e.description} · ${inr(e.amount)}`, '/principal/approvals?tab=hostel');
+        notify(s, 'PRINCIPAL', 'Hostel payment awaiting approval', `${e.description} · ${inr(e.amount)}`, '/principal/approvals?tab=hostel');
         return ok(id);
       }
       const nid = uid(s, 'X');
       s.expenses.push({ id: nid, expNo: nextNo('HX/26-27/', s.expenses.map(e => e.expNo)), date: s.today, status: 'Pending Principal Approval', history: [], ...input });
       const e = s.expenses[s.expenses.length - 1];
       ev(s, 'Hostel expense', nid, e.history, 'Submitted for Principal approval', inr(e.amount));
-      notify(s, 'PRINCIPAL', 'Hostel expense awaiting approval', `${e.description} · ${inr(e.amount)}`, '/principal/approvals?tab=hostel');
+      notify(s, 'PRINCIPAL', 'Hostel payment awaiting approval', `${e.description} · ${inr(e.amount)}`, '/principal/approvals?tab=hostel');
       return ok(nid);
     }),
   };

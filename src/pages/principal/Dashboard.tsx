@@ -76,7 +76,7 @@ export default function PrincipalDashboard() {
           <div className="grid min-h-[200px] place-content-center justify-items-center rounded-[26px] bg-white/60 p-6 text-center">
             <CircleCheck className="h-8 w-8 text-leaf" />
             <div className="mt-2 font-display text-lg font-semibold">Your desk is clear</div>
-            <div className="mt-0.5 max-w-xs text-sm text-[#5B4A1E]">New payments, budgets, purchases, tenders and hostel expenses appear here as soon as they reach you.</div>
+            <div className="mt-0.5 max-w-xs text-sm text-[#5B4A1E]">New payments, budgets, purchases, tenders and hostel payments appear here as soon as they reach you.</div>
           </div>
         )}
       </div>

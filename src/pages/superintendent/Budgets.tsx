@@ -480,7 +480,7 @@ export default function Budgets() {
         </div>
       )}
 
-      <BudgetEditor key={editor.seq} open={editor.open} budgetId={editor.id} onClose={() => setEditor(e => ({ ...e, open: false }))} />
+      <BudgetEditor key={'budget' + editor.seq} open={editor.open} budgetId={editor.id} onClose={() => setEditor(e => ({ ...e, open: false }))} />
 
       <Modal open={!!detail} onClose={() => setDetailId(null)} wide title={detail?.title ?? ''} note={detail ? `${detail.refNo} · FY ${detail.fy}` : undefined}
         footer={detail && editable(detail) ? <>
@@ -547,7 +547,7 @@ export default function Budgets() {
         )}
       </Modal>
 
-      <HeadEditor key={headEd.seq} open={headEd.open} headId={headEd.id} nextCode={nextCode} onClose={() => setHeadEd(e => ({ ...e, open: false }))} />
+      <HeadEditor key={'head' + headEd.seq} open={headEd.open} headId={headEd.id} nextCode={nextCode} onClose={() => setHeadEd(e => ({ ...e, open: false }))} />
     </div>
   );
 }

@@ -127,5 +127,48 @@ as('ACCOUNTANT');
 yes('fresh year: bill refused without approved budget', !S().saveBill({ date: S().today, headId: 'H001', subhead: '', vendor: 'V', invoiceNo: '1', description: 'x', amount: 100, tax: 0, remarks: '' }).ok);
 allChecks('fresh');
 
+// ── receipts: any number of heads, one head per receipt, drafts do not touch the books ──
+{
+  const before = sel.fundSummary(S(), 'COLLEGE');
+  yes('warden cannot add a college receipt head', (as('WARDEN'), !S().addReceiptHead('COLLEGE', 'Donations').ok));
+  as('ACCOUNTANT');
+  const h1 = S().addReceiptHead('COLLEGE', 'Donations'), h2 = S().addReceiptHead('COLLEGE', 'Tuition fees'), h3 = S().addReceiptHead('COLLEGE', 'Rent and lease');
+  yes('accountant adds three receipt heads', h1.ok && h2.ok && h3.ok);
+  yes('same head name refused', !S().addReceiptHead('COLLEGE', 'donations').ok);
+  const base = { fund: 'COLLEGE', date: S().today, mode: 'Bank transfer', refNo: 'UTR-1', description: 'Alumni association', document: 'receipt.pdf' };
+  yes('receipt needs a payer', !S().saveReceipt({ ...base, headId: h1.id, from: ' ', amount: 50000 }).ok);
+  yes('grant head is not saved as a plain receipt', !S().saveReceipt({ ...base, headId: 'RH-GRANT', from: 'Government', amount: 50000 }).ok);
+  const r = S().saveReceipt({ ...base, headId: h1.id, from: 'Alumni association', amount: 50000 });
+  yes('receipt draft saved', r.ok);
+  eq('draft receipt does not change the balance', sel.fundSummary(S(), 'COLLEGE').balance, before.balance);
+  yes('draft can be edited', S().saveReceipt({ ...base, headId: h1.id, from: 'Alumni association', amount: 75000 }, r.id).ok);
+  yes('warden cannot record a college receipt', (as('WARDEN'), !S().postReceipt(r.id).ok));
+  as('ACCOUNTANT');
+  yes('receipt recorded', S().postReceipt(r.id).ok);
+  yes('recorded receipt cannot be recorded twice', !S().postReceipt(r.id).ok);
+  yes('recorded receipt cannot be edited', !S().saveReceipt({ ...base, headId: h1.id, from: 'X', amount: 1 }, r.id).ok);
+  eq('balance rises by the receipt', sel.fundSummary(S(), 'COLLEGE').balance, before.balance + 75000);
+  const byHead = sel.receiptsByHead(S(), 'COLLEGE');
+  eq('receipts by head: donations', byHead.find(x => x.headId === h1.id).amount, 75000);
+  eq('receipts by head: government grant', byHead.find(x => x.headId === 'RH-GRANT').amount, 12000000);
+  const rp = sel.receiptsPaymentsAccount(S(), 'COLLEGE');
+  eq('receipts and payments account: opening', rp.opening, 5580000);
+  eq('receipts and payments account: receipts', rp.totalReceipts, 12075000);
+  eq('receipts and payments account: closing equals bank balance', rp.closing, sel.fundSummary(S(), 'COLLEGE').balance);
+  eq('receipts and payments account: both sides agree', rp.opening + rp.totalReceipts, rp.totalPayments + rp.closing);
+  yes('principal is told about the receipt', S().notifications.some(n => n.to === 'PRINCIPAL' && n.title === 'New receipt recorded'));
+  // hostel: a head collected from students, and one that is not
+  as('WARDEN');
+  const hb = sel.fundSummary(S(), 'HOSTEL').balance;
+  const mess = S().addReceiptHead('HOSTEL', 'Mess charges', true), guest = S().addReceiptHead('HOSTEL', 'Guest charges');
+  yes('warden adds two hostel heads', mess.ok && guest.ok);
+  yes('student receipt under the new head', S().recordCollection({ studentId: S().students[0].id, amount: 900, mode: 'Cash', description: '', headId: mess.id, document: 'slip.jpg' }).ok);
+  const g = S().saveReceipt({ fund: 'HOSTEL', headId: guest.id, date: S().today, from: 'Visiting faculty', amount: 400, mode: 'Cash', refNo: '', description: 'Two nights' });
+  yes('hostel receipt not from a student', g.ok && S().postReceipt(g.id).ok);
+  eq('hostel balance after both receipts', sel.fundSummary(S(), 'HOSTEL').balance, hb + 1300);
+  eq('hostel receipt rows', sel.receiptRows(S(), 'HOSTEL').filter(x => x.status === 'Posted').reduce((a, x) => a + x.amount, 0), sel.receiptsPaymentsAccount(S(), 'HOSTEL').totalReceipts);
+  allChecks('receipts');
+}
+
 console.log(failed ? `\n${failed} FAILED` : `\nAll engine tests passed (${inr(14000000)} college balance confirmed).`);
 process.exit(failed ? 1 : 0);

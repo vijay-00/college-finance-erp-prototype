@@ -1,3 +1,5 @@
+// Audit trail: every action of every desk, newest first. Entries carry the entity they touched as a string
+// ('Payment' for a college payment, 'Receipt', 'Sanction', 'Budget' and so on), which the entity filter uses.
 import { useMemo, useState } from 'react';
 import { BadgeIndianRupee, BedDouble, ClipboardCheck, Download, Search, ShieldCheck, Stamp, X } from 'lucide-react';
 import { useStore } from '../../lib/store';
@@ -12,11 +14,15 @@ const ROLE_ICON: Record<Role, JSX.Element> = { ACCOUNTANT: <BadgeIndianRupee />,
 
 interface Row extends AuditEvent { order: number; reference: string }
 
+/** Entities whose stored name is older than the word the desks now use. Shown with today's word; filtered by the stored one. */
+const ENTITY_LABEL: Record<string, string> = { 'Hostel expense': 'Hostel payment', Collection: 'Hostel receipt' };
+const entityLabel = (entity: string) => ENTITY_LABEL[entity] ?? entity;
+
 const actionTone = (action: string): Tone =>
   /reject|return/i.test(action) ? 'rose'
     : /submit|forward|sent for|for approval|for verification/i.test(action) ? 'amber' // "Submitted for Principal approval" is a hand-over, not an approval
     : /approved|awarded/i.test(action) ? 'sky'
-    : /post|paid|payment|collection|recorded|received|matched|booked/i.test(action) ? 'leaf'
+    : /post|paid|collection|recorded|received|matched|booked/i.test(action) ? 'leaf' // the word "payment" alone is not enough: "Payment updated" is only an edit
     : 'neutral';
 
 export default function AuditTrail() {
@@ -36,11 +42,14 @@ export default function AuditTrail() {
     s.tenders.forEach(x => m.set(`Tender|${x.id}`, x.refNo));
     s.expenses.forEach(x => m.set(`Hostel expense|${x.id}`, x.expNo));
     s.collections.forEach(x => m.set(`Collection|${x.id}`, x.receiptNo));
+    s.receipts.forEach(x => m.set(`Receipt|${x.id}`, x.receiptNo));
+    s.receiptHeads.forEach(x => m.set(`Receipt head|${x.id}`, x.name));
+    s.vendors.forEach(x => m.set(`Vendor|${x.id}`, x.name));
     s.students.forEach(x => m.set(`Student|${x.id}`, x.roll));
     s.documents.forEach(x => m.set(`Document|${x.id}`, x.name));
     s.heads.forEach(x => m.set(`Budget head|${x.id}`, `Head ${x.code}`));
     return m;
-  }, [s.bills, s.budgets, s.sanctions, s.purchases, s.tenders, s.expenses, s.collections, s.students, s.documents, s.heads]);
+  }, [s.bills, s.budgets, s.sanctions, s.purchases, s.tenders, s.expenses, s.collections, s.receipts, s.receiptHeads, s.vendors, s.students, s.documents, s.heads]);
 
   const all: Row[] = useMemo(() => s.audit
     .map((a, order) => ({ ...a, order, reference: references.get(`${a.entity}|${a.entityId}`) ?? (a.entity === 'Bank statement' ? (a.entityId === 'COLLEGE' ? 'College account' : a.entityId === 'HOSTEL' ? 'Hostel account' : 'Statement line') : a.entityId) }))
@@ -50,7 +59,7 @@ export default function AuditTrail() {
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return all.filter(a => (role === 'ALL' || a.by === role) && (entity === 'All' || a.entity === entity)
-      && (!needle || `${fmtDate(a.at)} ${ROLE_LABEL[a.by]} ${ROLE_PERSON[a.by]} ${a.action} ${a.entity} ${a.reference} ${a.detail}`.toLowerCase().includes(needle)));
+      && (!needle || `${fmtDate(a.at)} ${ROLE_LABEL[a.by]} ${ROLE_PERSON[a.by]} ${a.action} ${entityLabel(a.entity)} ${a.reference} ${a.detail}`.toLowerCase().includes(needle)));
   }, [all, role, entity, q]);
   const countBy = (r: Role) => all.filter(a => a.by === r).length;
   const filtered = role !== 'ALL' || entity !== 'All' || q.trim() !== '';
@@ -60,7 +69,7 @@ export default function AuditTrail() {
     const name = `audit-trail-${s.today}.csv`;
     downloadCsv(name, [
       ['Date', 'Role', 'Person', 'Action', 'Entity', 'Reference', 'Detail'],
-      ...shown.map(a => [fmtDate(a.at), ROLE_LABEL[a.by], ROLE_PERSON[a.by], a.action, a.entity, a.reference, a.detail]),
+      ...shown.map(a => [fmtDate(a.at), ROLE_LABEL[a.by], ROLE_PERSON[a.by], a.action, entityLabel(a.entity), a.reference, a.detail]),
     ]);
     toast(`Exported ${shown.length} ${shown.length === 1 ? 'event' : 'events'} to ${name}`);
   };
@@ -79,8 +88,8 @@ export default function AuditTrail() {
         <span className="font-medium">{a.action}</span>
       </span>
     ) },
-    { key: 'entity', header: 'Entity', sort: a => `${a.entity} ${a.reference}`, render: a => (
-      <span className="block whitespace-nowrap"><span className="block text-[13.5px] font-medium leading-tight">{a.entity}</span><span className="num block max-w-[220px] truncate text-[12px] leading-tight text-mute">{a.reference}</span></span>
+    { key: 'entity', header: 'Entity', sort: a => `${entityLabel(a.entity)} ${a.reference}`, render: a => (
+      <span className="block whitespace-nowrap"><span className="block text-[13.5px] font-medium leading-tight">{entityLabel(a.entity)}</span><span className="num block max-w-[220px] truncate text-[12px] leading-tight text-mute">{a.reference}</span></span>
     ) },
     { key: 'detail', header: 'Detail', render: a => <span className="block min-w-[200px] text-[13.5px] text-body">{a.detail || '—'}</span> },
   ];
@@ -118,7 +127,7 @@ export default function AuditTrail() {
           </div>
           <Select aria-label="Filter by entity" className="!w-auto !rounded-full !py-2.5 text-sm sm:ml-auto" value={entity} onChange={e => setEntity(e.target.value)}>
             <option value="All">Every entity</option>
-            {entities.map(x => <option key={x}>{x}</option>)}
+            {entities.map(x => <option key={x} value={x}>{entityLabel(x)}</option>)}
           </Select>
         </div>
 
