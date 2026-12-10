@@ -1,4 +1,4 @@
-// "Funds this financial year": each account as one sum (opening + money in − spent = balance),
+// "Funds this financial year": each account as one sum (opening + receipts − payments = balance),
 // the two together, and the same figures as bars. Shown on the Principal's and the Superintendent's dashboards.
 import { useMemo } from 'react';
 import { BedDouble, School } from 'lucide-react';
@@ -12,8 +12,8 @@ import { fmtDate, fyStart, inr, inrShort } from '../lib/format';
 import { HEX, SectionTitle, cx, useCountUp } from '../ui';
 
 const FUND_STYLE: Record<Fund, { solid: string; tint: string; hex: string; icon: typeof School; inLabel: string; inShort: string }> = {
-  COLLEGE: { solid: 'bg-brand', tint: 'bg-brand-tint', hex: HEX.brand, icon: School, inLabel: 'Government sanctioned', inShort: 'Govt sanctioned' },
-  HOSTEL: { solid: 'bg-leaf', tint: 'bg-leaf-tint', hex: HEX.leaf, icon: BedDouble, inLabel: 'Collection', inShort: 'Collection' },
+  COLLEGE: { solid: 'bg-brand', tint: 'bg-brand-tint', hex: HEX.brand, icon: School, inLabel: 'Receipts', inShort: 'Receipts' },
+  HOSTEL: { solid: 'bg-leaf', tint: 'bg-leaf-tint', hex: HEX.leaf, icon: BedDouble, inLabel: 'Receipts', inShort: 'Receipts' },
 };
 
 function Figure({ label, value, sub, className, detail }: { label: string; value: number; sub: string; className: string; detail: () => Detail }) {
@@ -28,7 +28,7 @@ function Figure({ label, value, sub, className, detail }: { label: string; value
 }
 const Op = ({ children }: { children: string }) => <div className="hidden place-self-center font-display text-2xl font-medium text-mute xl:block">{children}</div>;
 
-/** One account as one sum: opening + money in − spent = balance. */
+/** One account as one sum: opening + receipts − payments = balance. */
 function EquationRow({ f, inSub, fy, of }: { f: FundSummary; inSub: string; fy: string; of: (part: FundPart) => () => Detail }) {
   const st = FUND_STYLE[f.fund];
   const Icon = st.icon;
@@ -44,7 +44,7 @@ function EquationRow({ f, inSub, fy, of }: { f: FundSummary; inSub: string; fy: 
       <Op>+</Op>
       <Figure label={st.inLabel} value={f.moneyIn} sub={inSub} className="bg-leaf-tint text-ink" detail={of('in')} />
       <Op>−</Op>
-      <Figure label="Spent" value={f.spent} sub={`${spent}% of this year's funds`} className="bg-amber-tint text-ink" detail={of('spent')} />
+      <Figure label="Payments" value={f.spent} sub={`${spent}% of this year's funds`} className="bg-amber-tint text-ink" detail={of('spent')} />
       <Op>=</Op>
       <Figure label="Balance" value={f.balance} sub={`${100 - spent}% still available`} className={cx(st.solid, 'text-white [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white')} detail={of('balance')} />
     </div>
@@ -61,7 +61,7 @@ function BarsTile({ f, detail }: { f: FundSummary; detail: () => Detail }) {
   const cols = [
     { name: 'Opening balance', label: inr(f.opening), short: inrShort(f.opening), base: 0, height: h(f.opening), color: '#fff', opacity: 1 },
     { name: st.inShort, label: `+ ${inr(f.moneyIn)}`, short: `+ ${inrShort(f.moneyIn)}`, base: h(f.opening), height: h(f.moneyIn), color: st.hex, opacity: 0.5 },
-    { name: 'Spent', label: `− ${inr(f.spent)}`, short: `− ${inrShort(f.spent)}`, base: 0, height: h(f.spent), color: HEX.coral, opacity: 1 },
+    { name: 'Payments', label: `− ${inr(f.spent)}`, short: `− ${inrShort(f.spent)}`, base: 0, height: h(f.spent), color: HEX.coral, opacity: 1 },
     { name: 'Balance', label: inr(f.balance), short: inrShort(f.balance), base: 0, height: h(f.balance), color: st.hex, opacity: 1 },
   ];
   return (
@@ -97,8 +97,8 @@ export function FundsThisYear() {
   const quarters = [...new Set(posted.map(x => x.quarter))].sort();
   const sanctionSub = posted.length === 0 ? 'No sanction recorded yet' : quarters.length === 1 ? `Q${quarters[0]} received` : `Q${quarters[0]} to Q${quarters[quarters.length - 1]} received`;
   const totals: [string, number][] = [
-    ['Opening', college.opening + hostel.opening], ['Money in', college.moneyIn + hostel.moneyIn],
-    ['Spent', college.spent + hostel.spent], ['Balance', college.balance + hostel.balance],
+    ['Opening', college.opening + hostel.opening], ['Receipts', college.moneyIn + hostel.moneyIn],
+    ['Payments', college.spent + hostel.spent], ['Balance', college.balance + hostel.balance],
   ];
   return (
     <section>

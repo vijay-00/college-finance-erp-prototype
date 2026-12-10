@@ -126,6 +126,8 @@ export interface Data {
   students: Student[];
   collections: Collection[];
   receiptHeads: ReceiptHead[];
+  /** Hostel payment heads. Starts as EXPENSE_CATEGORIES; the Warden can add more. */
+  expenseHeads: string[];
   receipts: Receipt[];
   expenses: HostelExpense[];
   journals: Journal[];

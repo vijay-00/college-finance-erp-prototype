@@ -68,7 +68,7 @@ export default function WardenDashboard() {
   // every posted hostel receipt, newest first: from students and from anyone else, under any receipt head
   const receipts = useMemo(() => receiptRows(s, 'HOSTEL').filter(r => r.status === 'Posted'), [s]);
   const latest = receipts.slice(0, 6);
-  // counted from the ledger, like the Collection figure itself, so the two always agree
+  // counted from the ledger, like the Receipts figure itself, so the two always agree
   const receiptCount = useMemo(() => receiptsPaymentsAccount(s, 'HOSTEL').receipts.reduce((a, r) => a + r.count, 0), [s]);
   const openReceipt = (r: ReceiptRow) => {
     const c = r.source === 'collection' ? s.collections.find(x => x.id === r.id) : undefined;
@@ -88,9 +88,9 @@ export default function WardenDashboard() {
       {/* the four hostel figures */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat tone="sky" label="Opening balance" value={inr(f.opening)} sub="Brought forward on 1 April" icon={<PiggyBank />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'opening', R))} />
-        <Stat tone="leaf" label="Collection" value={inr(f.moneyIn)} sub={`${receiptCount} ${receiptCount === 1 ? 'receipt' : 'receipts'} this year`} icon={<HandCoins />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'in', R))} />
-        <Stat tone="amber" label="Spent" value={inr(f.spent)} sub={`${Math.round(f.spentPct)}% of opening balance + collection`} icon={<TrendingDown />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'spent', R))} />
-        <Stat tone="leaf" solid label="Balance" value={inr(f.balance)} sub="Opening + collection − spent" icon={<Wallet />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'balance', R))} />
+        <Stat tone="leaf" label="Receipts" value={inr(f.moneyIn)} sub={`${receiptCount} ${receiptCount === 1 ? 'receipt' : 'receipts'} this year`} icon={<HandCoins />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'in', R))} />
+        <Stat tone="amber" label="Payments" value={inr(f.spent)} sub={`${Math.round(f.spentPct)}% of opening balance + receipts`} icon={<TrendingDown />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'spent', R))} />
+        <Stat tone="leaf" solid label="Balance" value={inr(f.balance)} sub="Opening + receipts − payments" icon={<Wallet />} onClick={() => showDetail(fundDetail(s, 'HOSTEL', 'balance', R))} />
       </div>
 
       {/* waiting, free to spend, students */}

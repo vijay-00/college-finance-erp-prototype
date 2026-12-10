@@ -56,12 +56,12 @@ export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail
   const f = fundSummary(s, fund);
   const total = f.opening + f.moneyIn;
   const college = fund === 'COLLEGE';
-  const inLabel = college ? 'Government sanctioned' : 'Collection';
+  const inLabel = 'Receipts';
   const solid: DetailTone = college ? 'brandSolid' : 'leafSolid';
   const kicker = FUND_LABEL[fund];
   const action = fundAction(role, fund, part);
   const start = fyStart(s.fy);
-  const formula = `Opening balance + ${inLabel} − Spent = Balance.`;
+  const formula = `Opening balance + ${inLabel} − Payments = Balance.`;
 
   if (part === 'opening') {
     const y = +start.slice(0, 4);
@@ -124,7 +124,7 @@ export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail
       if (other > 0) rows.push({ label: 'Bank charges and other', value: inr(other) });
     }
     return {
-      kicker, tone: 'amber', label: 'Spent', value: inr(f.spent), sub: `${Math.round(f.spentPct)}% of this year's funds`, title: 'Where it went', rows, action,
+      kicker, tone: 'amber', label: 'Payments', value: inr(f.spent), sub: `${Math.round(f.spentPct)}% of this year's funds`, title: 'Where it went', rows, action,
       empty: college ? 'Nothing has been spent yet. Spending appears here once the Accountant pays what the Principal has approved.' : 'Nothing has been spent yet. Spending appears here when the Principal approves a hostel payment.',
       note: college ? 'Only what has actually been paid is counted here. Payments approved but not yet paid are shown under Balance.' : 'Every hostel payment is approved by the Principal before it is counted here.',
     };
@@ -149,7 +149,7 @@ export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail
     rows: [
       { label: 'Opening balance', value: inr(f.opening), pct: pct(f.opening, total) },
       { label: `+ ${inLabel}`, value: inr(f.moneyIn), pct: pct(f.moneyIn, total) },
-      { label: '− Spent', value: inr(f.spent), pct: pct(f.spent, total) },
+      { label: '− Payments', value: inr(f.spent), pct: pct(f.spent, total) },
       { label: '= Balance', value: inr(f.balance), pct: pct(f.balance, total) },
     ],
     note: lastEntry ? `Last entry: ${lastEntry.narration}, on ${fmtDate(lastEntry.date)}.` : 'No entry has been posted to this account yet.',
@@ -164,8 +164,8 @@ export function bothDetail(s: S, role: Role): Detail {
     rows: [
       { label: 'College account', sub: BANK_LABEL.COLLEGE, value: inr(c.balance), pct: pct(c.balance, total) },
       { label: 'Hostel account', sub: BANK_LABEL.HOSTEL, value: inr(h.balance), pct: pct(h.balance, total) },
-      { label: 'Money in this year', value: inr(c.moneyIn + h.moneyIn) },
-      { label: 'Spent this year', value: inr(c.spent + h.spent) },
+      { label: 'Receipts this year', value: inr(c.moneyIn + h.moneyIn) },
+      { label: 'Payments this year', value: inr(c.spent + h.spent) },
     ],
     note: 'The two accounts are kept apart. Hostel money is never used for college expenses, or the other way round.',
     action: role === 'PRINCIPAL' || role === 'ACCOUNTANT' ? to(role, 'trial-balance', 'Open trial balance') : to(role, 'reports', 'Open reports'),

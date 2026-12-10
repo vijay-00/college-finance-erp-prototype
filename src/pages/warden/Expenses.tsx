@@ -5,6 +5,7 @@ import { useStore, type ExpenseInput } from '../../lib/store';
 import { fundSummary } from '../../lib/selectors';
 import { fmtDate, fyOf, inr } from '../../lib/format';
 import { EXPENSE_CATEGORIES, type ExpenseStatus, type HostelExpense } from '../../lib/types';
+import { PAYMENT_HEAD_SUGGESTIONS } from '../../lib/seed';
 import { PageHeader } from '../../layout/PageHeader';
 import { Button, Card, CardTitle, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, MoneyInput, Pill, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
 
@@ -37,6 +38,15 @@ export default function Payments() {
   const [editId, setEditId] = useState<string | undefined>();
   const [form, setForm] = useState<ExpenseInput>(blank);
   const [detailId, setDetailId] = useState<string | null>(null);
+  // Payment heads: the Warden can add as many as the hostel needs.
+  const [headOpen, setHeadOpen] = useState(false);
+  const [headName, setHeadName] = useState('');
+  const addHead = () => {
+    const name = headName.trim();
+    if (!report(s.addPaymentHead(name), `${name} added. You can add as many payment heads as you need.`)) return;
+    setHeadName('');
+    if (formOpen) { setForm(f => ({ ...f, category: name })); setHeadOpen(false); }
+  };
 
   const f = useMemo(() => fundSummary(s, 'HOSTEL'), [s]);
   const all = useMemo(() => s.expenses.slice().reverse(), [s.expenses]);
@@ -103,6 +113,7 @@ export default function Payments() {
   return (
     <div>
       <PageHeader title="Payments" subtitle="Submit each hostel payment to the Principal with its supporting document. A payment is posted to the hostel account only after it is approved.">
+        <Button variant="soft" className="!bg-white hover:!bg-brand-tint" icon={<Plus />} onClick={() => setHeadOpen(true)}>Add payment head</Button>
         <Button icon={<Plus />} onClick={openNew}>New payment</Button>
       </PageHeader>
 
@@ -218,8 +229,9 @@ export default function Payments() {
               </Field>
               <Field label="Payment head">
                 <Select value={form.category} onChange={e => set('category', e.target.value)}>
-                  {((EXPENSE_CATEGORIES as readonly string[]).includes(form.category) ? [...EXPENSE_CATEGORIES] : [form.category, ...EXPENSE_CATEGORIES]).map(c => <option key={c}>{c}</option>)}
+                  {(s.expenseHeads.includes(form.category) ? s.expenseHeads : [form.category, ...s.expenseHeads]).map(c => <option key={c}>{c}</option>)}
                 </Select>
+                <button type="button" onClick={() => setHeadOpen(true)} className="mt-1.5 inline-flex items-center gap-1 text-[12.5px] font-semibold text-brand hover:underline"><Plus className="h-3.5 w-3.5" />Add a payment head</button>
               </Field>
             </div>
             <Field label="Description"><Input value={form.description} onChange={e => set('description', e.target.value)} placeholder="What was bought or paid for" /></Field>
@@ -261,6 +273,22 @@ export default function Payments() {
       </Modal>
 
       {/* detail */}
+      {/* add a payment head: suggested names, or their own */}
+      <Modal open={headOpen} onClose={() => setHeadOpen(false)} title="Add payment head" note="For the hostel account. Add as many heads as you need: each one gets its own line in the receipts and payments account."
+        footer={<><Button variant="soft" onClick={() => setHeadOpen(false)}>Done</Button><Button icon={<Plus />} disabled={!headName.trim()} onClick={addHead}>Add head</Button></>}>
+        <div className="text-[13px] font-semibold">Pick a common head, or type your own below</div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {PAYMENT_HEAD_SUGGESTIONS.filter(x => !s.expenseHeads.some(h => h.toLowerCase() === x.toLowerCase())).map(x => (
+            <button key={x} type="button" onClick={() => setHeadName(x)} className={cx('rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition', headName === x ? 'bg-brand text-white' : 'bg-brand-tint text-brand hover:bg-[#DCD7FA]')}>{x}</button>
+          ))}
+        </div>
+        <Field label="Name of the payment head" className="mt-4">
+          <Input autoFocus value={headName} onChange={e => setHeadName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && headName.trim()) addHead(); }} placeholder="For example, Staff wages" />
+        </Field>
+        <div className="mt-4 text-[12.5px] font-semibold text-body">{s.expenseHeads.length} heads so far</div>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">{s.expenseHeads.map(h => <Pill key={h}>{h}</Pill>)}</div>
+      </Modal>
+
       <Modal wide open={!!detail} onClose={() => setDetailId(null)} title={detail?.description ?? ''} note={detail ? `${detail.expNo} · ${detail.category}` : undefined}
         footer={detail && <>
           <Button variant="soft" onClick={() => setDetailId(null)}>Close</Button>

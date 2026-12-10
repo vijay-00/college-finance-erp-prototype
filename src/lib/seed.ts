@@ -1,5 +1,6 @@
 // Demo data. Every person, vendor, reference number and amount here is invented.
 import type { Bill, BillStatus, Data, Fund, HistoryEvent, JournalKind, JournalLine, Role, ScenarioId, Student } from './types';
+import { EXPENSE_CATEGORIES } from './types';
 import { addDays } from './format';
 
 /** Chart of accounts. Expense accounts for budget heads are '5' + head.code. */
@@ -27,6 +28,8 @@ export const RECEIPT_HEADS: { id: string; fund: Fund; name: string; kind: 'grant
   { id: 'RH-FEES', fund: 'HOSTEL', name: 'Hostel fees', kind: 'fees', account: ACC.HOSTEL_FEES },
   { id: 'RH-INT-H', fund: 'HOSTEL', name: 'Bank interest', kind: 'other', account: ACC.BANK_INTEREST },
 ];
+/** Names offered when the Warden adds a hostel payment head. */
+export const PAYMENT_HEAD_SUGGESTIONS = ['Staff wages', 'Repairs', 'Internet and telephone', 'Medical and first aid', 'Furniture and bedding', 'Laundry', 'Pest control', 'Festival and events'];
 export const GRANT_HEAD = 'RH-GRANT';
 export const HOSTEL_FEES_HEAD = 'RH-FEES';
 /** Names offered when a desk adds a receipt head. They can also type their own. */
@@ -106,7 +109,7 @@ const DEPTS = ['Civil', 'Mechanical', 'EEE', 'ECE', 'CSE'];
 class Builder {
   d: Data = {
     fy: '2026-27', heads: [], sanctions: [], budgets: [], bills: [], vendors: [], purchases: [], tenders: [], students: [],
-    collections: [], receiptHeads: RECEIPT_HEADS.map(h => ({ ...h })), receipts: [], expenses: [], journals: [], bankLines: [], documents: [], notifications: [], audit: [], seq: 0,
+    collections: [], receiptHeads: RECEIPT_HEADS.map(h => ({ ...h })), expenseHeads: [...EXPENSE_CATEGORIES], receipts: [], expenses: [], journals: [], bankLines: [], documents: [], notifications: [], audit: [], seq: 0,
   };
   private counters: Record<string, number> = {};
   id(prefix: string) { return `${prefix}-${++this.d.seq}`; }

@@ -8,7 +8,7 @@ import {
   ReceiptIndianRupee, Search, ShieldCheck, ShoppingCart, Users, Wallet, type LucideIcon,
 } from 'lucide-react';
 import { useStore, type State } from '../../lib/store';
-import { ROLE_LABEL, EXPENSE_CATEGORIES, type AuditEvent, type Bill, type Fund, type HostelExpense, type Purchase, type Role, type Tender } from '../../lib/types';
+import { ROLE_LABEL, type AuditEvent, type Bill, type Fund, type HostelExpense, type Purchase, type Role, type Tender } from '../../lib/types';
 import { fundSummary, headName, headRows, isCommitted, lowestBid, monthlyFlow, purchaseQuote, receiptRows, vendorName, type HeadRow, type ReceiptRow } from '../../lib/selectors';
 import { BANK_LABEL, FUND_LABEL } from '../../lib/seed';
 import { daysBetween, downloadCsv, fmtDate, fyStart, inr, inrShort, pct, quarterOf } from '../../lib/format';
@@ -85,8 +85,8 @@ function FundPanel({ s, fund }: { s: State; fund: Fund }) {
   const hostel = fund === 'HOSTEL';
   const figures: [string, number][] = [
     ['Opening balance', f.opening],
-    [hostel ? 'Collection' : 'Government sanctioned', f.moneyIn],
-    ['Spent', f.spent],
+    ['Receipts', f.moneyIn],
+    ['Payments', f.spent],
   ];
   return (
     <div className={cx('flex h-full flex-col rounded-tile p-5', hostel ? 'bg-leaf-tint' : 'bg-brand-tint')}>
@@ -362,8 +362,8 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         ),
         csvHead: [
           ['Account', 'Figure', 'Amount'],
-          ['College account', 'Opening balance', c.opening], ['College account', 'Government sanctioned', c.moneyIn], ['College account', 'Spent', c.spent], ['College account', 'Balance', c.balance],
-          ['Hostel account', 'Opening balance', h.opening], ['Hostel account', 'Collection', h.moneyIn], ['Hostel account', 'Spent', h.spent], ['Hostel account', 'Balance', h.balance],
+          ['College account', 'Opening balance', c.opening], ['College account', 'Receipts', c.moneyIn], ['College account', 'Payments', c.spent], ['College account', 'Balance', c.balance],
+          ['Hostel account', 'Opening balance', h.opening], ['Hostel account', 'Receipts', h.moneyIn], ['Hostel account', 'Payments', h.spent], ['Hostel account', 'Balance', h.balance],
         ],
         note: 'The four figures are for the financial year to date, taken from each account\'s bank ledger. The quarter filter applies to the month-by-month table.',
         empty: 'No month falls in this quarter yet.',
@@ -387,7 +387,7 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
           { key: 'amount', header: 'Amount', kind: 'money', get: x => x.amount, total: true, strong: true },
         ],
         tiles: rs => [
-          { label: 'Collection', value: inr(sum(rs.map(x => x.amount))), sub: 'Into the hostel account', tone: 'leaf', solid: true, icon: <HandCoins /> },
+          { label: 'Receipts', value: inr(sum(rs.map(x => x.amount))), sub: 'Into the hostel account', tone: 'leaf', solid: true, icon: <HandCoins /> },
           { label: 'Receipts issued', value: rs.length, sub: 'In this view', tone: 'leaf', icon: <FileText /> },
           { label: 'From students', value: inr(sum(rs.filter(x => x.source === 'collection').map(x => x.amount))), sub: `${new Set(rs.filter(x => x.source === 'collection').map(x => x.from)).size} students paid`, tone: 'sky', icon: <Users /> },
           { label: 'Largest receipt', value: inr(rs.length ? Math.max(...rs.map(x => x.amount)) : 0), sub: 'Single receipt', tone: 'brand', icon: <Layers /> },
@@ -402,7 +402,7 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         rows, rowKey: e => e.id, unit: 'payments',
         filters: { quarter: true, range: true, selects: [
           { slot: 'status', label: 'Status', options: ['Pending Principal Approval', 'Approved', 'Returned', 'Rejected'] },
-          { slot: 'extra', label: 'Payment head', options: [...EXPENSE_CATEGORIES] },
+          { slot: 'extra', label: 'Payment head', options: [...s.expenseHeads] },
         ] },
         cols: [
           { key: 'no', header: 'Payment no', get: e => e.expNo, strong: true },
@@ -416,7 +416,7 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         tiles: rs => {
           const approved = rs.filter(e => e.status === 'Approved'), pending = rs.filter(e => e.status === 'Pending Principal Approval'), back = rs.filter(e => e.status === 'Returned' || e.status === 'Rejected');
           return [
-            { label: 'Spent', value: inr(sum(approved.map(e => e.amount))), sub: `${approved.length} approved and posted`, tone: 'leaf', solid: true, icon: <ReceiptIndianRupee /> },
+            { label: 'Paid', value: inr(sum(approved.map(e => e.amount))), sub: `${approved.length} approved and posted`, tone: 'leaf', solid: true, icon: <ReceiptIndianRupee /> },
             { label: 'Waiting for the Principal', value: inr(sum(pending.map(e => e.amount))), sub: `${pending.length} not yet in the ledger`, tone: 'amber', icon: <Hourglass /> },
             { label: 'Returned or rejected', value: inr(sum(back.map(e => e.amount))), sub: `${back.length} sent back to the Warden`, tone: 'rose', icon: <FileText /> },
             { label: 'Payments', value: rs.length, sub: 'In this view', tone: 'sky', icon: <Layers /> },

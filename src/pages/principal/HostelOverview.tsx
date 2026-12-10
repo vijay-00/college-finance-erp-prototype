@@ -50,7 +50,7 @@ export default function HostelOverview() {
   const categoryMax = byCategory[0]?.amount ?? 0;
   const hasFlow = flow.some(m => m.inMonth > 0 || m.outMonth > 0);
 
-  // Receipts by head, straight from the ledger, so they add up to the Collection figure
+  // Receipts by head, straight from the ledger, so they add up to the Receipts figure
   // and a receipt under a head the Warden added is never left out.
   const receiptLines = useMemo(() => {
     const rp = receiptsPaymentsAccount(s, 'HOSTEL');
@@ -110,9 +110,9 @@ export default function HostelOverview() {
       {/* the four hostel figures */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat tone="sky" label="Opening balance" value={inr(f.opening)} sub="Brought forward on 1 April" icon={<PiggyBank />} />
-        <Stat tone="leaf" label="Collection" value={inr(f.moneyIn)} sub={`${receiptLines.count} ${receiptLines.count === 1 ? 'receipt' : 'receipts'} this year`} icon={<HandCoins />} />
-        <Stat tone="amber" label="Spent" value={inr(f.spent)} sub={`${Math.round(f.spentPct)}% of opening balance + collection`} icon={<TrendingDown />} />
-        <Stat tone="leaf" solid label="Balance" value={inr(f.balance)} sub="Opening balance + collection − spent" icon={<Wallet />} />
+        <Stat tone="leaf" label="Receipts" value={inr(f.moneyIn)} sub={`${receiptLines.count} ${receiptLines.count === 1 ? 'receipt' : 'receipts'} this year`} icon={<HandCoins />} />
+        <Stat tone="amber" label="Payments" value={inr(f.spent)} sub={`${Math.round(f.spentPct)}% of opening balance + receipts`} icon={<TrendingDown />} />
+        <Stat tone="leaf" solid label="Balance" value={inr(f.balance)} sub="Opening balance + receipts − payments" icon={<Wallet />} />
       </div>
 
       {/* your desk, free balance, strength */}

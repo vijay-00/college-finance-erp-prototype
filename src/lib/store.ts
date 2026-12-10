@@ -79,6 +79,8 @@ export interface Actions {
   saveStudent(input: StudentInput, id?: string): Res;
   recordCollection(input: CollectionInput): Res;
   submitExpense(input: ExpenseInput, id?: string): Res;
+  /** Adds a hostel payment head, so payments can be filed under it. */
+  addPaymentHead(name: string): Res;
 }
 export type State = Data & Session & Actions;
 
@@ -702,7 +704,16 @@ export const useStore = create<State>()(persist(immer((set) => {
       notify(s, 'WARDEN', 'Receipt recorded', `${receiptNo} · ${inr(input.amount)} from ${st.name}.`, '/warden/receipts');
       return ok(id);
     }),
+    addPaymentHead: name => act('WARDEN', s => {
+      const n = name.trim();
+      if (!n) return fail('Enter a name for the payment head.');
+      if (s.expenseHeads.some(h => h.toLowerCase() === n.toLowerCase())) return fail(`"${n}" is already a payment head.`);
+      s.expenseHeads.push(n);
+      s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Payment head added', entity: 'Payment head', entityId: n, detail: n });
+      return ok(n);
+    }),
     submitExpense: (input, id) => act('WARDEN', s => {
+      if (!s.expenseHeads.includes(input.category)) return fail('Choose a payment head.');
       if (!input.description.trim()) return fail('Describe what the payment is for.');
       if (!(input.amount > 0)) return fail('Amount must be more than zero.');
       const f = fundSummary(s, 'HOSTEL');
@@ -728,8 +739,8 @@ export const useStore = create<State>()(persist(immer((set) => {
   };
 }), {
   // Bump the key whenever the meaning of saved data changes, so a browser never replays stale demo state.
-  name: 'tpgit.erp.v6',
-  version: 6,
+  name: 'tpgit.erp.v7',
+  version: 7,
   // actions are not serialisable; everything else is the saved demo state
   partialize: s => Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v !== 'function')) as unknown as State,
 }));

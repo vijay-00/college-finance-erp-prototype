@@ -83,9 +83,9 @@ export default function PrincipalDashboard() {
 
       <div className="mt-[26px] grid grid-cols-1 gap-4 xl:grid-cols-12">
         <Card className="xl:col-span-7">
-          <CardTitle title="Sanctioned and spent" note="College account, cumulative ₹ lakh">
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><i className="h-2.5 w-2.5 rounded-full bg-leaf" />Government sanctioned</span>
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><i className="h-2.5 w-2.5 rounded-full bg-brand" />Spent</span>
+          <CardTitle title="Receipts and payments" note="College account, cumulative ₹ lakh">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><i className="h-2.5 w-2.5 rounded-full bg-leaf" />Receipts</span>
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><i className="h-2.5 w-2.5 rounded-full bg-brand" />Payments</span>
           </CardTitle>
           <div className="h-[250px]">
             <ResponsiveContainer width="100%" height="100%">
@@ -97,7 +97,7 @@ export default function PrincipalDashboard() {
                 <CartesianGrid stroke={HEX.grid} vertical={false} />
                 <XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: HEX.body }} />
                 <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: HEX.body }} />
-                <Tooltip formatter={(v: number, name: string) => [inr(v * 1e5), name === 'sanctioned' ? 'Government sanctioned' : 'Spent']} contentStyle={{ borderRadius: 16, border: 'none', background: HEX.ink, color: '#fff', fontSize: 13 }} itemStyle={{ color: '#fff' }} labelStyle={{ color: '#C9C6E0' }} cursor={{ stroke: HEX.grid }} />
+                <Tooltip formatter={(v: number, name: string) => [inr(v * 1e5), name === 'sanctioned' ? 'Receipts' : 'Payments']} contentStyle={{ borderRadius: 16, border: 'none', background: HEX.ink, color: '#fff', fontSize: 13 }} itemStyle={{ color: '#fff' }} labelStyle={{ color: '#C9C6E0' }} cursor={{ stroke: HEX.grid }} />
                 <Area type="stepAfter" dataKey="sanctioned" stroke={HEX.leaf} strokeWidth={2.6} fill="url(#pdSanc)" dot={false} />
                 <Area type="monotone" dataKey="spent" stroke={HEX.brand} strokeWidth={2.6} fill="url(#pdSpent)" dot={{ r: 3.2, fill: '#fff', stroke: HEX.brand, strokeWidth: 2 }} />
               </AreaChart>

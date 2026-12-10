@@ -167,6 +167,16 @@ allChecks('fresh');
   yes('hostel receipt not from a student', g.ok && S().postReceipt(g.id).ok);
   eq('hostel balance after both receipts', sel.fundSummary(S(), 'HOSTEL').balance, hb + 1300);
   eq('hostel receipt rows', sel.receiptRows(S(), 'HOSTEL').filter(x => x.status === 'Posted').reduce((a, x) => a + x.amount, 0), sel.receiptsPaymentsAccount(S(), 'HOSTEL').totalReceipts);
+  // hostel payment heads can be added too, and a payment must sit under one of them
+  yes('accountant cannot add a hostel payment head', (as('ACCOUNTANT'), !S().addPaymentHead('Staff wages').ok));
+  as('WARDEN');
+  yes('warden adds a payment head', S().addPaymentHead('Staff wages').ok);
+  yes('same payment head refused', !S().addPaymentHead('staff wages').ok);
+  yes('payment under an unknown head refused', !S().submitExpense({ category: 'No such head', description: 'x', amount: 100, vendor: '', remarks: '' }).ok);
+  yes('payment under the new head submitted', S().submitExpense({ category: 'Staff wages', description: 'Cook, April wages', amount: 500, vendor: 'Cook', document: 'wage-slip.pdf', remarks: '' }).ok);
+  as('PRINCIPAL');
+  yes('principal approves it', S().decideExpense(S().expenses.at(-1).id, 'approve', '').ok);
+  eq('new head has its own line in the hostel account statement', sel.receiptsPaymentsAccount(S(), 'HOSTEL').payments.find(p => p.label === 'Staff wages')?.amount, 500);
   allChecks('receipts');
 }
 

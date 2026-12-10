@@ -462,8 +462,8 @@ function ExpenseView({ s, e, pending }: { s: State; e: HostelExpense; pending: b
         <div className={cx('rounded-tile p-4', pending && after < 0 ? 'bg-rose-tint' : 'bg-leaf-tint')}>
           <div className="mb-1 font-display text-[16px] font-semibold">Hostel account</div>
           <Line label="Opening balance" value={inr(f.opening)} />
-          <Line label="Collection" value={inr(f.moneyIn)} />
-          <Line label="Spent" value={inr(f.spent)} />
+          <Line label="Receipts" value={inr(f.moneyIn)} />
+          <Line label="Payments" value={inr(f.spent)} />
           <Line label="Balance" value={inr(f.balance)} strong />
           <Rule />
           <Line label="Waiting for your approval" value={inr(f.pending)} />

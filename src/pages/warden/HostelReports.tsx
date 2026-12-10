@@ -4,7 +4,7 @@ import { Download, FileBarChart, HandCoins, ReceiptIndianRupee, Scale, Users } f
 import { useStore } from '../../lib/store';
 import { fundSummary, monthlyFlow, receiptRows } from '../../lib/selectors';
 import { MONTHS, downloadCsv, fmtDate, fyMonthIndex, fyStart, inr, inrShort, pct } from '../../lib/format';
-import { EXPENSE_CATEGORIES, type ExpenseStatus } from '../../lib/types';
+import type { ExpenseStatus } from '../../lib/types';
 import { PageHeader } from '../../layout/PageHeader';
 import { Button, Card, Empty, Field, HEX, Input, Select, StatusPill, cx, toast } from '../../ui';
 
@@ -113,7 +113,7 @@ export default function HostelReports() {
   );
   const expenseSum = expenses.reduce((a, e) => a + e.amount, 0);
   const postedSum = expenses.filter(e => e.status === 'Approved').reduce((a, e) => a + e.amount, 0);
-  const categories = useMemo(() => [...new Set([...EXPENSE_CATEGORIES, ...s.expenses.map(e => e.category)])], [s.expenses]);
+  const categories = useMemo(() => [...new Set([...s.expenseHeads, ...s.expenses.map(e => e.category)])], [s.expenseHeads, s.expenses]);
 
   // ───────── student statement ─────────
   const statement = useMemo(() => s.students

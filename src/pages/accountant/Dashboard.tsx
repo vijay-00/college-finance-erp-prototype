@@ -105,9 +105,9 @@ export default function AccountantDashboard() {
         </Tap>
         <Figure label="Opening balance" value={f.opening} sub={`On ${fmtDate(fyStart(s.fy))}`} className="bg-sky-tint text-ink" detail={fund('opening')} />
         <Op>+</Op>
-        <Figure label="Government sanctioned" value={f.moneyIn} sub={sanctionSub} className="bg-leaf-tint text-ink" detail={fund('in')} />
+        <Figure label="Receipts" value={f.moneyIn} sub={sanctionSub} className="bg-leaf-tint text-ink" detail={fund('in')} />
         <Op>−</Op>
-        <Figure label="Spent" value={f.spent} sub={`${spentPct}% of this year's funds`} className="bg-amber-tint text-ink" detail={fund('spent')} />
+        <Figure label="Payments" value={f.spent} sub={`${spentPct}% of this year's funds`} className="bg-amber-tint text-ink" detail={fund('spent')} />
         <Op>=</Op>
         <Figure label="Balance" value={f.balance} sub={f.pending > 0 ? `${inr(f.available)} free after payments in progress` : `${100 - spentPct}% still available`} className="bg-brand text-white [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white" detail={fund('balance')} />
       </div>
@@ -205,7 +205,7 @@ export default function AccountantDashboard() {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <Card className="xl:col-span-7">
           <CardTitle title="Money spent per month" note={monthsWithSpend > 0 ? `Highest in ${peak.month}: ${inr(peak.outMonth)}` : 'No payment has been posted yet'}>
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><i className="h-2.5 w-2.5 rounded-full bg-coral" />Spent</span>
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><i className="h-2.5 w-2.5 rounded-full bg-coral" />Payments</span>
           </CardTitle>
           <div className="h-[260px]">
             <ResponsiveContainer width="100%" height="100%">
@@ -213,16 +213,16 @@ export default function AccountantDashboard() {
                 <CartesianGrid stroke={HEX.grid} vertical={false} />
                 <XAxis dataKey="month" {...AXIS} />
                 <YAxis {...AXIS} width={62} tickFormatter={(v: number) => inrShort(v)} />
-                <Tooltip {...TIP} cursor={{ fill: HEX.grid, opacity: 0.6 }} formatter={(v: number) => [inr(v), 'Spent']} />
+                <Tooltip {...TIP} cursor={{ fill: HEX.grid, opacity: 0.6 }} formatter={(v: number) => [inr(v), 'Payments']} />
                 <Bar dataKey="outMonth" fill={HEX.coral} radius={[8, 8, 0, 0]} maxBarSize={42} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </Card>
         <Card className="xl:col-span-5">
-          <CardTitle title="Sanctioned and spent" note="Cumulative since April">
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><i className="h-2.5 w-2.5 rounded-full bg-leaf" />Sanctioned</span>
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><i className="h-2.5 w-2.5 rounded-full bg-coral" />Spent</span>
+          <CardTitle title="Receipts and payments" note="Cumulative since April">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><i className="h-2.5 w-2.5 rounded-full bg-leaf" />Receipts</span>
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><i className="h-2.5 w-2.5 rounded-full bg-coral" />Payments</span>
           </CardTitle>
           <div className="h-[260px]">
             <ResponsiveContainer width="100%" height="100%">
@@ -234,7 +234,7 @@ export default function AccountantDashboard() {
                 <CartesianGrid stroke={HEX.grid} vertical={false} />
                 <XAxis dataKey="month" {...AXIS} />
                 <YAxis {...AXIS} width={62} tickFormatter={(v: number) => inrShort(v)} />
-                <Tooltip {...TIP} cursor={{ stroke: HEX.grid }} formatter={(v: number, name: string) => [inr(v), name === 'received' ? 'Government sanctioned' : 'Spent']} />
+                <Tooltip {...TIP} cursor={{ stroke: HEX.grid }} formatter={(v: number, name: string) => [inr(v), name === 'received' ? 'Receipts' : 'Payments']} />
                 <Area type="stepAfter" dataKey="received" stroke={HEX.leaf} strokeWidth={2.6} fill="url(#adSanc)" dot={false} />
                 <Area type="monotone" dataKey="spent" stroke={HEX.coral} strokeWidth={2.6} fill="url(#adSpent)" dot={{ r: 3.2, fill: '#fff', stroke: HEX.coral, strokeWidth: 2 }} />
               </AreaChart>
