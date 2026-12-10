@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CircleCheck, CornerUpLeft, Hourglass, Paperclip, PiggyBank, Plus, ReceiptIndianRupee, Send, ShieldCheck, Wallet, X } from 'lucide-react';
 import { useStore, type ExpenseInput } from '../../lib/store';
-import { fundSummary } from '../../lib/selectors';
+import { accountName, fundSummary } from '../../lib/selectors';
 import { fmtDate, fyOf, inr } from '../../lib/format';
 import { EXPENSE_CATEGORIES, type ExpenseStatus, type HostelExpense } from '../../lib/types';
-import { PAYMENT_HEAD_SUGGESTIONS } from '../../lib/seed';
+import { ACC, PAYMENT_HEAD_SUGGESTIONS } from '../../lib/seed';
 import { PageHeader } from '../../layout/PageHeader';
+import { DoubleEntry, EntryView } from '../../components/DoubleEntry';
 import { Button, Card, CardTitle, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, MoneyInput, Pill, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
 
 // The Warden's Payments page (/warden/payments). A hostel payment is kept as a HostelExpense underneath
@@ -15,7 +16,7 @@ type Tab = 'all' | 'pending' | 'approved' | 'returned' | 'rejected';
 const TAB_STATUS: Record<Exclude<Tab, 'all'>, ExpenseStatus> = { pending: 'Pending Principal Approval', approved: 'Approved', returned: 'Returned', rejected: 'Rejected' };
 const isTab = (x: string | null): x is Tab => x === 'all' || x === 'pending' || x === 'approved' || x === 'returned' || x === 'rejected';
 
-const blank = (): ExpenseInput => ({ category: EXPENSE_CATEGORIES[0], description: '', amount: 0, vendor: '', document: undefined, remarks: '' });
+const blank = (): ExpenseInput => ({ category: EXPENSE_CATEGORIES[0], description: '', amount: 0, contra: 0, vendor: '', document: undefined, remarks: '' });
 /** What the Principal wrote when returning or rejecting. */
 const principalRemarks = (e: HostelExpense) => [...e.history].reverse().find(h => h.by === 'PRINCIPAL' && h.remarks)?.remarks ?? '';
 const decidedOn = (e: HostelExpense) => [...e.history].reverse().find(h => h.by === 'PRINCIPAL')?.at;
@@ -65,7 +66,7 @@ export default function Payments() {
   const openCorrect = (e: HostelExpense) => {
     setDetailId(null);
     setEditId(e.id);
-    setForm({ category: e.category, description: e.description, amount: e.amount, vendor: e.vendor, document: e.document, remarks: e.remarks });
+    setForm({ category: e.category, description: e.description, amount: e.amount, contra: e.amount, vendor: e.vendor, document: e.document, remarks: e.remarks });
     setFormOpen(true);
   };
 
@@ -239,6 +240,9 @@ export default function Payments() {
               <Field label="Amount"><MoneyInput value={form.amount} onChange={n => set('amount', n)} /></Field>
               <Field label="Vendor"><Input value={form.vendor} onChange={e => set('vendor', e.target.value)} placeholder="Shop or supplier name" /></Field>
             </div>
+            <DoubleEntry what="payment" amount={form.amount} contra={form.contra} onContra={n => set('contra', n)}
+              debit={{ account: form.category, note: `Money is spent under this head · ${accountName(s, ACC.HOSTEL_EXPENSE)}` }}
+              credit={{ account: accountName(s, ACC.HOSTEL_BANK), note: 'Money goes out of this account' }} />
             <div>
               <span className="mb-1.5 block text-[13px] font-semibold text-body">Supporting document</span>
               <FilePick value={form.document} onChange={name => set('document', name)} label="Attach the invoice or receipt for this payment" />
@@ -338,6 +342,9 @@ export default function Payments() {
                   ['Your remarks', detail.remarks || '—'],
                 ]} />
               </div>
+              {detail.status !== 'Rejected' && <EntryView amount={detail.amount} state={detail.status === 'Approved' ? 'In the ledger' : detail.status === 'Returned' ? 'Not in the ledger' : 'Reaches the ledger when the Principal approves'}
+                debit={{ account: detail.category, note: `Money is spent under this head · ${accountName(s, ACC.HOSTEL_EXPENSE)}` }}
+                credit={{ account: accountName(s, ACC.HOSTEL_BANK), note: 'Money goes out of this account' }} />}
             </div>
             <div className="lg:col-span-5">
               <div className="mb-3 font-display text-[15.5px] font-semibold">History</div>

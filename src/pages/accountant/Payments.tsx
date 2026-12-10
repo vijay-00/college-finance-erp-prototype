@@ -11,6 +11,7 @@ import { ACC, BANK_LABEL, FUND_LABEL, expenseAccount } from '../../lib/seed';
 import { accountName, fundSummary, headName, headRow, type HeadRow } from '../../lib/selectors';
 import { MONTHS, daysBetween, downloadCsv, fmtDate, fyMonthIndex, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
+import { DoubleEntry } from '../../components/DoubleEntry';
 import { Button, Card, Combo, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, MoneyInput, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
 
 // The tab ids are also the values of the ?tab= parameter that dashboards and notifications link to.
@@ -37,7 +38,7 @@ const REF_HINT: Record<string, string> = {
   UPI: 'UPI transaction ID from the confirmation.',
 };
 
-const blank = (today: string): BillInput => ({ date: today, headId: '', subhead: '', vendor: '', invoiceNo: '', description: '', amount: 0, tax: 0, document: undefined, remarks: '' });
+const blank = (today: string): BillInput => ({ date: today, headId: '', subhead: '', vendor: '', invoiceNo: '', description: '', amount: 0, contra: 0, tax: 0, document: undefined, remarks: '' });
 const editable = (b: Bill) => b.status === 'Draft' || b.status === 'Returned';
 /** GST slabs a payment can carry. The amount includes the tax, so tax = amount × rate ÷ (100 + rate). */
 const GST_RATES = [0, 5, 12, 18, 28];
@@ -317,7 +318,7 @@ export default function Payments() {
     setDetailId(null);
     setEditId(b.id);
     setGst(rateOf(b.amount, b.tax));
-    setForm({ date: b.date, headId: b.headId, subhead: b.subhead, vendor: b.vendor, invoiceNo: b.invoiceNo, description: b.description, amount: b.amount, tax: b.tax, document: b.document, remarks: b.remarks });
+    setForm({ date: b.date, headId: b.headId, subhead: b.subhead, vendor: b.vendor, invoiceNo: b.invoiceNo, description: b.description, amount: b.amount, contra: b.amount, tax: b.tax, document: b.document, remarks: b.remarks });
     setFormOpen(true);
   };
   const openPay = (id: string) => { setDetailId(null); setMode('NEFT'); setRef(''); setPayId(id); };
@@ -549,7 +550,7 @@ export default function Payments() {
           </>
         )}
       >
-        <div className="grid gap-4">
+        <div className="grid grid-cols-1 gap-4">
           {editing && <SetbackNote bill={editing} />}
           <div className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_292px]">
             <div className="grid grid-cols-1 content-start gap-4 sm:grid-cols-2">
@@ -601,6 +602,9 @@ export default function Payments() {
                 </div>
                 <span className="mt-1 block text-xs text-mute">{gst === 0 ? 'No tax on this payment.' : `Worked out for you: GST at ${gst}% inside the payment amount.`}</span>
               </Labelled>
+              <DoubleEntry what="payment" amount={form.amount} contra={form.contra} onContra={n => set('contra', n)}
+                debit={{ account: chosen ? accountName(s, expenseAccount(chosen.head.code)) : 'Choose a budget head above', note: 'Money is spent under this head', unset: !chosen }}
+                credit={{ account: accountName(s, ACC.COLLEGE_BANK), note: 'Money goes out of this account' }} />
               <Field label="Financial year">
                 <ReadOnly>FY {s.fy}</ReadOnly>
               </Field>
@@ -641,7 +645,7 @@ export default function Payments() {
         ) : undefined}
       >
         {detail && (
-          <div className="grid gap-5">
+          <div className="grid grid-cols-1 gap-5">
             <SetbackNote bill={detail} />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
               <div className={cx('rounded-tile p-5', detail.status === 'Paid' ? 'bg-leaf-tint' : detail.status === 'Approved' ? 'bg-sky-tint' : detail.status === 'Returned' || detail.status === 'Rejected' ? 'bg-ground' : detail.status === 'Draft' ? 'bg-brand-tint' : 'bg-amber-tint')}>
@@ -717,7 +721,7 @@ export default function Payments() {
         ) : undefined}
       >
         {paying && (
-          <div className="grid gap-4">
+          <div className="grid grid-cols-1 gap-4">
             <div className="rounded-tile bg-sky-tint p-5">
               <div className="flex items-start gap-3">
                 <div className="min-w-0">

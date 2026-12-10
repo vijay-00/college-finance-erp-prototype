@@ -11,6 +11,7 @@ import { BANK_OF, FUND_LABEL, GRANT_HEAD, HOSTEL_FEES_HEAD, RECEIPT_HEAD_SUGGEST
 import { accountName, receiptRows, receiptsByHead, studentPaid, type ReceiptRow } from '../../lib/selectors';
 import { MONTHS, downloadCsv, fmtDate, fyMonthIndex, inr, pct, quarterOf } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
+import { DoubleEntry, EntryView } from '../../components/DoubleEntry';
 import { Button, Card, CardTitle, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, MoneyInput, Pill, SectionTitle, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
 
 type TabId = 'all' | 'recorded' | 'drafts';
@@ -54,11 +55,11 @@ const rupeesInWords = (amount: number) => `Rupees ${numberWords(Math.abs(Math.ro
 
 /** Everything the three kinds of receipt form can hold. Only the fields of the chosen head's kind are used. */
 interface Form {
-  headId: string; amount: number; document?: string; date: string; mode: string; refNo: string; description: string;
+  headId: string; amount: number; contra: number; document?: string; date: string; mode: string; refNo: string; description: string;
   quarter: 1 | 2 | 3 | 4; department: string; remarks: string; studentId: string; from: string;
 }
 const blank = (today: string, fund: Fund, headId: string, studentId = ''): Form => ({
-  headId, amount: 0, document: undefined, date: today, mode: fund === 'COLLEGE' ? 'Bank transfer' : 'Cash', refNo: '', description: '',
+  headId, amount: 0, contra: 0, document: undefined, date: today, mode: fund === 'COLLEGE' ? 'Bank transfer' : 'Cash', refNo: '', description: '',
   quarter: quarterOf(today), department: 'Higher Education Department', remarks: '', studentId, from: '',
 });
 
@@ -162,6 +163,12 @@ export default function Receipts() {
   const formHead = heads.find(h => h.id === form.headId);
   const kind: Kind | undefined = formHead?.kind;
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm(f => ({ ...f, [k]: v }));
+  // Double entry: the amount typed in the form is the debit (bank) side; the credit side is typed again in this panel.
+  const entryPanel = formHead && (
+    <DoubleEntry what="receipt" amount={form.amount} contra={form.contra} onContra={n => set('contra', n)}
+      debit={{ account: accountName(s, BANK_OF[fund]), note: 'Money comes into this account' }}
+      credit={{ account: accountName(s, formHead.account), note: 'Money is received under this head' }} />
+  );
   const editing = !!edit;
   const formStudent = s.students.find(x => x.id === form.studentId);
   const studentOptions = useMemo(() => s.students.filter(x => x.active || x.id === form.studentId).sort((a, b) => a.name.localeCompare(b.name)), [s.students, form.studentId]);
@@ -187,12 +194,12 @@ export default function Receipts() {
       const x = s.sanctions.find(y => y.id === r.id);
       if (!x) return;
       setEdit({ source: 'sanction', id: x.id });
-      setForm({ ...blank(s.today, fund, GRANT_HEAD), quarter: x.quarter, refNo: x.refNo, date: x.date, department: x.department, amount: x.amount, document: x.document, remarks: x.remarks });
+      setForm({ ...blank(s.today, fund, GRANT_HEAD), quarter: x.quarter, refNo: x.refNo, date: x.date, department: x.department, amount: x.amount, contra: x.amount, document: x.document, remarks: x.remarks });
     } else if (r.source === 'receipt') {
       const x = s.receipts.find(y => y.id === r.id);
       if (!x) return;
       setEdit({ source: 'receipt', id: x.id });
-      setForm({ ...blank(s.today, fund, x.headId), from: x.from, amount: x.amount, date: x.date, mode: x.mode, refNo: x.refNo, description: x.description, document: x.document });
+      setForm({ ...blank(s.today, fund, x.headId), from: x.from, amount: x.amount, contra: x.amount, date: x.date, mode: x.mode, refNo: x.refNo, description: x.description, document: x.document });
     } else return;
     setDetailKey(null);
     setFormOpen(true);
@@ -223,7 +230,7 @@ export default function Receipts() {
     if (!form.department.trim()) { toast('Enter the government department that issued the order.', 'error'); return; }
     const editId = edit?.source === 'sanction' ? edit.id : undefined;
     const before = editId ? s.sanctions.find(x => x.id === editId)?.document : undefined;
-    const input: SanctionInput = { quarter: form.quarter, refNo: form.refNo.trim(), date: form.date, department: form.department.trim(), amount: form.amount, document: form.document, remarks: form.remarks.trim() };
+    const input: SanctionInput = { quarter: form.quarter, refNo: form.refNo.trim(), date: form.date, department: form.department.trim(), amount: form.amount, contra: form.contra, document: form.document, remarks: form.remarks.trim() };
     const res = s.saveSanction(input, editId);
     if (!res.ok) { report(res, ''); return; }
     const id = res.id ?? editId;
@@ -239,7 +246,7 @@ export default function Receipts() {
     if (form.date > s.today) { toast('The receipt date cannot be after today.', 'error'); return; }
     const editId = edit?.source === 'receipt' ? edit.id : undefined;
     const before = editId ? s.receipts.find(x => x.id === editId)?.document : undefined;
-    const input: ReceiptInput = { fund, headId: form.headId, date: form.date, from: form.from.trim(), amount: form.amount, mode: form.mode, refNo: form.refNo.trim(), description: form.description.trim(), document: form.document };
+    const input: ReceiptInput = { fund, headId: form.headId, date: form.date, from: form.from.trim(), amount: form.amount, contra: form.contra, mode: form.mode, refNo: form.refNo.trim(), description: form.description.trim(), document: form.document };
     const res = s.saveReceipt(input, editId);
     if (!res.ok) { report(res, ''); return; }
     const id = res.id ?? editId;
@@ -252,7 +259,7 @@ export default function Receipts() {
   };
   const saveFees = () => {
     if (!checkCommon()) return;
-    const res = s.recordCollection({ studentId: form.studentId, amount: form.amount, mode: form.mode, description: form.description.trim(), headId: form.headId, document: form.document });
+    const res = s.recordCollection({ studentId: form.studentId, amount: form.amount, contra: form.contra, mode: form.mode, description: form.description.trim(), headId: form.headId, document: form.document });
     if (!report(res, 'Receipt recorded and issued') || !res.ok || !res.id) return;
     const id = res.id;
     const receiptNo = useStore.getState().collections.find(c => c.id === id)?.receiptNo ?? 'Receipt';
@@ -642,6 +649,7 @@ export default function Receipts() {
               <Field label="Received into" hint="A government grant is always received in the college account." className="sm:col-span-2">
                 <ReadOnly>{FUND_LABEL[fund]}</ReadOnly>
               </Field>
+              {entryPanel}
               <DocumentField value={form.document} onChange={name => set('document', name)} label="Attach the signed sanction order" />
               <Field label="Remarks" className="sm:col-span-2">
                 <Textarea value={form.remarks} onChange={e => set('remarks', e.target.value)} placeholder="Anything the Superintendent should know about this release" />
@@ -670,6 +678,7 @@ export default function Receipts() {
               <Field label="Mode">
                 <Select value={form.mode} onChange={e => set('mode', e.target.value)}>{modeOptions(MODES).map(m => <option key={m}>{m}</option>)}</Select>
               </Field>
+              {entryPanel}
               <Field label="Date" hint="Money from a student is always dated today.">
                 <Input readOnly tabIndex={-1} value={fmtDate(s.today)} className="cursor-default !text-body focus:!bg-ground focus:!ring-0" />
               </Field>
@@ -689,6 +698,7 @@ export default function Receipts() {
               <Field label="Date">
                 <Input type="date" max={s.today} value={form.date} onChange={e => set('date', e.target.value)} />
               </Field>
+              {entryPanel}
               <Field label="Mode">
                 <Select value={form.mode} onChange={e => set('mode', e.target.value)}>{modeOptions(OTHER_MODES).map(m => <option key={m}>{m}</option>)}</Select>
               </Field>
@@ -766,7 +776,7 @@ export default function Receipts() {
         )}
       >
         {confirming && (
-          <div className="grid gap-4">
+          <div className="grid grid-cols-1 gap-4">
             <div className="rounded-tile bg-leaf-tint p-5">
               <div className="text-[13px] font-semibold text-body">Amount entering the {account}</div>
               <div className="num mt-1 font-display text-[32px] font-semibold leading-tight tracking-tight">{inr(confirming.amount)}</div>
@@ -812,7 +822,7 @@ export default function Receipts() {
         ) : undefined}
       >
         {detail && (
-          <div className="grid gap-5">
+          <div className="grid grid-cols-1 gap-5">
             <div className={cx('flex flex-wrap items-center gap-3 rounded-tile p-5', detail.status === 'Posted' ? 'bg-leaf-tint' : 'bg-amber-tint')}>
               <div>
                 <div className="text-[13px] font-semibold text-body">Amount received</div>
@@ -825,6 +835,9 @@ export default function Receipts() {
               </div>
             </div>
             <KeyValue items={detailItems} />
+            <EntryView amount={detail.amount} state={detail.status === 'Posted' ? 'In the ledger' : 'Reaches the ledger when you record it'}
+              debit={{ account: accountName(s, BANK_OF[fund]), note: 'Money comes into this account' }}
+              credit={{ account: heads.find(h => h.id === detail.headId) ? accountName(s, heads.find(h => h.id === detail.headId)!.account) : detail.headName, note: 'Money is received under this head' }} />
             {detail.description && (
               <div>
                 <div className="text-xs font-semibold text-mute">{detail.source === 'sanction' ? 'Remarks' : 'Description'}</div>
