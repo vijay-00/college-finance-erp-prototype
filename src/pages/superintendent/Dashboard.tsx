@@ -117,6 +117,9 @@ export default function Dashboard() {
         <Button icon={<PieChart />} onClick={() => nav('/superintendent/budgets')}>Prepare budget</Button>
       </PageHeader>
 
+      <FundsThisYear />
+
+      <SectionTitle title="Block Grant budget" note="What has been received from the government, and the budget prepared and approved against it." />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-6 xl:grid-cols-5">
         <Stat className="md:col-span-3 xl:col-span-1" tone="brand" solid icon={<Landmark />} label="Block Grant received" value={inr(m.sanctioned)} sub={`${m.sanctions} ${m.sanctions === 1 ? 'instalment' : 'instalments'} received this year`} onClick={() => showDetail(fundDetail(s, BLOCK_GRANT, 'in', R))} />
         <Stat className="md:col-span-3 xl:col-span-1" tone="brand" icon={<NotebookPen />} label="Budget prepared" value={inr(m.prepared)} sub={`${m.preparedCount} ${m.preparedCount === 1 ? 'budget' : 'budgets'}, drafts included`} onClick={() => showDetail(budgetsDetail(s, 'Budget prepared', 'Drafts included', 'brand', live, 'No budget has been prepared yet. Start once the first instalment of the Block Grant is received.', 'Every budget prepared this year is counted, whatever its status, except rejected ones.', R))} />
@@ -125,7 +128,6 @@ export default function Dashboard() {
         <Stat className="col-span-2 md:col-span-2 xl:col-span-1" tone={m.available < 0 ? 'rose' : 'leaf'} icon={<Wallet />} label="Available budget" value={inr(m.available)} sub={m.held > 0 ? 'Approved less paid, committed and held in notes' : 'Approved less paid and committed'} onClick={() => showDetail(availableBudgetDetail(s, R))} />
       </div>
 
-      <FundsThisYear />
 
       <SectionTitle title="Waiting at your desk" note={waitingTotal ? `${waitingTotal} ${waitingTotal === 1 ? 'item needs' : 'items need'} your attention` : 'Your desk is clear'} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">

@@ -153,7 +153,7 @@ export interface DocumentRec {
 export interface Notification { id: string; at: string; to: Role; title: string; body: string; link: string; read: boolean }
 export interface AuditEvent { id: string; at: string; by: Role; action: string; entity: string; entityId: string; detail: string }
 
-export type ScenarioId = 'loaded' | 'fresh' | 'hostel';
+export type ScenarioId = 'fresh';
 
 export interface Data {
   fy: string;

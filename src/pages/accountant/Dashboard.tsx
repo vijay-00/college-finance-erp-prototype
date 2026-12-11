@@ -3,16 +3,17 @@
 import { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, BadgeIndianRupee, CircleCheck, CornerUpLeft, FilePlus2, FileText, Layers, PieChart, School } from 'lucide-react';
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, BadgeIndianRupee, CircleCheck, CornerUpLeft, FilePlus2, FileText, PieChart } from 'lucide-react';
 import { useStore } from '../../lib/store';
 import { ROLE_PERSON, type Bill, type BillStatus } from '../../lib/types';
 import { BLOCK_GRANT, INSTALMENT } from '../../lib/seed';
 import { accountLabel, accountOf, accountRows, approvedBudgetTotal, bankAmount, fundSummary, headRows, monthlyFlow } from '../../lib/selectors';
-import { fmtDate, fmtDay, fyStart, inr, inrShort } from '../../lib/format';
+import { fmtDate, fmtDay, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
 import { Tap } from '../../components/Detail';
-import { accountsTotal, billDetail, billsDetail, fundDetail, headDetail, journalDetail, transferSub, type Detail, type DetailTone, type FundPart } from '../../lib/details';
-import { Button, Card, CardTitle, HEX, Progress, SectionTitle, TEXT, TINT, cx, useCountUp, type Tone } from '../../ui';
+import { SET_LABEL, accountsDetail, accountsTotal, billDetail, billsDetail, fundDetail, headDetail, journalDetail, type Detail, type DetailTone, type FundPart } from '../../lib/details';
+import { EquationRow } from '../../components/FundsWidget';
+import { Button, Card, CardTitle, HEX, Progress, SectionTitle, TEXT, TINT, cx, type Tone } from '../../ui';
 
 const TIP = {
   contentStyle: { borderRadius: 16, border: 'none', background: HEX.ink, color: '#fff', fontSize: 13 },
@@ -20,18 +21,6 @@ const TIP = {
   labelStyle: { color: '#C9C6E0' },
 };
 const AXIS = { tickLine: false, axisLine: false, tick: { fontSize: 12, fill: HEX.body } } as const;
-
-function Figure({ label, value, sub, className, detail }: { label: string; value: number; sub: string; className: string; detail: () => Detail }) {
-  const shown = useCountUp(value);
-  return (
-    <Tap detail={detail} className={cx('flex min-h-[124px] flex-col rounded-tile px-4 pb-3.5 pt-4', className)}>
-      <div className="pr-7 text-[13px] font-semibold leading-tight opacity-80">{label}</div>
-      <div className="num mt-auto whitespace-nowrap pt-3 font-display text-[22px] font-semibold tracking-tight">{inr(shown)}</div>
-      <div className="mt-0.5 text-xs opacity-80">{sub}</div>
-    </Tap>
-  );
-}
-const Op = ({ children }: { children: string }) => <div className="hidden place-self-center font-display text-2xl font-medium text-mute xl:block">{children}</div>;
 
 /** One block of the payment pipeline. The whole block opens its short detail, which links to that tab of the Payments page. */
 function Stage({ detail, label, where, count, amount, tone }: { detail: () => Detail; label: string; where: string; count: number; amount: number; tone: Tone }) {
@@ -54,12 +43,14 @@ const approvedOn = (b: Bill) => [...b.history].reverse().find(h => h.action === 
 export default function AccountantDashboard() {
   const s = useStore();
   const nav = useNavigate();
-  // The figures, charts and ledger entries on this page are the Block Grant account.
-  // Every college account, the Block Grant included, is on the Accounts page.
+  // The first row is every college account added up; the second is the Block Grant account.
+  // The charts and ledger entries further down are the Block Grant account.
   const grantName = accountLabel(s, BLOCK_GRANT);
   const f = useMemo(() => fundSummary(s, BLOCK_GRANT), [s]);
   const flow = useMemo(() => monthlyFlow(s, BLOCK_GRANT, s.today), [s]);
-  const college = useMemo(() => { const rows = accountRows(s, 'COLLEGE'); return { count: rows.length, ...accountsTotal(rows) }; }, [s]);
+  const collegeRows = useMemo(() => accountRows(s, 'COLLEGE'), [s]);
+  const college = useMemo(() => ({ count: collegeRows.length, ...accountsTotal(collegeRows) }), [collegeRows]);
+  const collegeIn = collegeRows.filter(r => r.moneyIn > 0).length;
   const heads = useMemo(() => headRows(s).filter(h => h.allocated > 0).sort((a, b) => b.usedPct - a.usedPct).slice(0, 6), [s]);
   const budget = useMemo(() => approvedBudgetTotal(s), [s]);
   const pipe = useMemo(() => {
@@ -77,7 +68,6 @@ export default function AccountantDashboard() {
   // which Block Grant instalments have come in
   const got = [...new Set(s.sanctions.filter(x => x.status === 'Posted').map(x => x.quarter))].sort();
   const sanctionSub = got.length === 0 ? 'No instalment received yet' : got.length === 1 ? `${INSTALMENT[got[0]]} received` : `${INSTALMENT[got[0]].split(' ')[0]} to ${INSTALMENT[got[got.length - 1]]} received`;
-  const spentPct = Math.round(f.spentPct);
   const fund = (part: FundPart) => () => fundDetail(s, BLOCK_GRANT, part, 'ACCOUNTANT');
   const stage = (label: string, where: string, tone: DetailTone, list: Bill[], to: string, open: string, empty: string, note: string) => () =>
     billsDetail('Payment pipeline', label, where, tone, list, empty, note, { label: open, to });
@@ -107,31 +97,20 @@ export default function AccountantDashboard() {
         <Button icon={<FilePlus2 />} onClick={() => nav('/accountant/payments?new=1')}>New payment</Button>
       </PageHeader>
 
-      {/* the Block Grant account as one sum */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-[168px_minmax(0,1fr)_18px_minmax(0,1fr)_18px_minmax(0,1fr)_18px_minmax(0,1.15fr)]">
-        <Tap detail={fund('account')} className="col-span-2 flex flex-col rounded-[26px] bg-brand p-4 text-white sm:col-span-4 xl:col-span-1 [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white">
-          <span className="grid h-[42px] w-[42px] place-items-center rounded-[14px] bg-white/20"><School className="h-[18px] w-[18px]" /></span>
-          <b className="mt-auto pt-4 font-display text-base font-semibold leading-tight">{grantName}</b>
-          <small className="mt-0.5 whitespace-nowrap text-[11.5px] opacity-90">{accountOf(s, BLOCK_GRANT)?.group ?? ''}</small>
-        </Tap>
-        <Figure label="Opening balance" value={f.opening} sub={`${grantName} · on ${fmtDate(fyStart(s.fy))}`} className="bg-sky-tint text-ink" detail={fund('opening')} />
-        <Op>+</Op>
-        <Figure label="Receipts" value={f.moneyIn} sub={sanctionSub} className="bg-leaf-tint text-ink" detail={fund('in')} />
-        <Op>−</Op>
-        <Figure label="Payments" value={f.spent} sub={`${spentPct}% of this year's funds`} className="bg-amber-tint text-ink" detail={fund('spent')} />
-        <Op>=</Op>
-        <Figure label="Balance" value={f.balance} sub={f.pending > 0 ? `${inr(f.available)} free after payments in progress` : transferSub(f) || `${100 - spentPct}% still available`} className="bg-brand text-white [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white" detail={fund('balance')} />
-      </div>
-
-      {/* every college account, the Block Grant included */}
-      <Link to="/accountant/accounts" className="group mt-3 flex flex-wrap items-center gap-x-6 gap-y-1.5 rounded-[26px] bg-white px-5 py-3.5 text-[13.5px] text-body transition hover:bg-brand-tint">
-        <span className="grid h-9 w-9 flex-none place-items-center rounded-xl bg-brand-tint text-brand transition group-hover:bg-white"><Layers className="h-[17px] w-[17px]" /></span>
-        <b className="mr-auto font-display text-[15px] font-semibold text-ink">All college accounts</b>
-        <span><b className="num mr-1.5 font-display text-[15px] font-semibold text-ink">{college.count}</b>{college.count === 1 ? 'account' : 'accounts'}</span>
-        <span>Opening balance<b className="num ml-1.5 font-display text-[15px] font-semibold text-ink">{inr(college.opening)}</b></span>
-        <span>Total balance<b className="num ml-1.5 font-display text-[15px] font-semibold text-ink">{inr(college.balance)}</b></span>
-        <span className="inline-flex items-center gap-1.5 font-semibold text-brand">Open accounts<ArrowRight className="h-3.5 w-3.5" /></span>
-      </Link>
+      {/* all the college accounts first, then the Block Grant account: each row reads as one sum */}
+      <SectionTitle title="Funds this financial year" note="All college accounts first, then the Block Grant account. Click any tile for a short detail.">
+        <Link to="/accountant/accounts" className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-4 py-2 text-[13px] font-semibold text-brand transition hover:bg-brand-tint">Open accounts<ArrowRight className="h-3.5 w-3.5" /></Link>
+      </SectionTitle>
+      <EquationRow fy={s.fy} b={{
+        kind: 'all', name: SET_LABEL.COLLEGE, sub: `${college.count} ${college.count === 1 ? 'account' : 'accounts'}`, f: college,
+        inSub: collegeIn === 0 ? 'Nothing received yet' : `Into ${collegeIn} of ${college.count} accounts`,
+        of: part => () => accountsDetail(s, 'COLLEGE', part, 'ACCOUNTANT'),
+      }} />
+      <EquationRow fy={s.fy} b={{
+        kind: 'grant', name: grantName, sub: accountOf(s, BLOCK_GRANT)?.group ?? '', f, inSub: sanctionSub,
+        balanceSub: f.pending > 0 ? `${inr(f.available)} free after payments in progress` : undefined,
+        of: part => fund(part),
+      }} />
 
       {/* payment pipeline */}
       <Card className="mt-4">

@@ -923,8 +923,9 @@ export const useStore = create<State>()(persist(immer((set) => {
   };
 }), {
   // Bump the key whenever the meaning of saved data changes, so a browser never replays stale demo state.
-  name: 'tpgit.erp.v9',
-  version: 9,
+  // v10: the demo starts with opening balances only, so any saved mid-year or example data is dropped.
+  name: 'tpgit.erp.v10',
+  version: 10,
   // actions are not serialisable; everything else is the saved demo state
   partialize: s => Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v !== 'function')) as unknown as State,
 }));

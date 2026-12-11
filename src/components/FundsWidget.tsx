@@ -1,11 +1,12 @@
-// "Funds this financial year": three blocks, each read as one sum (opening + receipts − payments = balance; money moved
+// "Funds this financial year": all accounts together first (the most important row), then the Block Grant account,
+// then the other college accounts and the hostel accounts. Each block is read as one sum (opening + receipts − payments = balance; money moved
 // between the college's own accounts is not a receipt or a payment and is named under Balance when a block has any):
 // the Block Grant account, the other college accounts together, and the hostel accounts together.
 // Then all of them together, and the same figures as bars. Shown on the Principal's and the Superintendent's dashboards.
 // Also here: the compact "Hostel accounts" card used on the hostel pages.
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, BedDouble, Layers, School } from 'lucide-react';
+import { ArrowRight, BedDouble, Landmark, Layers, School } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { ROLE_PATH, type Role } from '../lib/types';
 import { SET_LABEL, accountSet, accountsDetail, accountsTotal, bothDetail, fundDetail, transferSub, type Detail, type FundPart } from '../lib/details';
@@ -15,14 +16,15 @@ import { accountLabel, accountOf, accountRows, fundSummary, fundsOf, type Accoun
 import { fmtDate, fyStart, inr, inrShort } from '../lib/format';
 import { Card, CardTitle, HEX, SectionTitle, cx, useCountUp } from '../ui';
 
-type BlockKind = 'grant' | 'other' | 'hostel';
+type BlockKind = 'all' | 'grant' | 'other' | 'hostel';
 const BLOCK_STYLE: Record<BlockKind, { solid: string; tint: string; hex: string; icon: typeof School }> = {
+  all: { solid: 'bg-ink', tint: 'bg-brand-tint', hex: HEX.ink, icon: Landmark },
   grant: { solid: 'bg-brand', tint: 'bg-brand-tint', hex: HEX.brand, icon: School },
   other: { solid: 'bg-sky', tint: 'bg-sky-tint', hex: HEX.sky, icon: Layers },
   hostel: { solid: 'bg-leaf', tint: 'bg-leaf-tint', hex: HEX.leaf, icon: BedDouble },
 };
 /** One block of the widget: a single account, or several accounts added up. */
-interface Block { kind: BlockKind; name: string; sub: string; inSub: string; f: FundSummary; of: (part: FundPart) => () => Detail }
+export interface Block { kind: BlockKind; name: string; sub: string; inSub: string; f: FundSummary; of: (part: FundPart) => () => Detail; balanceSub?: string }
 
 const accounts = (n: number) => `${n} ${n === 1 ? 'account' : 'accounts'}`;
 
@@ -39,7 +41,7 @@ function Figure({ label, value, sub, className, detail }: { label: string; value
 const Op = ({ children }: { children: string }) => <div className="hidden place-self-center font-display text-2xl font-medium text-mute xl:block">{children}</div>;
 
 /** One block as one sum: opening + receipts − payments = balance. */
-function EquationRow({ b, fy }: { b: Block; fy: string }) {
+export function EquationRow({ b, fy }: { b: Block; fy: string }) {
   const st = BLOCK_STYLE[b.kind];
   const Icon = st.icon;
   const f = b.f;
@@ -57,7 +59,7 @@ function EquationRow({ b, fy }: { b: Block; fy: string }) {
       <Op>−</Op>
       <Figure label="Payments" value={f.spent} sub={`${spent}% of this year's funds`} className="bg-amber-tint text-ink" detail={b.of('spent')} />
       <Op>=</Op>
-      <Figure label="Balance" value={f.balance} sub={transferSub(f) || `${100 - spent}% still available`} className={cx(st.solid, 'text-white [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white')} detail={b.of('balance')} />
+      <Figure label="Balance" value={f.balance} sub={b.balanceSub || transferSub(f) || `${100 - spent}% still available`} className={cx(st.solid, 'text-white [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white')} detail={b.of('balance')} />
     </div>
   );
 }
@@ -150,27 +152,21 @@ export function FundsThisYear() {
     const got = [...new Set(s.sanctions.filter(x => x.status === 'Posted').map(x => x.quarter))].sort();
     const grantIn = got.length === 0 ? 'No instalment received yet' : got.length === 1 ? `${INSTALMENT[got[0]]} received` : `${INSTALMENT[got[0]].split(' ')[0]} to ${INSTALMENT[got[got.length - 1]]} received`;
     const into = (rows: AccountRow[]) => { const n = rows.filter(r => r.moneyIn > 0).length; return n === 0 ? 'Nothing received yet' : `Into ${n} of ${accounts(rows.length)}`; };
+    const everyone = accountSet(s, 'ALL');
     return [
+      { kind: 'all', name: SET_LABEL.ALL, sub: accounts(everyone.length), inSub: into(everyone), f: accountsTotal(everyone), of: part => () => (part === 'account' || part === 'balance' ? bothDetail(s, role) : accountsDetail(s, 'ALL', part, role)) },
       { kind: 'grant', name: accountLabel(s, BLOCK_GRANT), sub: accountOf(s, BLOCK_GRANT)?.group ?? '', inSub: grantIn, f: fundSummary(s, BLOCK_GRANT), of: part => () => fundDetail(s, BLOCK_GRANT, part, role) },
       { kind: 'other', name: SET_LABEL.OTHER_COLLEGE, sub: accounts(others.length), inSub: into(others), f: accountsTotal(others), of: part => () => accountsDetail(s, 'OTHER_COLLEGE', part, role) },
       { kind: 'hostel', name: SET_LABEL.HOSTEL, sub: accounts(hostel.length), inSub: into(hostel), f: accountsTotal(hostel), of: part => () => accountsDetail(s, 'HOSTEL', part, role) },
     ];
   }, [s, role]);
-  const [grant, other, hostel] = blocks;
-  const all = accountsTotal(blocks.map(b => b.f));
-  const totals: [string, number][] = [['Opening', all.opening], ['Receipts', all.moneyIn], ['Payments', all.spent], ['Balance', all.balance]];
+  const [, grant, other, hostel] = blocks;
   return (
     <section>
-      <SectionTitle title="Funds this financial year" note="Each row reads as one sum. Click any tile for a short detail.">
+      <SectionTitle title="Funds this financial year" note="All accounts first, then the Block Grant account. Each row reads as one sum; click any tile for a short detail.">
         <Link to={`${ROLE_PATH[role]}/accounts`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-4 py-2 text-[13px] font-semibold text-brand transition hover:bg-brand-tint">All accounts<ArrowRight className="h-3.5 w-3.5" /></Link>
       </SectionTitle>
       {blocks.map(b => <EquationRow key={b.kind} b={b} fy={s.fy} />)}
-      <Tap detail={() => bothDetail(s, role)} chip="none" className="mt-0.5 flex w-full flex-wrap items-center gap-x-7 gap-y-1 rounded-[26px] bg-white px-6 py-3.5 text-[13.5px] text-body">
-        <b className="mr-auto font-display text-[15px] font-semibold text-ink">All accounts together</b>
-        {totals.map(([k, v]) => (
-          <span key={k}>{k}<b className="num ml-1.5 font-display text-[15px] font-semibold text-ink">{inr(v)}</b></span>
-        ))}
-      </Tap>
       {/* the Block Grant account on the left; the other college accounts and the hostel accounts share the right column */}
       <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-2">
         <BarsTile b={grant} />

@@ -65,10 +65,14 @@ export function accountsFlow(s: S, ids: Fund[]): ReturnType<typeof monthlyFlow> 
     inMonth: sum(flows.map(f => f[i].inMonth)), outMonth: sum(flows.map(f => f[i].outMonth)),
   }));
 }
-/** The two groups of accounts shown as one block: the college accounts other than the Block Grant, and the hostel's accounts. */
-export type AccountSet = 'OTHER_COLLEGE' | 'HOSTEL';
-export const SET_LABEL: Record<AccountSet, string> = { OTHER_COLLEGE: 'Other college accounts', HOSTEL: 'Hostel accounts' };
-export const accountSet = (s: Data, set: AccountSet): AccountRow[] => (set === 'HOSTEL' ? accountRows(s, 'HOSTEL') : accountRows(s, 'COLLEGE').filter(r => r.account.id !== BLOCK_GRANT));
+/**
+ * Groups of accounts shown as one block: every account (college and hostel), every college account,
+ * the college accounts other than the Block Grant, and the hostel's accounts.
+ */
+export type AccountSet = 'ALL' | 'COLLEGE' | 'OTHER_COLLEGE' | 'HOSTEL';
+export const SET_LABEL: Record<AccountSet, string> = { ALL: 'All accounts', COLLEGE: 'All college accounts', OTHER_COLLEGE: 'Other college accounts', HOSTEL: 'Hostel accounts' };
+export const accountSet = (s: Data, set: AccountSet): AccountRow[] =>
+  set === 'ALL' ? accountRows(s) : set === 'COLLEGE' ? accountRows(s, 'COLLEGE') : set === 'HOSTEL' ? accountRows(s, 'HOSTEL') : accountRows(s, 'COLLEGE').filter(r => r.account.id !== BLOCK_GRANT);
 
 // ───────── one account ─────────
 export type FundPart = 'account' | 'opening' | 'in' | 'spent' | 'balance';
@@ -244,7 +248,7 @@ export function accountsDetail(s: S, set: AccountSet, part: FundPart, role: Role
     };
   }
   return {
-    kicker, tone: set === 'HOSTEL' ? 'leafSolid' : 'skySolid', label: part === 'balance' ? 'Balance' : 'Balance today', value: inr(f.balance), sub: `${count} · as on ${fmtDate(s.today)}`, title, rows: by(r => r.balance), action,
+    kicker, tone: set === 'HOSTEL' ? 'leafSolid' : set === 'OTHER_COLLEGE' ? 'skySolid' : 'brandSolid', label: part === 'balance' ? 'Balance' : 'Balance today', value: inr(f.balance), sub: `${count} · as on ${fmtDate(s.today)}`, title, rows: by(r => r.balance), action,
     empty: 'These accounts hold no money right now.',
     note: f.pending > 0 ? `${inr(f.pending)} of this is set aside for payments in progress, so ${inr(f.available)} is free to use.` : 'For each account: Opening balance + Receipts − Payments ± Transfers = Balance.',
   };

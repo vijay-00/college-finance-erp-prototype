@@ -4,6 +4,9 @@ globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: 
 const { useStore } = await import('./store.ts');
 const sel = await import('./selectors.ts');
 const { inr } = await import('./format.ts');
+// The demo itself holds opening balances only; the mid-year college and the hostel example are test fixtures.
+const fx = await import('./fixtures.ts');
+const fixture = id => useStore.setState({ ...fx.buildFixture(id), today: fx.FIXTURE_TODAY[id] });
 
 let failed = 0;
 const eq = (label, got, want) => { const ok = got === want; if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `  got ${got}, want ${want}`}`); };
@@ -17,19 +20,24 @@ S().login('PRINCIPAL');
 {
   const c = sel.fundSummary(S(), 'COLLEGE'), h = sel.fundSummary(S(), 'HOSTEL');
   eq('fresh: college opening', c.opening, 5580000);
-  eq('fresh: college sanctioned', c.moneyIn, 12000000);
+  eq('demo: no receipt yet, not even the Block Grant', c.moneyIn, 0);
   eq('fresh: college spent', c.spent, 0);
-  eq('fresh: college balance', c.balance, 17580000);
+  eq('demo: college balance is the opening balance', c.balance, 5580000);
   eq('fresh: hostel opening', h.opening, 660000);
   eq('fresh: hostel collection', h.moneyIn, 0);
   eq('fresh: hostel spent', h.spent, 0);
+  const d = S();
+  eq('demo: only opening entries in the ledger', d.journals.every(j => j.kind === 'Opening'), true);
+  eq('demo: an opening entry for every account with a balance', d.journals.length, d.accounts.filter(a => sel.fundSummary(d, a.id).opening > 0).length);
+  eq('demo: no receipts, sanctions, transfers, bank lines, notifications or audit entries', d.receipts.length + d.sanctions.length + d.transfers.length + d.bankLines.length + d.notifications.length + d.audit.length + d.reappropriations.length, 0);
+  eq('demo: all accounts opening balance', sel.accountRows(d).reduce((a, r) => a + r.opening, 0), 45031000);
   eq('fresh: no bills, budgets, collections or expenses', S().bills.length + S().budgets.length + S().collections.length + S().expenses.length + S().purchases.length + S().tenders.length, 0);
   eq('fresh: nothing waiting for the Principal', sel.principalQueue(S(), S().today).length, 0);
   allChecks('fresh start');
 }
 
 // ── loaded scenario matches the approved design figures ──
-S().loadScenario('loaded');
+fixture('loaded');
 let col = sel.fundSummary(S(), 'COLLEGE'), hos = sel.fundSummary(S(), 'HOSTEL');
 eq('college opening', col.opening, 5580000);
 eq('college received (3 instalments and June interest)', col.moneyIn, 36080833);
@@ -97,7 +105,7 @@ eq('posted sanction in ledger', sel.fundSummary(S(), 'COLLEGE').moneyIn, 4808083
 allChecks('after sanction and budget');
 
 // ── hostel example: ₹800 in, ₹300 submitted, ₹500 free ──
-S().loadScenario('hostel');
+fixture('hostel');
 as('WARDEN');
 hos = sel.fundSummary(S(), 'HOSTEL');
 eq('hostel example: collection', hos.moneyIn, 800);
@@ -150,10 +158,10 @@ allChecks('fresh');
   eq('balance rises by the receipt', sel.fundSummary(S(), 'COLLEGE').balance, before.balance + 75000);
   const byHead = sel.receiptsByHead(S(), 'COLLEGE');
   eq('receipts by head: donations', byHead.find(x => x.headId === h1.id).amount, 75000);
-  eq('receipts by head: government grant', byHead.find(x => x.headId === 'RH-GRANT').amount, 12000000);
+  eq('receipts by head: government grant (none recorded in the demo)', byHead.find(x => x.headId === 'RH-GRANT').amount, 0);
   const rp = sel.receiptsPaymentsAccount(S(), 'COLLEGE');
   eq('receipts and payments account: opening', rp.opening, 5580000);
-  eq('receipts and payments account: receipts', rp.totalReceipts, 12075000);
+  eq('receipts and payments account: receipts', rp.totalReceipts, 75000);
   eq('receipts and payments account: closing equals bank balance', rp.closing, sel.fundSummary(S(), 'COLLEGE').balance);
   eq('receipts and payments account: both sides agree', rp.opening + rp.totalReceipts, rp.totalPayments + rp.closing);
   yes('principal is told about the receipt', S().notifications.some(n => n.to === 'PRINCIPAL' && n.title === 'New receipt recorded'));
@@ -182,7 +190,7 @@ allChecks('fresh');
 
 // ── double entry: every receipt and payment is entered on both sides, and the two sides must agree ──
 {
-  S().loadScenario('loaded');
+  fixture('loaded');
   as('ACCOUNTANT');
   const count = () => S().journals.length + S().receipts.length + S().sanctions.length + S().bills.length + S().collections.length + S().expenses.length;
   const start = count();
@@ -239,7 +247,7 @@ allChecks('fresh');
   const r = S().saveReceipt({ fund: 'A-SPF', headId: fees.id, date: S().today, from: 'Students', amount: 90000, contra: 90000, mode: 'Bank transfer', refNo: 'U1', description: 'Special fees' });
   yes('receipt into the Special Fees account', r.ok && S().postReceipt(r.id).ok);
   eq('Special Fees balance rises', sel.fundSummary(S(), 'A-SPF').balance, spf.balance + 90000);
-  eq('Block Grant balance is untouched', sel.fundSummary(S(), 'COLLEGE').balance, 17580000);
+  eq('Block Grant balance is untouched', sel.fundSummary(S(), 'COLLEGE').balance, 5580000);
   yes('the government grant head cannot be used on another account', !sel.receiptHeadsFor(S(), 'A-SPF').some(h => h.kind === 'grant'));
   yes('warden cannot record into a college account', (as('WARDEN'), !S().saveReceipt({ fund: 'A-SPF', headId: fees.id, date: S().today, from: 'x', amount: 1, contra: 1, mode: 'Cash', refNo: '', description: '' }).ok));
 
@@ -298,7 +306,7 @@ allChecks('fresh');
   eq('the first hostel account is untouched', sel.fundSummary(S(), 'HOSTEL').balance, 660000);
   allChecks('all accounts');
 
-  S().loadScenario('loaded');
+  fixture('loaded');
   eq('loaded: Block Grant balance', sel.fundSummary(S(), 'COLLEGE').balance, 14080833);
   yes('loaded: other accounts have receipts, payments and transfers', sel.fundSummary(S(), 'A-CTC').moneyIn > 0 && sel.fundSummary(S(), 'A-CTC').spent > 0 && S().transfers.length === 4);
   yes('loaded: every Block Grant payment sits on a real head', S().bills.filter(b => b.fund === 'COLLEGE').every(b => S().heads.some(x => x.id === b.headId)));
@@ -324,7 +332,7 @@ allChecks('fresh');
 
 // ── re-appropriation: budget moved between heads by the Principal's note order ──
 {
-  S().loadScenario('loaded');
+  fixture('loaded');
   const ordered = S().reappropriations.filter(m => m.status === 'Approved');
   eq('loaded: two note orders already made', ordered.length, 2);
   eq('wages lost what was moved out', sel.headRow(S(), 'H02').allocated, 500000 - 300000);
