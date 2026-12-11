@@ -18,8 +18,11 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const totalOf = (xs: AccountRow[]) => ({
   opening: sum(xs.map(x => x.opening)), moneyIn: sum(xs.map(x => x.moneyIn)), spent: sum(xs.map(x => x.spent)),
+  moved: sum(xs.map(x => x.transfersIn - x.transfersOut)), movedIn: sum(xs.map(x => x.transfersIn)),
   balance: sum(xs.map(x => x.balance)), pending: sum(xs.map(x => x.pending)),
 });
+/** Net money moved in (+) or out (−) from the college's other accounts: shown with its sign, a dash when none. */
+const Moved = ({ n }: { n: number }) => (n === 0 ? <Dash /> : <span className={n > 0 ? 'text-leaf' : 'text-amber-deep'}>{n > 0 ? '+ ' : '− '}{inr(Math.abs(n))}</span>);
 
 type Show = 'COLLEGE' | 'HOSTEL' | 'ALL';
 interface AddForm { name: string; group: string; note: string; opening: number }
@@ -176,9 +179,9 @@ export default function Accounts() {
       )}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat tone="sky" label="Opening balance" value={inr(total.opening)} sub={`Across ${plural(rows.length, 'account', 'accounts')} · year began ${fmtDate(fyStart(s.fy))}`} icon={<Vault />} />
-        <Stat tone="leaf" label="Receipts" value={inr(total.moneyIn)} sub="Came into these accounts this year" icon={<ArrowDownLeft />} />
-        <Stat tone="amber" label="Payments" value={inr(total.spent)} sub="Went out of these accounts this year" icon={<ArrowUpRight />} />
+        <Stat tone="sky" label={rows.length === 1 ? 'Opening balance' : `Opening balance · all ${rows.length} accounts`} value={inr(total.opening)} sub={`Added up across ${plural(rows.length, 'account', 'accounts')} · year began ${fmtDate(fyStart(s.fy))}`} icon={<Vault />} />
+        <Stat tone="leaf" label="Receipts" value={inr(total.moneyIn)} sub={total.movedIn > 0 ? `Not counting ${inr(total.movedIn)} moved between accounts` : 'Came into these accounts this year'} icon={<ArrowDownLeft />} />
+        <Stat tone="amber" label="Payments" value={inr(total.spent)} sub={total.movedIn > 0 ? `Not counting ${inr(total.movedIn)} moved between accounts` : 'Went out of these accounts this year'} icon={<ArrowUpRight />} />
         <Stat solid tone={hostelOnly ? 'leaf' : 'brand'} label="Balance" value={inr(total.balance)}
           sub={total.pending > 0 ? `${inr(total.pending)} of it is waiting to be paid` : `In ${plural(rows.length, 'account', 'accounts')} today`} icon={<Wallet />} />
       </div>
@@ -193,6 +196,8 @@ export default function Accounts() {
         )}
         {sections.map(sec => {
           const t = totalOf(sec.rows);
+          const moves = sec.rows.some(r => r.transfersIn > 0 || r.transfersOut > 0);
+          const W = moves ? 'w-[11.5%]' : 'w-[13%]';
           return (
             <Card key={sec.key}>
               <CardTitle title={sec.group} note={`${plural(sec.rows.length, 'account', 'accounts')} · select one to see more`}>
@@ -203,11 +208,12 @@ export default function Accounts() {
                   <thead>
                     <tr>
                       <th className={cx(TH, 'text-left')}>Account</th>
-                      <th className={cx(TH, 'w-[13%] text-right')}>Opening balance</th>
-                      <th className={cx(TH, 'w-[13%] text-right')}>Receipts</th>
-                      <th className={cx(TH, 'w-[13%] text-right')}>Payments</th>
-                      <th className={cx(TH, 'w-[13%] text-right')}>Balance</th>
-                      <th className={cx(TH, 'w-[13%] text-right')}>Waiting to be paid</th>
+                      <th className={cx(TH, W, 'text-right')}>Opening balance</th>
+                      <th className={cx(TH, W, 'text-right')}>Receipts</th>
+                      <th className={cx(TH, W, 'text-right')}>Payments</th>
+                      {moves && <th className={cx(TH, W, 'text-right')} title="Money moved in (+) or out (−) from the college's other accounts. Not a receipt or a payment.">Transfers</th>}
+                      <th className={cx(TH, W, 'text-right')}>Balance</th>
+                      <th className={cx(TH, W, 'text-right')}>Waiting to be paid</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -221,6 +227,7 @@ export default function Accounts() {
                         <td className={cx(TD, FIGURE)}>{inr(r.opening)}</td>
                         <td className={cx(TD, FIGURE)}>{inr(r.moneyIn)}</td>
                         <td className={cx(TD, FIGURE)}>{inr(r.spent)}</td>
+                        {moves && <td className={cx(TD, FIGURE)}><Moved n={r.transfersIn - r.transfersOut} /></td>}
                         <td className={cx(TD, FIGURE, 'font-semibold')}>{inr(r.balance)}</td>
                         <td className={cx(TD, FIGURE)}>{r.pending > 0 ? <span className="font-semibold text-amber-deep">{inr(r.pending)}</span> : <Dash />}</td>
                       </tr>
@@ -232,6 +239,7 @@ export default function Accounts() {
                       <td className={cx(FIGURE, 'bg-ground px-3 py-3 font-display font-semibold')}>{inr(t.opening)}</td>
                       <td className={cx(FIGURE, 'bg-ground px-3 py-3 font-display font-semibold')}>{inr(t.moneyIn)}</td>
                       <td className={cx(FIGURE, 'bg-ground px-3 py-3 font-display font-semibold')}>{inr(t.spent)}</td>
+                      {moves && <td className={cx(FIGURE, 'bg-ground px-3 py-3 font-display font-semibold')}><Moved n={t.moved} /></td>}
                       <td className={cx(FIGURE, 'bg-ground px-3 py-3 font-display font-semibold')}>{inr(t.balance)}</td>
                       <td className={cx(FIGURE, 'rounded-r-xl bg-ground px-3 py-3 font-display font-semibold')}>{t.pending > 0 ? inr(t.pending) : <Dash />}</td>
                     </tr>
@@ -283,6 +291,13 @@ export default function Accounts() {
               <Figure label="Payments" value={open.spent} tint="bg-amber-tint" />
               <Figure label="Balance" value={open.balance} tint="bg-brand-tint" strong />
             </div>
+            {(open.transfersIn > 0 || open.transfersOut > 0) && (
+              <div className="rounded-2xl bg-ground px-4 py-3 text-[13.5px] text-body">
+                {open.transfersIn > 0 && <><b className="num font-semibold text-ink">{inr(open.transfersIn)}</b> was moved in from other accounts{open.transfersOut > 0 ? ' and ' : '. '}</>}
+                {open.transfersOut > 0 && <><b className="num font-semibold text-ink">{inr(open.transfersOut)}</b> was moved out to other accounts. </>}
+                Moving money between the college's own accounts is not a receipt or a payment, so it is shown apart. It is in the balance.
+              </div>
+            )}
             {open.pending > 0 && (
               <div className="rounded-2xl bg-ground px-4 py-3 text-[13.5px] text-body">
                 <b className="num font-semibold text-ink">{inr(open.pending)}</b> is waiting to be paid from this account, so <b className="num font-semibold text-ink">{inr(open.available)}</b> is free to use.

@@ -1,4 +1,5 @@
-// "Funds this financial year": three blocks, each read as one sum (opening + receipts − payments = balance):
+// "Funds this financial year": three blocks, each read as one sum (opening + receipts − payments = balance; money moved
+// between the college's own accounts is not a receipt or a payment and is named under Balance when a block has any):
 // the Block Grant account, the other college accounts together, and the hostel accounts together.
 // Then all of them together, and the same figures as bars. Shown on the Principal's and the Superintendent's dashboards.
 // Also here: the compact "Hostel accounts" card used on the hostel pages.
@@ -7,10 +8,10 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, BedDouble, Layers, School } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { ROLE_PATH, type Role } from '../lib/types';
-import { SET_LABEL, accountSet, accountsDetail, accountsTotal, bothDetail, fundDetail, type Detail, type FundPart } from '../lib/details';
+import { SET_LABEL, accountSet, accountsDetail, accountsTotal, bothDetail, fundDetail, transferSub, type Detail, type FundPart } from '../lib/details';
 import { Tap } from './Detail';
 import { BLOCK_GRANT, INSTALMENT } from '../lib/seed';
-import { accountLabel, accountOf, accountRows, fundSummary, type AccountRow, type FundSummary } from '../lib/selectors';
+import { accountLabel, accountOf, accountRows, fundSummary, fundsOf, type AccountRow, type FundSummary } from '../lib/selectors';
 import { fmtDate, fyStart, inr, inrShort } from '../lib/format';
 import { Card, CardTitle, HEX, SectionTitle, cx, useCountUp } from '../ui';
 
@@ -50,13 +51,13 @@ function EquationRow({ b, fy }: { b: Block; fy: string }) {
         <b className="mt-auto pt-4 font-display text-base font-semibold leading-tight">{b.name}</b>
         <small className="mt-0.5 whitespace-nowrap text-[11.5px] opacity-90">{b.sub}</small>
       </Tap>
-      <Figure label="Opening balance" value={f.opening} sub={`On ${fmtDate(fyStart(fy))}`} className="bg-sky-tint text-ink" detail={b.of('opening')} />
+      <Figure label="Opening balance" value={f.opening} sub={`${b.kind === 'grant' ? b.name : b.sub} · on ${fmtDate(fyStart(fy))}`} className="bg-sky-tint text-ink" detail={b.of('opening')} />
       <Op>+</Op>
       <Figure label="Receipts" value={f.moneyIn} sub={b.inSub} className="bg-leaf-tint text-ink" detail={b.of('in')} />
       <Op>−</Op>
       <Figure label="Payments" value={f.spent} sub={`${spent}% of this year's funds`} className="bg-amber-tint text-ink" detail={b.of('spent')} />
       <Op>=</Op>
-      <Figure label="Balance" value={f.balance} sub={`${100 - spent}% still available`} className={cx(st.solid, 'text-white [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white')} detail={b.of('balance')} />
+      <Figure label="Balance" value={f.balance} sub={transferSub(f) || `${100 - spent}% still available`} className={cx(st.solid, 'text-white [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white')} detail={b.of('balance')} />
     </div>
   );
 }
@@ -78,7 +79,7 @@ function TileHead({ b, big }: { b: Block; big?: boolean }) {
 function BarsTile({ b }: { b: Block }) {
   const st = BLOCK_STYLE[b.kind];
   const f = b.f;
-  const total = f.opening + f.moneyIn || 1;
+  const total = fundsOf(f) || 1;
   const h = (n: number) => Math.max(0, Math.min(100, (n / total) * 100));
   const cols = [
     { name: 'Opening balance', label: inr(f.opening), short: inrShort(f.opening), base: 0, height: h(f.opening), color: '#fff', opacity: 1 },
@@ -112,7 +113,7 @@ function BarsTile({ b }: { b: Block }) {
 function SlimTile({ b }: { b: Block }) {
   const st = BLOCK_STYLE[b.kind];
   const f = b.f;
-  const total = f.opening + f.moneyIn || 1;
+  const total = fundsOf(f) || 1;
   const w = (n: number) => Math.max(0, Math.min(100, (n / total) * 100));
   const figures = [
     { name: 'Opening balance', label: inr(f.opening), short: inrShort(f.opening) },

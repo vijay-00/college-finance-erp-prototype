@@ -10,7 +10,7 @@ import { ArrowLeftRight, BedDouble, Check, Download, FileClock, HandCoins, Info,
 import { useStore, type ReceiptInput, type SanctionInput } from '../../lib/store';
 import { ROLE_LABEL, ROLE_PERSON, type Desk, type Fund, type HistoryEvent, type ReceiptHead } from '../../lib/types';
 import { BLOCK_GRANT, GRANT_HEAD, HOSTEL_FEES_HEAD, INSTALMENT, MAIN_HOSTEL, RECEIPT_HEAD_SUGGESTIONS } from '../../lib/seed';
-import { TRANSFER_HEAD, accountLabel, accountName, bankOf, deskOf, receiptHeadsFor, receiptRows, receiptsByHead, studentPaid, type ReceiptRow } from '../../lib/selectors';
+import { TRANSFER_HEAD, accountLabel, accountName, bankOf, deskOf, receiptHeadsFor, receiptHeadsToRecord, receiptRows, receiptsByHead, studentPaid, type ReceiptRow } from '../../lib/selectors';
 import { MONTHS, downloadCsv, fmtDate, fyMonthIndex, inr, pct } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
 import { AccountPicker, desksOf, keptDesk, useAccountParam } from '../../components/AccountPicker';
@@ -60,11 +60,13 @@ const rupeesInWords = (amount: number) => `Rupees ${numberWords(Math.abs(Math.ro
 
 /** Everything the three kinds of receipt form can hold. Only the fields of the chosen head's kind are used. */
 interface Form {
+  /** The account the money is received into. Starts on the account the page shows; can be changed in the form. */
+  fund: Fund;
   headId: string; amount: number; document?: string; date: string; mode: string; refNo: string; description: string;
   quarter: 1 | 2 | 3 | 4; department: string; remarks: string; studentId: string; from: string;
 }
-const blank = (today: string, desk: Desk, headId: string, studentId = '', instalment: 1 | 2 | 3 | 4 = 1): Form => ({
-  headId, amount: 0, document: undefined, date: today, mode: desk === 'COLLEGE' ? 'Bank transfer' : 'Cash', refNo: '', description: '',
+const blank = (today: string, desk: Desk, fund: Fund, headId: string, studentId = '', instalment: 1 | 2 | 3 | 4 = 1): Form => ({
+  fund, headId, amount: 0, document: undefined, date: today, mode: desk === 'COLLEGE' ? 'Bank transfer' : 'Cash', refNo: '', description: '',
   quarter: instalment, department: 'Higher Education Department', remarks: '', studentId, from: '',
 });
 
@@ -117,7 +119,7 @@ export default function Receipts() {
   const [detailKey, setDetailKey] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [edit, setEdit] = useState<Target | null>(null);
-  const [form, setForm] = useState<Form>(() => blank(s.today, desk, ''));
+  const [form, setForm] = useState<Form>(() => blank(s.today, desk, fund, ''));
   const [confirm, setConfirm] = useState<Target | null>(null);
   const [slip, setSlip] = useState<{ id: string; fresh: boolean } | null>(null);
   // The add-head dialog, opened from the page or from inside the receipt form.
@@ -129,16 +131,24 @@ export default function Receipts() {
   const heads = useMemo(() => receiptHeadsFor(s, fund), [s, fund]);
   const rows = useMemo(() => receiptRows(s, fund), [s, fund]);
   // Totals by head, plus one line for money moved in from other accounts when there is any.
-  const byHead = useMemo(() => receiptsByHead(s, fund), [s, fund]);
+  // A head that does not fit this account is left out unless something was received or drafted under it.
+  const byHead = useMemo(() => {
+    const fit = new Set(receiptHeadsToRecord(s, fund).map(h => h.id));
+    const used = new Set(rows.map(r => r.headId));
+    return receiptsByHead(s, fund).filter(h => h.headId === TRANSFER_HEAD || fit.has(h.headId) || used.has(h.headId));
+  }, [s, fund, rows]);
   const posted = rows.filter(r => r.status === 'Posted');
   const drafts = rows.filter(r => r.status === 'Draft');
-  const total = sum(byHead.map(h => h.amount));
+  // Money moved in from the college's other accounts is not a receipt: it has its own tile and stays out of the total.
+  const movedIn = byHead.find(h => h.headId === TRANSFER_HEAD)?.amount ?? 0;
+  const postedReceipts = posted.filter(r => r.source !== 'transfer');
+  const total = sum(byHead.filter(h => h.headId !== TRANSFER_HEAD).map(h => h.amount));
   // The head the second tile is about: the grant on the Block Grant account, hostel fees on a hostel account,
   // and on any other college account the head with the most money received.
   const main = isGrant ? byHead.find(h => h.headId === GRANT_HEAD)
     : isHostel ? byHead.find(h => h.headId === HOSTEL_FEES_HEAD)
       : byHead.filter(h => h.headId !== TRANSFER_HEAD && h.amount > 0).sort((a, b) => b.amount - a.amount)[0];
-  const others = byHead.filter(h => h.headId !== main?.headId);
+  const others = byHead.filter(h => h.headId !== main?.headId && h.headId !== TRANSFER_HEAD);
   const othersCount = sum(others.map(h => h.count));
   const thisMonth = posted.filter(r => r.date.slice(0, 7) === s.today.slice(0, 7));
   const activeHead = byHead.some(h => h.headId === headFilter) ? headFilter : 'all';
@@ -175,13 +185,29 @@ export default function Receipts() {
   }, [collections]);
 
   // ───────── the receipt form ─────────
-  const formHead = heads.find(h => h.id === form.headId);
+  // The form has its own account ("Received into"), so a receipt can go into any account of the desk without leaving the form.
+  // It offers the heads that fit that account; a draft keeps its own head even if it would not be offered today.
+  const formAccount = accountLabel(s, form.fund);
+  const formHeads = useMemo(() => {
+    const fit = receiptHeadsToRecord(s, form.fund);
+    const own = edit ? receiptHeadsFor(s, form.fund).find(h => h.id === form.headId && !fit.some(x => x.id === h.id)) : undefined;
+    return own ? [...fit, own] : fit;
+  }, [s, form.fund, form.headId, edit]);
+  const formHead = formHeads.find(h => h.id === form.headId);
   const kind: Kind | undefined = formHead?.kind;
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm(f => ({ ...f, [k]: v }));
+  /** Changing the account keeps the head when it fits the new account, and otherwise picks the first head that does. */
+  const setFormFund = (id: Fund) => setForm(f => {
+    const fit = receiptHeadsToRecord(useStore.getState(), id);
+    // a draft stays the kind of receipt it is; a new receipt can become any kind the account takes
+    const allowed = edit?.source === 'receipt' ? fit.filter(h => h.kind === 'other') : fit;
+    const head = allowed.find(h => h.id === f.headId) ?? allowed[0];
+    return { ...f, fund: id, headId: head?.id ?? '' };
+  });
   // Double entry: the head and amount of the form are the credit side; the chosen account is debited for the desk.
   const entryPanel = formHead && (
     <DoubleEntry what="receipt" amount={form.amount}
-      debit={{ account: accountName(s, bankOf(s, fund)), note: 'Money comes into this account' }}
+      debit={{ account: accountName(s, bankOf(s, form.fund)), note: 'Money comes into this account' }}
       credit={{ account: accountName(s, formHead.account), note: 'Money is received under this head' }} />
   );
   const editing = !!edit;
@@ -192,7 +218,7 @@ export default function Receipts() {
 
   const openNew = (headId?: string, studentId = '') => {
     const st = useStore.getState();
-    const list = receiptHeadsFor(st, fund);
+    const list = receiptHeadsToRecord(st, fund);
     // A student can only pay under a head that is collected from students (hostel accounts), hostel fees unless another is asked for.
     const student = isHostel && st.students.some(x => x.id === studentId) ? studentId : '';
     const fees = list.filter(h => h.kind === 'fees');
@@ -203,7 +229,7 @@ export default function Receipts() {
     const next = INSTALMENTS.find(n => !st.sanctions.some(x => x.quarter === n)) ?? 4;
     setDetailKey(null);
     setEdit(null);
-    setForm(blank(st.today, desk, start?.id ?? '', student, next));
+    setForm(blank(st.today, desk, fund, start?.id ?? '', student, next));
     setFormOpen(true);
   };
   const openEdit = (r: ReceiptRow) => {
@@ -211,12 +237,12 @@ export default function Receipts() {
       const x = s.sanctions.find(y => y.id === r.id);
       if (!x) return;
       setEdit({ source: 'sanction', id: x.id });
-      setForm({ ...blank(s.today, desk, GRANT_HEAD), quarter: x.quarter, refNo: x.refNo, date: x.date, department: x.department, amount: x.amount, document: x.document, remarks: x.remarks });
+      setForm({ ...blank(s.today, desk, BLOCK_GRANT, GRANT_HEAD), quarter: x.quarter, refNo: x.refNo, date: x.date, department: x.department, amount: x.amount, document: x.document, remarks: x.remarks });
     } else if (r.source === 'receipt') {
       const x = s.receipts.find(y => y.id === r.id);
       if (!x) return;
       setEdit({ source: 'receipt', id: x.id });
-      setForm({ ...blank(s.today, desk, x.headId), from: x.from, amount: x.amount, date: x.date, mode: x.mode, refNo: x.refNo, description: x.description, document: x.document });
+      setForm({ ...blank(s.today, desk, x.fund, x.headId), from: x.from, amount: x.amount, date: x.date, mode: x.mode, refNo: x.refNo, description: x.description, document: x.document });
     } else return; // student receipts and transfers are recorded at once and cannot be edited
     setDetailKey(null);
     setFormOpen(true);
@@ -268,7 +294,7 @@ export default function Receipts() {
     if (form.date > s.today) { toast('The receipt date cannot be after today.', 'error'); return; }
     const editId = edit?.source === 'receipt' ? edit.id : undefined;
     const before = editId ? s.receipts.find(x => x.id === editId)?.document : undefined;
-    const input: ReceiptInput = { fund, headId: form.headId, date: form.date, from: form.from.trim(), amount: form.amount, contra: form.amount, mode: form.mode, refNo: form.refNo.trim(), description: form.description.trim(), document: form.document };
+    const input: ReceiptInput = { fund: form.fund, headId: form.headId, date: form.date, from: form.from.trim(), amount: form.amount, contra: form.amount, mode: form.mode, refNo: form.refNo.trim(), description: form.description.trim(), document: form.document };
     const res = s.saveReceipt(input, editId);
     if (!res.ok) { report(res, ''); return; }
     const id = res.id ?? editId;
@@ -276,17 +302,20 @@ export default function Receipts() {
     const receiptNo = useStore.getState().receipts.find(x => x.id === id)?.receiptNo ?? 'Receipt';
     if (input.document && input.document !== before) keepDocument(input.document, desk === 'COLLEGE' ? 'Receipts' : 'Hostel Receipts', receiptNo);
     setFormOpen(false);
+    // the page follows the receipt to the account it went into
+    if (form.fund !== fund) pickAccount(form.fund);
     if (thenRecord) setConfirm({ source: 'receipt', id });
     else toast(editId ? `${receiptNo} updated` : `${receiptNo} saved as a draft`);
   };
   const saveFees = () => {
     if (!checkCommon()) return;
-    const res = s.recordCollection({ fund, studentId: form.studentId, amount: form.amount, contra: form.amount, mode: form.mode, description: form.description.trim(), headId: form.headId, document: form.document });
+    const res = s.recordCollection({ fund: form.fund, studentId: form.studentId, amount: form.amount, contra: form.amount, mode: form.mode, description: form.description.trim(), headId: form.headId, document: form.document });
     if (!report(res, 'Receipt recorded and issued') || !res.ok || !res.id) return;
     const id = res.id;
     const receiptNo = useStore.getState().collections.find(c => c.id === id)?.receiptNo ?? 'Receipt';
     if (form.document) keepDocument(form.document, 'Hostel Receipts', receiptNo);
     setFormOpen(false);
+    if (form.fund !== fund) pickAccount(form.fund);
     setSlip({ id, fresh: true });
   };
 
@@ -423,7 +452,7 @@ export default function Receipts() {
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat solid tone="leaf" label={`Total received in FY ${s.fy}`} value={inr(total)} icon={<HandCoins />}
-          sub={posted.length ? `${plural(posted.length, 'receipt', 'receipts')} recorded · ${inr(sum(thisMonth.map(r => r.amount)))} in ${monthLabel(s.today)}` : 'Nothing recorded yet'} />
+          sub={postedReceipts.length ? `${plural(postedReceipts.length, 'receipt', 'receipts')} recorded · ${inr(sum(thisMonth.filter(r => r.source !== 'transfer').map(r => r.amount)))} in ${monthLabel(s.today)}${movedIn > 0 ? ` · not counting ${inr(movedIn)} moved in` : ''}` : movedIn > 0 ? `No receipt yet · ${inr(movedIn)} moved in from other accounts` : 'Nothing recorded yet'} />
         <Stat tone={isHostel ? 'leaf' : 'brand'} label={main?.name ?? (isGrant ? 'Block Grant' : isHostel ? 'Hostel fees' : 'Largest receipt head')} value={inr(main?.amount ?? 0)} icon={isGrant ? <Landmark /> : isHostel ? <Users /> : <HandCoins />}
           sub={isGrant
             ? (grantPosted.length ? `${plural(grantPosted.length, 'sanction order', 'sanction orders')} · ${instalmentsReceived} of 4 instalments received` : 'No Block Grant instalment recorded yet')
@@ -632,7 +661,7 @@ export default function Receipts() {
         open={formOpen && headOpen !== 'form'}
         onClose={() => setFormOpen(false)}
         title={editing ? 'Edit draft receipt' : 'New receipt'}
-        note={kind === 'fees' ? `Goes into the ${account} at once. The receipt number is given automatically.` : `Save it as a draft, or record it to bring the money into the ${account} ledger.`}
+        note={kind === 'fees' ? `Goes into the ${formAccount} at once. The receipt number is given automatically.` : `Save it as a draft, or record it to bring the money into the ${formAccount} ledger.`}
         footer={kind === 'fees' ? (
           <>
             <Button variant="ghost" onClick={() => setFormOpen(false)}>Cancel</Button>
@@ -647,6 +676,13 @@ export default function Receipts() {
         ) : <Button variant="ghost" onClick={() => setFormOpen(false)}>Cancel</Button>}
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {/* where the money goes (the debit side) first, then what it is (the credit side), as Zoho Books asks "Deposit to" */}
+          <Labelled label="Received into" className="sm:col-span-2">
+            {edit?.source === 'sanction' || !keptDesk(role)
+              ? <ReadOnly>{formAccount}</ReadOnly>
+              : <AccountPicker label="Received into" desks={[keptDesk(role)!]} value={form.fund} onChange={setFormFund} />}
+            <span className="mt-1 block text-xs text-mute">{kind === 'grant' ? `The Block Grant is always received in the ${accountLabel(s, BLOCK_GRANT)}.` : 'The bank account the money comes into. The receipt heads below follow the account you choose.'}</span>
+          </Labelled>
           <div className="sm:col-span-2">
             <div className="mb-1.5 flex items-center gap-3">
               <span className="text-[13px] font-semibold text-body">Receipt head</span>
@@ -654,20 +690,15 @@ export default function Receipts() {
             </div>
             <Select aria-label="Receipt head" value={form.headId} disabled={edit?.source === 'sanction'} onChange={e => set('headId', e.target.value)}>
               {!formHead && <option value="">Choose a receipt head</option>}
-              {heads.map(h => <option key={h.id} value={h.id} disabled={edit?.source === 'receipt' && h.kind !== 'other'}>{h.name}</option>)}
+              {formHeads.map(h => <option key={h.id} value={h.id} disabled={edit?.source === 'receipt' && h.kind !== 'other'}>{h.name}</option>)}
             </Select>
             <span className="mt-1 block text-xs text-mute">
               {kind === 'grant' ? 'A Block Grant instalment is recorded with the details of its sanction order.'
                 : kind === 'fees' ? 'Collected from a student on the hostel register. The receipt is issued as soon as you record it.'
-                  : kind === 'other' ? `Any other money received into the ${account}.`
+                  : kind === 'other' ? `Money received into the ${formAccount} under this head. Only the heads that fit this account are listed; add a head if the one you need is not there.`
                     : 'Every receipt goes under one head. Add a head if the one you need is not in the list.'}
             </span>
           </div>
-          {/* the account chosen on the page; a receipt always goes into it */}
-          <Labelled label="Received into" className="sm:col-span-2">
-            <ReadOnly>{account}</ReadOnly>
-            <span className="mt-1 block text-xs text-mute">{kind === 'grant' ? `The Block Grant is always received in the ${accountLabel(s, BLOCK_GRANT)}.` : 'The account chosen on the Receipts page. To use another account, close this and choose it there.'}</span>
-          </Labelled>
 
           {kind === 'grant' && (
             <>

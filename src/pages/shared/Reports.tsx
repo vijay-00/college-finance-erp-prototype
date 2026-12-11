@@ -102,11 +102,13 @@ function recordLabel(s: State, a: AuditEvent): string {
   }
 }
 
-interface Figures { opening: number; moneyIn: number; spent: number; balance: number; spentPct: number }
-/** The figures of several accounts added together. */
+interface Figures { opening: number; moneyIn: number; spent: number; transfersIn: number; transfersOut: number; balance: number; spentPct: number }
+/** The figures of several accounts added together. Transfers between them are kept apart, never in receipts or payments. */
 function addUp(xs: Figures[]): Figures {
   const opening = sum(xs.map(x => x.opening)), moneyIn = sum(xs.map(x => x.moneyIn)), spent = sum(xs.map(x => x.spent));
-  return { opening, moneyIn, spent, balance: opening + moneyIn - spent, spentPct: opening + moneyIn > 0 ? (spent / (opening + moneyIn)) * 100 : 0 };
+  const transfersIn = sum(xs.map(x => x.transfersIn)), transfersOut = sum(xs.map(x => x.transfersOut));
+  const funds = opening + moneyIn + transfersIn - transfersOut;
+  return { opening, moneyIn, spent, transfersIn, transfersOut, balance: funds - spent, spentPct: funds > 0 ? (spent / funds) * 100 : 0 };
 }
 
 /** The four figures of one account, or of all the accounts of an office, in the fixed order used across the product. */
@@ -116,6 +118,9 @@ function FundPanel({ title, sub, f, hostel }: { title: string; sub: string; f: F
     ['Receipts', f.moneyIn],
     ['Payments', f.spent],
   ];
+  // money moved between the college's own accounts: its own line, only when there is any net movement
+  const net = f.transfersIn - f.transfersOut;
+  if (net !== 0) figures.push([net > 0 ? 'Moved in from other accounts' : 'Moved out to other accounts', Math.abs(net)]);
   return (
     <div className={cx('flex h-full flex-col rounded-tile p-5', hostel ? 'bg-leaf-tint' : 'bg-brand-tint')}>
       <div className="flex items-center gap-3">
@@ -208,6 +213,7 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
           { key: 'opening', header: 'Opening balance', kind: 'money', get: x => x.opening, total: true },
           { key: 'receipts', header: 'Receipts', kind: 'money', get: x => x.moneyIn, total: true },
           { key: 'payments', header: 'Payments', kind: 'money', get: x => x.spent, total: true },
+          { key: 'transfers', header: 'Transfers (net)', kind: 'money', get: x => x.transfersIn - x.transfersOut, total: true },
           { key: 'balance', header: 'Balance', kind: 'money', get: x => x.balance, total: true, strong: true },
         ],
         tiles: rs => {
@@ -220,7 +226,7 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
             { label: 'Payments', value: inr(t.spent), sub: 'Paid this year', tone: 'amber', icon: <BadgeIndianRupee /> },
           ];
         },
-        note: 'Every figure is for the financial year to date, taken from the bank ledger of each account. Money moved between two accounts is a payment of one and a receipt of the other, so it is in both columns; the balance is not affected.',
+        note: 'Every figure is for the financial year to date, taken from the bank ledger of each account. Money moved between two of the college\'s own accounts is not a receipt or a payment: it is in the Transfers column (+ moved in, − moved out), and transfers add up to zero across an office.',
         empty: 'No account matches these filters.',
       });
     }
@@ -432,7 +438,7 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
       const rows: MonthRow[] = first.map((c, i) => ({ month: c.month, quarter: String(Math.floor(i / 3) + 1), received: c.received, paid: c.paid, hostelReceived: second[i]?.received ?? 0, hostelPaid: second[i]?.paid ?? 0 }))
         .filter(r => f.quarter === 'all' || r.quarter === f.quarter);
       const c = addUp(college.map(a => fundSummary(s, a.id))), h = addUp(hostel.map(a => fundSummary(s, a.id)));
-      const four = (name: string, x: Figures): (string | number)[][] => [[name, 'Opening balance', x.opening], [name, 'Receipts', x.moneyIn], [name, 'Payments', x.spent], [name, 'Balance', x.balance]];
+      const four = (name: string, x: Figures): (string | number)[][] => [[name, 'Opening balance', x.opening], [name, 'Receipts', x.moneyIn], [name, 'Payments', x.spent], [name, 'Transfers (net)', x.transfersIn - x.transfersOut], [name, 'Balance', x.balance]];
       return def<MonthRow>({
         rows, rowKey: r => r.month, unit: 'months',
         filters: { quarter: true, account: ['COLLEGE', 'HOSTEL'] },

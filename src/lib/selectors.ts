@@ -1,7 +1,7 @@
 // Pure read-only calculations over the data. Every figure on screen comes from here,
 // and money figures are always derived from posted journals, never copied from other screens.
 import type { Account, Bill, Budget, Data, Desk, Fund, HostelExpense, Journal, Purchase, Tender } from './types';
-import { ACC, BLOCK_GRANT, GRANT_HEAD, HOSTEL_FEES_HEAD, MAIN_HOSTEL, expenseAccount } from './seed';
+import { ACC, BLOCK_GRANT, GRANT_HEAD, HOSTEL_FEES_HEAD, MAIN_HOSTEL, RECEIPT_HEAD_GROUPS, expenseAccount } from './seed';
 import { MONTHS, daysBetween, fyMonthIndex } from './format';
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -45,29 +45,42 @@ export function accountBalance(d: Data, code: string): number {
 }
 
 export interface FundSummary {
-  fund: Fund; opening: number; moneyIn: number; spent: number; balance: number;
+  fund: Fund; opening: number;
+  /** Money received from outside: receipts only. Money moved in from another account of the college is `transfersIn`. */
+  moneyIn: number;
+  /** Money paid to someone outside: payments only. Money moved out to another account of the college is `transfersOut`. */
+  spent: number;
+  /** Money moved between the college's own accounts. Not a receipt or a payment, so kept apart (as Zoho Books does). */
+  transfersIn: number; transfersOut: number;
+  /** opening + moneyIn − spent + transfersIn − transfersOut. */
+  balance: number;
   /** Payments already promised from this account but not yet paid: with the Superintendent or the Principal, or approved. */
   pending: number;
   /** balance − pending: what can still be committed without overspending. */
   available: number;
   spentPct: number;
 }
+/** Net money moved into (+) or out of (−) the account from the college's other accounts. */
+export const netTransfer = (f: { transfersIn: number; transfersOut: number }) => f.transfersIn - f.transfersOut;
+/** What the account had to work with this year: opening + receipts + net transfers. Payments are a share of this. */
+export const fundsOf = (f: { opening: number; moneyIn: number; transfersIn: number; transfersOut: number }) => f.opening + f.moneyIn + netTransfer(f);
 export function fundSummary(d: Data, fund: Fund): FundSummary {
   const bank = bankOf(d, fund);
-  let opening = 0, moneyIn = 0, spent = 0;
+  let opening = 0, moneyIn = 0, spent = 0, transfersIn = 0, transfersOut = 0;
   for (const j of d.journals) {
     for (const l of j.lines) {
       if (l.account !== bank) continue;
       if (j.kind === 'Opening') opening += l.debit - l.credit;
+      else if (j.kind === 'Contra') { transfersIn += l.debit; transfersOut += l.credit; }
       else { moneyIn += l.debit; spent += l.credit; }
     }
   }
-  const balance = opening + moneyIn - spent;
+  const balance = opening + moneyIn - spent + transfersIn - transfersOut;
   // money already promised from this account: hostel payments with the Principal, and college payments on their way to being paid
   const pending = sum(d.expenses.filter(e => e.fund === fund && e.status === 'Pending Principal Approval').map(e => e.amount))
     + sum(d.bills.filter(b => b.fund === fund && isCommitted(b)).map(b => b.amount));
-  const total = opening + moneyIn;
-  return { fund, opening, moneyIn, spent, balance, pending, available: balance - pending, spentPct: total > 0 ? (spent / total) * 100 : 0 };
+  const total = opening + moneyIn + transfersIn - transfersOut;
+  return { fund, opening, moneyIn, spent, transfersIn, transfersOut, balance, pending, available: balance - pending, spentPct: total > 0 ? (spent / total) * 100 : 0 };
 }
 export interface AccountRow extends FundSummary { account: Account }
 /** Every account of a desk (or of both) with its opening balance, receipts, payments and balance. */
@@ -165,17 +178,21 @@ export function trialBalance(d: Data): { rows: TrialRow[]; totals: Omit<TrialRow
   return { rows, totals: { openingDebit: t('openingDebit'), openingCredit: t('openingCredit'), periodDebit: t('periodDebit'), periodCredit: t('periodCredit'), closingDebit: t('closingDebit'), closingCredit: t('closingCredit') } };
 }
 
-/** Cumulative money received and spent on a fund's bank account, month by month up to `today`. */
-export function monthlyFlow(d: Data, fund: Fund, today: string): { month: string; received: number; spent: number; inMonth: number; outMonth: number }[] {
+/** Cumulative money received and spent on a fund's bank account, month by month up to `today`. Transfers between the college's own accounts are kept apart in `moved` (net, cumulative). */
+export function monthlyFlow(d: Data, fund: Fund, today: string): { month: string; received: number; spent: number; moved: number; inMonth: number; outMonth: number }[] {
   const bank = bankOf(d, fund);
-  const inn = Array(12).fill(0), out = Array(12).fill(0);
+  const inn = Array(12).fill(0), out = Array(12).fill(0), mv = Array(12).fill(0);
   for (const j of d.journals) {
     if (j.kind === 'Opening') continue;
-    for (const l of j.lines) if (l.account === bank) { inn[fyMonthIndex(j.date)] += l.debit; out[fyMonthIndex(j.date)] += l.credit; }
+    for (const l of j.lines) if (l.account === bank) {
+      const m = fyMonthIndex(j.date);
+      if (j.kind === 'Contra') mv[m] += l.debit - l.credit;
+      else { inn[m] += l.debit; out[m] += l.credit; }
+    }
   }
   const last = fyMonthIndex(today);
-  let r = 0, s = 0;
-  return MONTHS.slice(0, last + 1).map((month, i) => { r += inn[i]; s += out[i]; return { month, received: r, spent: s, inMonth: inn[i], outMonth: out[i] }; });
+  let r = 0, s = 0, t = 0;
+return MONTHS.slice(0, last + 1).map((month, i) => { r += inn[i]; s += out[i]; t += mv[i]; return { month, received: r, spent: s, moved: t, inMonth: inn[i], outMonth: out[i] }; });
 }
 
 export function hostelByCategory(d: Data): { category: string; amount: number }[] {
@@ -219,6 +236,20 @@ export function receiptRows(d: Data, fund: Fund): ReceiptRow[] {
 }
 /** Receipt heads that can be used on an account: the heads of its desk; the government grant only on the Block Grant account. */
 export const receiptHeadsFor = (d: Data, fund: Fund) => d.receiptHeads.filter(h => h.desk === deskOf(d, fund) && (h.kind !== 'grant' || fund === BLOCK_GRANT));
+/**
+ * The heads the receipt form offers for an account: the heads of its office that fit the account's group
+ * (see RECEIPT_HEAD_GROUPS). Reports still use receiptHeadsFor, so a receipt already under any head is never left out.
+ */
+export function receiptHeadsToRecord(d: Data, fund: Fund) {
+  const group = accountOf(d, fund)?.group ?? '';
+  const known = Object.values(RECEIPT_HEAD_GROUPS).some(gs => gs.includes(group));
+  return receiptHeadsFor(d, fund).filter(h => !known || !RECEIPT_HEAD_GROUPS[h.id] || RECEIPT_HEAD_GROUPS[h.id].includes(group))
+    // the Block Grant account receives the grant and its bank interest; a fee, deposit or scheme head does not belong there
+    .filter(h => fund !== BLOCK_GRANT || !RECEIPT_HEAD_GROUPS[h.id])
+    // the head made for this kind of account first: the grant, then the account's own heads, then the general ones
+    .map((h, i) => ({ h, i, rank: h.kind === 'grant' ? 0 : RECEIPT_HEAD_GROUPS[h.id] ? 1 : 2 }))
+    .sort((a, b) => a.rank - b.rank || a.i - b.i).map(x => x.h);
+}
 /** Posted receipts of one account, totalled by receipt head (heads with nothing received are included, at zero). Transfers in are a line of their own when there are any. */
 export function receiptsByHead(d: Data, fund: Fund): { headId: string; name: string; kind: string; amount: number; count: number }[] {
   const rows = receiptRows(d, fund).filter(r => r.status === 'Posted');
@@ -294,7 +325,7 @@ export function checks(d: Data): Check[] {
   add('Trial balance: total debits equal total credits', tb.closingDebit === tb.closingCredit && tb.periodDebit === tb.periodCredit, `${tb.closingDebit} / ${tb.closingCredit}`);
   const all = accountRows(d);
   const bad = (xs: AccountRow[]) => xs.map(x => x.account.name).join(', ');
-  add('Every account: opening + receipts − payments = bank book balance', all.every(x => x.balance === accountBalance(d, x.account.bank)), bad(all.filter(x => x.balance !== accountBalance(d, x.account.bank))));
+  add('Every account: opening + receipts − payments ± transfers = bank book balance', all.every(x => x.balance === accountBalance(d, x.account.bank)), bad(all.filter(x => x.balance !== accountBalance(d, x.account.bank))));
   add('Each account has its own ledger code', new Set(d.accounts.flatMap(a => [a.bank, a.openingCode])).size === d.accounts.length * 2);
   add('No bank account is overdrawn', all.every(x => x.balance >= 0), bad(all.filter(x => x.balance < 0)));
   add('Block Grant ledger equals posted instalments', -accountBalance(d, ACC.SANCTION) === sanctionTotal(d));
@@ -310,6 +341,7 @@ export function checks(d: Data): Check[] {
   add('Approved hostel expenses are posted once; pending, returned and rejected are not', d.expenses.every(e => posted('Expense', e.id) === (e.status === 'Approved' ? 1 : 0)));
   add('Payments waiting to be paid do not exceed the balance of their account', all.every(x => x.pending <= x.balance), bad(all.filter(x => x.pending > x.balance)));
   add('Every transfer is in the ledger exactly once, between two different accounts', d.transfers.every(x => posted('Transfer', x.id) === 1 && x.from !== x.to));
+  add('Transfers between accounts add up to zero in each office, so they are never counted as receipts or payments', (['COLLEGE', 'HOSTEL'] as const).every(k => { const xs = all.filter(x => x.account.desk === k); return sum(xs.map(x => x.transfersIn)) === sum(xs.map(x => x.transfersOut)); }));
   add('Every hostel receipt is in the ledger exactly once', d.collections.every(x => posted('Collection', x.id) === 1) && d.receipts.every(x => posted('Receipt', x.id) + (x.bankLineId ? posted('BankLine', x.bankLineId) : 0) === (x.status === 'Posted' ? 1 : 0)));
   const uniq = (xs: string[]) => new Set(xs).size === xs.length;
   add('Payment, receipt and voucher numbers are unique', uniq(d.bills.map(b => b.billNo)) && uniq([...d.collections.map(x => x.receiptNo), ...d.receipts.map(x => x.receiptNo)]) && uniq(d.journals.map(j => j.voucherNo)));

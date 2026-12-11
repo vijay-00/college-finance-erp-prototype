@@ -302,6 +302,23 @@ allChecks('fresh');
   eq('loaded: Block Grant balance', sel.fundSummary(S(), 'COLLEGE').balance, 14080833);
   yes('loaded: other accounts have receipts, payments and transfers', sel.fundSummary(S(), 'A-CTC').moneyIn > 0 && sel.fundSummary(S(), 'A-CTC').spent > 0 && S().transfers.length === 4);
   yes('loaded: every Block Grant payment sits on a real head', S().bills.filter(b => b.fund === 'COLLEGE').every(b => S().heads.some(x => x.id === b.headId)));
+  // transfers between the college's own accounts are kept apart from receipts and payments
+  const ctcSum = sel.fundSummary(S(), 'A-CTC'), depSum = sel.fundSummary(S(), 'A-DEP');
+  eq('loaded: consultancy moved 7.8 lakh out to the funds', ctcSum.transfersOut, 780000);
+  eq('loaded: depreciation fund got 1.2 lakh moved in', depSum.transfersIn, 120000);
+  eq('loaded: a transfer in is not a receipt (only its bank interest is)', depSum.moneyIn, 2450);
+  eq('loaded: balance = opening + receipts − payments + transfers in − transfers out', ctcSum.balance, ctcSum.opening + ctcSum.moneyIn - ctcSum.spent + ctcSum.transfersIn - ctcSum.transfersOut);
+  const collegeRows = sel.accountRows(S(), 'COLLEGE');
+  const add = k => collegeRows.reduce((a, r) => a + r[k], 0);
+  eq('loaded: transfers net to zero across the college', add('transfersIn') - add('transfersOut'), 0);
+  eq('loaded: all college accounts, opening + receipts − payments = balance', add('opening') + add('moneyIn') - add('spent'), add('balance'));
+  // the receipt form offers the heads that fit the account it is received into
+  const offered = id => sel.receiptHeadsToRecord(S(), id).map(h => h.id).join(',');
+  eq('form heads: Block Grant account', offered('COLLEGE'), 'RH-GRANT,RH-INT-C,RH-OTH');
+  eq('form heads: a fee account, fees first', offered('A-SPF'), 'RH-FEE-C,RH-INT-C,RH-OTH');
+  eq('form heads: a deposit account', offered('A-AUE'), 'RH-DEP,RH-INT-C,RH-OTH');
+  eq('form heads: a student activity account', offered('A-NSS'), 'RH-SCH,RH-INT-C,RH-OTH');
+  yes('form heads: every receipt already recorded is under a head its account offers', S().receipts.every(r => sel.receiptHeadsToRecord(S(), r.fund).some(h => h.id === r.headId)));
   allChecks('loaded, all accounts');
 }
 

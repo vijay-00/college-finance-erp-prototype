@@ -6,7 +6,7 @@ import type { AuditEvent, Bill, Budget, Collection, Data, Fund, HostelExpense, J
 import { ROLE_PATH } from './types';
 import { BLOCK_GRANT, HOSTEL_FEES_HEAD, INSTALMENT, MAIN_HOSTEL } from './seed';
 import {
-  accountLabel, accountName, accountNote, accountRows, bankAmount, bankOf, budgetTotal, deskOf, fundSummary, headRow, lowestBid, monthlyFlow, purchaseQuote,
+  accountLabel, accountName, accountNote, accountRows, bankAmount, bankOf, budgetTotal, deskOf, fundSummary, fundsOf, headRow, lowestBid, monthlyFlow, netTransfer, purchaseQuote,
   receiptHeadName, receiptsByHead, studentPaid, vendorName, type AccountRow, type ApprovalItem, type ApprovalKind, type FundSummary, type HeadRow,
 } from './selectors';
 import { fmtDate, fyStart, inr, pct } from './format';
@@ -46,17 +46,22 @@ function topRows(items: { label: string; amount: number; sub?: string }[], keep:
 // (Adding accounts up is a calculation, not pop-up text. It is kept here because the dashboards and their pop-up cards share it.)
 /** Several accounts added up: the same figures one account has. */
 export function accountsTotal(rows: FundSummary[]): FundSummary {
-  const t: FundSummary = { fund: '', opening: 0, moneyIn: 0, spent: 0, balance: 0, pending: 0, available: 0, spentPct: 0 };
-  for (const r of rows) { t.opening += r.opening; t.moneyIn += r.moneyIn; t.spent += r.spent; t.balance += r.balance; t.pending += r.pending; t.available += r.available; }
-  const funds = t.opening + t.moneyIn;
+  const t: FundSummary = { fund: '', opening: 0, moneyIn: 0, spent: 0, transfersIn: 0, transfersOut: 0, balance: 0, pending: 0, available: 0, spentPct: 0 };
+  for (const r of rows) { t.opening += r.opening; t.moneyIn += r.moneyIn; t.spent += r.spent; t.transfersIn += r.transfersIn; t.transfersOut += r.transfersOut; t.balance += r.balance; t.pending += r.pending; t.available += r.available; }
+  const funds = fundsOf(t);
   t.spentPct = funds > 0 ? (t.spent / funds) * 100 : 0;
   return t;
+}
+/** A short line for a Balance tile when money was moved to or from the college's other accounts; empty when none was. */
+export function transferSub(f: FundSummary): string {
+  const net = netTransfer(f);
+  return net > 0 ? `Includes ${inr(net)} moved in from other accounts` : net < 0 ? `After ${inr(-net)} moved to other accounts` : '';
 }
 /** Receipts and payments of several accounts, month by month, added up. Same shape as monthlyFlow. */
 export function accountsFlow(s: S, ids: Fund[]): ReturnType<typeof monthlyFlow> {
   const flows = ids.map(id => monthlyFlow(s, id, s.today));
   return (flows[0] ?? []).map((m, i) => ({
-    month: m.month, received: sum(flows.map(f => f[i].received)), spent: sum(flows.map(f => f[i].spent)),
+    month: m.month, received: sum(flows.map(f => f[i].received)), spent: sum(flows.map(f => f[i].spent)), moved: sum(flows.map(f => f[i].moved)),
     inMonth: sum(flows.map(f => f[i].inMonth)), outMonth: sum(flows.map(f => f[i].outMonth)),
   }));
 }
@@ -86,7 +91,8 @@ function fundAction(s: S, role: Role, fund: Fund, part: FundPart): Go {
 /** One account: the Block Grant account, any other college account, or a hostel account. */
 export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail {
   const f = fundSummary(s, fund);
-  const total = f.opening + f.moneyIn;
+  const net = netTransfer(f);
+  const total = fundsOf(f);
   const grant = fund === BLOCK_GRANT;
   const hostel = deskOf(s, fund) === 'HOSTEL';
   const inLabel = 'Receipts';
@@ -94,7 +100,9 @@ export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail
   const kicker = accountLabel(s, fund);
   const action = fundAction(s, role, fund, part);
   const start = fyStart(s.fy);
-  const formula = `Opening balance + ${inLabel} − Payments = Balance.`;
+  const formula = net === 0 ? `Opening balance + ${inLabel} − Payments = Balance.` : `Opening balance + ${inLabel} − Payments ${net > 0 ? '+' : '−'} Transfers = Balance.`;
+  /** Money moved to or from the college's other accounts, as a line of its own. */
+  const transferRow = (): DetailRow[] => net === 0 ? [] : [{ label: net > 0 ? '+ Moved in from other accounts' : '− Moved out to other accounts', value: inr(Math.abs(net)), pct: pct(Math.abs(net), total) }];
 
   if (part === 'opening') {
     const y = +start.slice(0, 4);
@@ -110,7 +118,8 @@ export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail
   }
   if (part === 'in') {
     // What was received, receipt head by receipt head. Heads with nothing received are left out.
-    const heads = receiptsByHead(s, fund).filter(h => h.amount > 0);
+    // Transfers in are not receipts: they are shown under Balance.
+    const heads = receiptsByHead(s, fund).filter(h => h.amount > 0 && h.kind !== 'transfer');
     const count = sum(heads.map(h => h.count));
     // Money that reached the account without a receipt, such as interest booked from the bank statement.
     const unlisted = f.moneyIn - sum(heads.map(h => h.amount));
@@ -161,14 +170,13 @@ export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail
       : hostel ? byName(s.expenses.filter(e => e.fund === fund && e.status === 'Approved').map(e => ({ name: e.category, amount: e.amount })))
       : byName(s.bills.filter(b => b.fund === fund && b.status === 'Paid').map(b => ({ name: b.category || 'Other payments', amount: b.amount })));
     const rows = topRows(lines, 4, n => `${n} other ${n === 1 ? 'head' : 'heads'}`);
-    const moved = sum(s.transfers.filter(x => x.from === fund).map(x => x.amount));
-    if (moved > 0) rows.push({ label: 'Moved to other accounts', value: inr(moved) });
-    const other = f.spent - sum(lines.map(l => l.amount)) - moved;
+    const other = f.spent - sum(lines.map(l => l.amount));
     if (other > 0) rows.push({ label: 'Bank charges and other', value: inr(other) });
     return {
       kicker, tone: 'amber', label: 'Payments', value: inr(f.spent), sub: `${Math.round(f.spentPct)}% of this year's funds`, title: 'Where it went', rows, action,
       empty: hostel ? 'Nothing has been spent yet. Spending appears here when the Principal approves a hostel payment.' : 'Nothing has been spent yet. Spending appears here once the Assistant pays what the Principal has approved.',
-      note: hostel ? 'Every hostel payment is approved by the Principal before it is counted here.' : 'Only what has actually been paid is counted here. Payments approved but not yet paid are shown under Balance.',
+      note: (hostel ? 'Every hostel payment is approved by the Principal before it is counted here.' : 'Only what has actually been paid is counted here. Payments approved but not yet paid are shown under Balance.')
+        + (f.transfersOut > 0 ? ` ${inr(f.transfersOut)} moved to other accounts is not a payment and is not counted here.` : ''),
     };
   }
   if (part === 'balance') {
@@ -183,7 +191,7 @@ export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail
       rows.push({ label: "Waiting for the Principal's approval", value: inr(f.pending), pct: pct(f.pending, f.balance) });
       rows.push({ label: 'Free to spend', value: inr(f.available), pct: pct(f.available, f.balance) });
     }
-    return { kicker, tone: solid, label: 'Balance', value: inr(f.balance), sub: `${100 - Math.round(f.spentPct)}% of this year's funds still available`, title: 'What the balance is kept for', rows, note: formula, action };
+    return { kicker, tone: solid, label: 'Balance', value: inr(f.balance), sub: `${100 - Math.round(f.spentPct)}% of this year's funds still available`, title: 'What the balance is kept for', rows, note: net === 0 ? formula : `${formula} ${net > 0 ? `${inr(net)} was moved in from other accounts` : `${inr(-net)} was moved out to other accounts`} this year.`, action };
   }
   const bank = bankOf(s, fund);
   const lastEntry = last(s.journals.filter(j => j.lines.some(l => l.account === bank)).sort((a, b) => a.date.localeCompare(b.date)));
@@ -194,6 +202,7 @@ export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail
       { label: 'Opening balance', value: inr(f.opening), pct: pct(f.opening, total) },
       { label: `+ ${inLabel}`, value: inr(f.moneyIn), pct: pct(f.moneyIn, total) },
       { label: '− Payments', value: inr(f.spent), pct: pct(f.spent, total) },
+      ...transferRow(),
       { label: '= Balance', value: inr(f.balance), pct: pct(f.balance, total) },
     ],
     note: `${about ? `${about}. ` : ''}${lastEntry ? `Last entry: ${lastEntry.narration}, on ${fmtDate(lastEntry.date)}.` : 'No entry has been posted to this account yet.'}`,
@@ -223,21 +232,21 @@ export function accountsDetail(s: S, set: AccountSet, part: FundPart, role: Role
     return {
       kicker, tone: 'leaf', label: 'Receipts', value: inr(f.moneyIn), sub: n ? `Received into ${plural(n, 'account')} this year` : 'Nothing received yet', title, rows: by(r => r.moneyIn), action,
       empty: 'Nothing has been received into these accounts yet.',
-      note: 'Money moved in from another account counts as a receipt of the account it reaches.',
+      note: f.transfersIn > 0 ? `Money moved between the college's own accounts is not a receipt, so the ${inr(f.transfersIn)} moved in is not counted here.` : 'Money moved between the college\'s own accounts is not a receipt and is not counted here.',
     };
   }
   if (part === 'spent') {
     return {
       kicker, tone: 'amber', label: 'Payments', value: inr(f.spent), sub: `${Math.round(f.spentPct)}% of this year's funds`, title, rows: by(r => r.spent), action,
       empty: 'Nothing has been paid from these accounts yet.',
-      note: set === 'HOSTEL' ? 'Every hostel payment is approved by the Principal before it is counted here. Money moved to another account counts as a payment of the account it leaves.'
-        : 'Only what has actually been paid is counted here. Money moved to another account counts as a payment of the account it leaves.',
+      note: (set === 'HOSTEL' ? 'Every hostel payment is approved by the Principal before it is counted here.' : 'Only what has actually been paid is counted here.')
+        + ' Money moved between the college\'s own accounts is not a payment and is not counted here.',
     };
   }
   return {
     kicker, tone: set === 'HOSTEL' ? 'leafSolid' : 'skySolid', label: part === 'balance' ? 'Balance' : 'Balance today', value: inr(f.balance), sub: `${count} · as on ${fmtDate(s.today)}`, title, rows: by(r => r.balance), action,
     empty: 'These accounts hold no money right now.',
-    note: f.pending > 0 ? `${inr(f.pending)} of this is set aside for payments in progress, so ${inr(f.available)} is free to use.` : 'For each account: Opening balance + Receipts − Payments = Balance.',
+    note: f.pending > 0 ? `${inr(f.pending)} of this is set aside for payments in progress, so ${inr(f.available)} is free to use.` : 'For each account: Opening balance + Receipts − Payments ± Transfers = Balance.',
   };
 }
 

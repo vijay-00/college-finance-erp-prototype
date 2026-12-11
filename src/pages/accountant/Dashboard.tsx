@@ -11,7 +11,7 @@ import { accountLabel, accountOf, accountRows, approvedBudgetTotal, bankAmount, 
 import { fmtDate, fmtDay, fyStart, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
 import { Tap } from '../../components/Detail';
-import { accountsTotal, billDetail, billsDetail, fundDetail, headDetail, journalDetail, type Detail, type DetailTone, type FundPart } from '../../lib/details';
+import { accountsTotal, billDetail, billsDetail, fundDetail, headDetail, journalDetail, transferSub, type Detail, type DetailTone, type FundPart } from '../../lib/details';
 import { Button, Card, CardTitle, HEX, Progress, SectionTitle, TEXT, TINT, cx, useCountUp, type Tone } from '../../ui';
 
 const TIP = {
@@ -114,13 +114,13 @@ export default function AccountantDashboard() {
           <b className="mt-auto pt-4 font-display text-base font-semibold leading-tight">{grantName}</b>
           <small className="mt-0.5 whitespace-nowrap text-[11.5px] opacity-90">{accountOf(s, BLOCK_GRANT)?.group ?? ''}</small>
         </Tap>
-        <Figure label="Opening balance" value={f.opening} sub={`On ${fmtDate(fyStart(s.fy))}`} className="bg-sky-tint text-ink" detail={fund('opening')} />
+        <Figure label="Opening balance" value={f.opening} sub={`${grantName} · on ${fmtDate(fyStart(s.fy))}`} className="bg-sky-tint text-ink" detail={fund('opening')} />
         <Op>+</Op>
         <Figure label="Receipts" value={f.moneyIn} sub={sanctionSub} className="bg-leaf-tint text-ink" detail={fund('in')} />
         <Op>−</Op>
         <Figure label="Payments" value={f.spent} sub={`${spentPct}% of this year's funds`} className="bg-amber-tint text-ink" detail={fund('spent')} />
         <Op>=</Op>
-        <Figure label="Balance" value={f.balance} sub={f.pending > 0 ? `${inr(f.available)} free after payments in progress` : `${100 - spentPct}% still available`} className="bg-brand text-white [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white" detail={fund('balance')} />
+        <Figure label="Balance" value={f.balance} sub={f.pending > 0 ? `${inr(f.available)} free after payments in progress` : transferSub(f) || `${100 - spentPct}% still available`} className="bg-brand text-white [&>span:last-child]:bg-white/25 [&>span:last-child]:text-white" detail={fund('balance')} />
       </div>
 
       {/* every college account, the Block Grant included */}
@@ -128,6 +128,7 @@ export default function AccountantDashboard() {
         <span className="grid h-9 w-9 flex-none place-items-center rounded-xl bg-brand-tint text-brand transition group-hover:bg-white"><Layers className="h-[17px] w-[17px]" /></span>
         <b className="mr-auto font-display text-[15px] font-semibold text-ink">All college accounts</b>
         <span><b className="num mr-1.5 font-display text-[15px] font-semibold text-ink">{college.count}</b>{college.count === 1 ? 'account' : 'accounts'}</span>
+        <span>Opening balance<b className="num ml-1.5 font-display text-[15px] font-semibold text-ink">{inr(college.opening)}</b></span>
         <span>Total balance<b className="num ml-1.5 font-display text-[15px] font-semibold text-ink">{inr(college.balance)}</b></span>
         <span className="inline-flex items-center gap-1.5 font-semibold text-brand">Open accounts<ArrowRight className="h-3.5 w-3.5" /></span>
       </Link>

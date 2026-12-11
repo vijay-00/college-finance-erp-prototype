@@ -91,7 +91,7 @@ export default function WardenDashboard() {
 
       {/* the four hostel figures: every hostel account together */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat tone="sky" label="Opening balance" value={inr(f.opening)} sub="Brought forward on 1 April" icon={<PiggyBank />} onClick={() => showDetail(accountsDetail(s, 'HOSTEL', 'opening', R))} />
+        <Stat tone="sky" label="Opening balance" value={inr(f.opening)} sub={`All ${accounts.length} hostel ${accounts.length === 1 ? 'account' : 'accounts'} · brought forward on 1 April`} icon={<PiggyBank />} onClick={() => showDetail(accountsDetail(s, 'HOSTEL', 'opening', R))} />
         <Stat tone="leaf" label="Receipts" value={inr(f.moneyIn)} sub={`${receiptCount} ${receiptCount === 1 ? 'receipt' : 'receipts'} this year`} icon={<HandCoins />} onClick={() => showDetail(accountsDetail(s, 'HOSTEL', 'in', R))} />
         <Stat tone="amber" label="Payments" value={inr(f.spent)} sub={`${Math.round(f.spentPct)}% of opening balance + receipts`} icon={<TrendingDown />} onClick={() => showDetail(accountsDetail(s, 'HOSTEL', 'spent', R))} />
         <Stat tone="leaf" solid label="Balance" value={inr(f.balance)} sub="Opening + receipts − payments" icon={<Wallet />} onClick={() => showDetail(accountsDetail(s, 'HOSTEL', 'balance', R))} />

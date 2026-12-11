@@ -545,6 +545,7 @@ function ExpenseView({ s, e, pending }: { s: State; e: HostelExpense; pending: b
           <Line label="Opening balance" value={inr(f.opening)} />
           <Line label="Receipts" value={inr(f.moneyIn)} />
           <Line label="Payments" value={inr(f.spent)} />
+          {f.transfersIn !== f.transfersOut && <Line label={f.transfersIn > f.transfersOut ? 'Moved in from other accounts' : 'Moved out to other accounts'} value={inr(Math.abs(f.transfersIn - f.transfersOut))} />}
           <Line label="Balance" value={inr(f.balance)} strong />
           <Rule />
           <Line label="Waiting for your approval" value={inr(f.pending)} />

@@ -122,7 +122,7 @@ export default function HostelOverview() {
 
       {/* the four hostel figures: every hostel account together */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat tone="sky" label="Opening balance" value={inr(f.opening)} sub="Brought forward on 1 April" icon={<PiggyBank />} />
+        <Stat tone="sky" label="Opening balance" value={inr(f.opening)} sub={`All ${accounts.length} hostel ${accounts.length === 1 ? 'account' : 'accounts'} · brought forward on 1 April`} icon={<PiggyBank />} />
         <Stat tone="leaf" label="Receipts" value={inr(f.moneyIn)} sub={`${receiptLines.count} ${receiptLines.count === 1 ? 'receipt' : 'receipts'} this year`} icon={<HandCoins />} />
         <Stat tone="amber" label="Payments" value={inr(f.spent)} sub={`${Math.round(f.spentPct)}% of opening balance + receipts`} icon={<TrendingDown />} />
         <Stat tone="leaf" solid label="Balance" value={inr(f.balance)} sub="Opening balance + receipts − payments" icon={<Wallet />} />

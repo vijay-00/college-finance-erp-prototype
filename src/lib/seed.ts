@@ -90,6 +90,18 @@ export const RECEIPT_HEADS: { id: string; desk: Desk; name: string; kind: 'grant
   { id: 'RH-FEES', desk: 'HOSTEL', name: 'Hostel fees', kind: 'fees', account: ACC.HOSTEL_FEES },
   { id: 'RH-INT-H', desk: 'HOSTEL', name: 'Bank interest', kind: 'other', account: ACC.BANK_INTEREST },
 ];
+/**
+ * The account groups a built-in receipt head fits, so the receipt form offers only the heads that make sense for the
+ * chosen account (fees into a fee account, deposits into a deposit account, and so on). A head not listed here, such as
+ * bank interest, other receipts or any head a desk adds, fits every account of its office. An account in a group no
+ * listed head names (one the desk added) is offered every head.
+ */
+export const RECEIPT_HEAD_GROUPS: Record<string, string[]> = {
+  'RH-FEE-C': ['Fees'],
+  'RH-CTC': ['Consultancy and funds'],
+  'RH-DEP': ['Deposits'],
+  'RH-SCH': ['Schemes and grants', 'Student activities'],
+};
 /** Payment heads for college accounts other than the Block Grant (which pays against its budget heads). The Assistant can add more. */
 export const COLLEGE_PAYMENT_HEADS = ['Refunds to students', 'Refund of deposits', 'Remittance to university', 'Remittance to government', 'Scholarships and stipends', 'Honorarium and remuneration', 'Purchases', 'Repairs and maintenance', 'Student activities', 'Insurance premium', 'Other payments'];
 /** Names offered when a desk adds a payment head. */

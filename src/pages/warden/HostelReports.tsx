@@ -133,7 +133,7 @@ export default function HostelReports() {
   const f = useMemo(() => accountsTotal(accounts), [accounts]);
   const flow = useMemo(() => {
     const y0 = +s.fy.slice(0, 4);
-    return accountsFlow(s, accounts.map(a => a.account.id)).map((m, i) => ({ ...m, label: `${m.month} ${i < 9 ? y0 : y0 + 1}`, closing: f.opening + m.received - m.spent }));
+    return accountsFlow(s, accounts.map(a => a.account.id)).map((m, i) => ({ ...m, label: `${m.month} ${i < 9 ? y0 : y0 + 1}`, closing: f.opening + m.received - m.spent + m.moved }));
   }, [s, accounts, f.opening]);
 
   const sheet: Sheet = useMemo(() => {
