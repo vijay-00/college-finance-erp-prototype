@@ -15,6 +15,18 @@ const draftReceipts = (s: State, desk: Desk) => s.receipts.filter(r => r.status 
 const ACCOUNTS: NavItem = { to: 'accounts', label: 'Accounts', icon: Landmark };
 /** The statements the office prepares for the yearly audit. Sits right after "Receipts and payments" on every desk. */
 const STATEMENTS: NavItem = { to: 'statements', label: 'Audit statements', icon: ScrollText };
+/**
+ * The college's books, the same six on the Assistant's, the Superintendent's and the Principal's desks.
+ * Only the Assistant matches bank statement lines; the other desks see the reconciliation read-only.
+ */
+const books = (bankCount?: NavItem['count']): NavGroup => ({ title: 'Books', items: [
+  { to: 'receipts-payments', label: 'Receipts and payments', icon: FileText },
+  STATEMENTS,
+  { to: 'ledger', label: 'General ledger', icon: BookOpen },
+  { to: 'daybook', label: 'Day book', icon: BookText },
+  { to: 'trial-balance', label: 'Trial balance', icon: Scale },
+  { to: 'bank', label: 'Bank reconciliation', icon: ClipboardCheck, count: bankCount },
+] });
 
 export const NAV: Record<Role, NavGroup[]> = {
   ACCOUNTANT: [
@@ -29,14 +41,7 @@ export const NAV: Record<Role, NavGroup[]> = {
       { to: 'purchases', label: 'Purchase management', icon: ShoppingCart, count: s => s.purchases.filter(p => p.status === 'Approved' || p.status === 'Returned').length },
       { to: 'tenders', label: 'Tender management', icon: Gavel, count: s => s.tenders.filter(t => t.status === 'Returned').length },
     ] },
-    { title: 'Books', items: [
-      { to: 'receipts-payments', label: 'Receipts and payments', icon: FileText },
-      STATEMENTS,
-      { to: 'ledger', label: 'General ledger', icon: BookOpen },
-      { to: 'daybook', label: 'Day book', icon: BookText },
-      { to: 'trial-balance', label: 'Trial balance', icon: Scale },
-      { to: 'bank', label: 'Bank reconciliation', icon: ClipboardCheck, count: s => s.bankLines.filter(l => !l.matchedJournalId).length },
-    ] },
+    books(s => s.bankLines.filter(l => !l.matchedJournalId).length),
     { title: 'Records', items: [
       { to: 'documents', label: 'Documents', icon: FolderOpen },
       { to: 'reports', label: 'Reports', icon: FileBarChart },
@@ -55,9 +60,8 @@ export const NAV: Record<Role, NavGroup[]> = {
       { to: 'tenders', label: 'Tender review', icon: Gavel, count: s => s.tenders.filter(t => t.status === 'Pending Verification').length },
       { to: 'history', label: 'Approval history', icon: History },
     ] },
+    books(),
     { title: 'Records', items: [
-      { to: 'receipts-payments', label: 'Receipts and payments', icon: FileText },
-      STATEMENTS,
       { to: 'documents', label: 'Documents', icon: FolderOpen },
       { to: 'reports', label: 'Reports', icon: FileBarChart },
     ] },
@@ -72,15 +76,8 @@ export const NAV: Record<Role, NavGroup[]> = {
       { to: 'receipts', label: 'Receipts', icon: HandCoins },
       { to: 'budget', label: 'Budget monitoring', icon: Activity },
       { to: 'hostel', label: 'Hostel management', icon: BedDouble },
-      { to: 'bank', label: 'Bank reconciliation', icon: ClipboardCheck },
     ] },
-    { title: 'Books', items: [
-      { to: 'receipts-payments', label: 'Receipts and payments', icon: FileText },
-      STATEMENTS,
-      { to: 'ledger', label: 'General ledger', icon: BookOpen },
-      { to: 'daybook', label: 'Day book', icon: BookText },
-      { to: 'trial-balance', label: 'Trial balance', icon: Scale },
-    ] },
+    books(),
     { title: 'Records', items: [
       { to: 'reports', label: 'Reports', icon: FileBarChart },
       { to: 'documents', label: 'Documents', icon: FolderOpen },

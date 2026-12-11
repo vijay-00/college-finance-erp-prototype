@@ -81,6 +81,10 @@ export default function App() {
         <Route path="payments" element={<BillVerification />} />
         <Route path="receipts-payments" element={<ReceiptsPayments />} />
         <Route path="statements" element={<AuditStatements />} />
+        <Route path="ledger" element={<GeneralLedger />} />
+        <Route path="daybook" element={<DayBook />} />
+        <Route path="trial-balance" element={<TrialBalance />} />
+        <Route path="bank" element={<BankReconciliation />} />
         <Route path="sanctions" element={<Navigate to="/superintendent/receipts" replace />} />
         <Route path="bills" element={<Navigate to="/superintendent/payments" replace />} />
         <Route path="purchases" element={<PurchaseVerification />} />
