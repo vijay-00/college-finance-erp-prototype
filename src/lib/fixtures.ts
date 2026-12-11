@@ -238,39 +238,48 @@ function loaded(b: Builder) {
   transfer(b, '2026-07-10', 'A-CTC', 'A-SDF', 240000, 'Share of consultancy income, April to June');
   transfer(b, '2026-07-10', 'A-CTC', 'A-CRP', 300000, 'Share of consultancy income, April to June');
 
-  // --- purchases ---
-  const pr = (date: string, headCode: string, title: string, justification: string, items: [string, number, number][], quotes: [string, number, number][], status: Data['purchases'][number]['status'], selected?: string) => {
+  // --- purchases: every one goes need → tender → award → order ---
+  type Stage = Data['purchases'][number]['status'];
+  const ORDER: Stage[] = ['Draft', 'Need Verification', 'Need Approval', 'Ready to Tender', 'Tender Open', 'Award Verification', 'Award Approval', 'Ordered', 'Received'];
+  const pr = (date: string, headCode: string, title: string, justification: string, items: [string, number, number][], status: Stage,
+    tender?: { scope: string; bids: [string, number, number, boolean][]; recommended?: string }) => {
     const id = b.id('PR');
     const history: HistoryEvent[] = [];
-    b.ev('Purchase', id, history, date, 'ACCOUNTANT', status === 'Draft' ? 'Requisition drafted' : 'Requisition submitted for verification');
-    if (['Pending Principal Approval', 'Approved', 'Ordered', 'Received'].includes(status)) b.ev('Purchase', id, history, addDays(date, 1), 'SUPERINTENDENT', 'Verified and forwarded to Principal', 'Budget available. Lowest technically suitable quotation recommended.');
-    if (['Approved', 'Ordered', 'Received'].includes(status)) b.ev('Purchase', id, history, addDays(date, 3), 'PRINCIPAL', 'Approved');
-    const p: Data['purchases'][number] = { id, reqNo: b.num('PR-'), date, headId: headId(headCode), title, justification, items: items.map(([name, qty, rate]) => ({ name, qty, rate })), quotations: quotes.map(([vendorId, amount, deliveryDays]) => ({ vendorId, amount, deliveryDays })), selectedVendorId: selected, status, history };
-    if (status === 'Ordered' || status === 'Received') { p.poNo = b.num('PO-'); b.ev('Purchase', id, history, addDays(date, 4), 'ACCOUNTANT', `Purchase order ${p.poNo} issued`); }
-    if (status === 'Received') { p.grnDate = addDays(date, 16); b.ev('Purchase', id, history, p.grnDate, 'ACCOUNTANT', 'Goods received and recorded'); }
+    const at = (k: Stage) => ORDER.indexOf(status) >= ORDER.indexOf(k);
+    const p: Data['purchases'][number] = { id, reqNo: b.num('PR-'), date, headId: headId(headCode), title, justification, items: items.map(([name, qty, rate]) => ({ name, qty, rate })), status, history };
+    b.ev('Purchase', id, history, date, 'ACCOUNTANT', at('Need Verification') ? 'Requisition submitted for verification' : 'Requisition drafted');
+    if (at('Need Approval')) b.ev('Purchase', id, history, addDays(date, 1), 'SUPERINTENDENT', 'Need verified and forwarded to Principal', 'Budget available under the head.');
+    if (at('Ready to Tender')) b.ev('Purchase', id, history, addDays(date, 2), 'PRINCIPAL', 'Need approved');
+    if (at('Tender Open') && tender) {
+      const refNo = b.num('TPG/TN/26-27/', 2);
+      p.tender = { refNo, published: addDays(date, 3), deadline: addDays(date, 24), scope: tender.scope, eligibility: 'Registered suppliers who have completed three similar supplies or works in the last five years.', bids: tender.bids.map(([vendorId, amount, technicalScore, qualified]) => ({ vendorId, amount, technicalScore, qualified })) };
+      b.ev('Purchase', id, history, addDays(date, 3), 'ACCOUNTANT', `Tender ${refNo} published`);
+      b.doc(`${refNo.replace(/\//g, '-')}-notice.pdf`, 'Tender Documents', addDays(date, 3), refNo, 'ACCOUNTANT', ['ACCOUNTANT', 'SUPERINTENDENT', 'PRINCIPAL']);
+      if (at('Award Verification')) { p.tender.recommendedVendorId = tender.recommended; b.ev('Purchase', id, history, addDays(date, 25), 'ACCOUNTANT', 'Bid evaluation sent for review'); }
+      if (at('Award Approval')) b.ev('Purchase', id, history, addDays(date, 26), 'SUPERINTENDENT', 'Bid evaluation verified and forwarded to Principal');
+      if (at('Ordered')) {
+        const bid = p.tender.bids.find(x => x.vendorId === tender.recommended)!;
+        p.award = { vendorId: bid.vendorId, amount: bid.amount, poNo: b.num('PO-'), date: addDays(date, 28) };
+        b.ev('Purchase', id, history, p.award.date, 'PRINCIPAL', 'Tender approved and awarded');
+        b.ev('Purchase', id, history, p.award.date, 'PRINCIPAL', `Purchase order ${p.award.poNo} issued`);
+      }
+      if (at('Received')) { p.grnDate = addDays(date, 40); b.ev('Purchase', id, history, p.grnDate, 'ACCOUNTANT', 'Goods received and recorded'); }
+    }
     d.purchases.push(p);
   };
-  pr('2026-10-12', '05 05', 'Laboratory stools, 60 nos', 'Existing stools in the chemistry lab are damaged.', [['Revolving lab stool', 60, 2400]], [['V5', 144000, 14], ['V18', 151200, 10]], 'Received', 'V5');
-  pr('2026-11-18', '05 05', 'Library book racks, 12 nos', 'New arrivals have no shelf space.', [['Steel book rack, 6 shelves', 12, 18500]], [['V5', 222000, 21], ['V18', 236400, 15]], 'Ordered', 'V5');
-  pr('2026-12-04', '76 01', '40 lab computers', 'Computer centre systems are over eight years old and fail during practical examinations.', [['Desktop computer, i5, 16 GB', 40, 44500], ['Network switch, 24 port', 2, 40000]], [['V6', 1860000, 21], ['V19', 1942000, 14], ['V20', 1988500, 30]], 'Pending Principal Approval', 'V6');
-  pr('2026-12-06', '47 01', 'Workshop safety equipment', 'Annual replacement of gloves, goggles and aprons.', [['Safety goggles', 120, 180], ['Leather gloves, pair', 120, 260], ['Workshop apron', 120, 420]], [['V11', 103200, 7], ['V23', 109800, 10]], 'Pending Verification', 'V11');
-  pr('2026-12-07', '47 01', 'Gym equipment', 'Students have asked for a basic gym.', [['Multi-gym station', 1, 185000], ['Dumbbell set', 4, 9500]], [], 'Draft');
-
-  // --- tenders ---
-  const tn = (date: string, headCode: string, title: string, description: string, estimate: number, bids: [string, number, number, boolean][], status: Data['tenders'][number]['status'], recommended?: string) => {
-    const id = b.id('T');
-    const history: HistoryEvent[] = [];
-    b.ev('Tender', id, history, date, 'ACCOUNTANT', 'Tender created and published');
-    if (status !== 'Published') b.ev('Tender', id, history, addDays(date, 22), 'ACCOUNTANT', 'Bids opened, evaluation completed and sent for review');
-    if (status === 'Pending Principal Approval' || status === 'Awarded') b.ev('Tender', id, history, addDays(date, 24), 'SUPERINTENDENT', 'Comparative statement verified and forwarded to Principal');
-    const t: Data['tenders'][number] = { id, refNo: b.num('TPG/TN/26-27/', 2), title, description, headId: headId(headCode), estimate, published: date, deadline: addDays(date, 21), eligibility: 'Registered suppliers who have completed three similar supplies or works in the last five years.', bids: bids.map(([vendorId, amount, technicalScore, qualified]) => ({ vendorId, amount, technicalScore, qualified })), recommendedVendorId: recommended, status, history };
-    if (status === 'Awarded') { t.awardedVendorId = recommended; t.poNo = b.num('PO-'); b.ev('Tender', id, history, addDays(date, 27), 'PRINCIPAL', 'Tender approved and awarded'); }
-    d.tenders.push(t);
-    b.doc(`${t.refNo.replace(/\//g, '-')}-notice.pdf`, 'Tender Documents', date, t.refNo, 'ACCOUNTANT', ['ACCOUNTANT', 'SUPERINTENDENT', 'PRINCIPAL']);
-  };
-  tn('2026-08-03', '19 01', 'Supply and installation of a CNC trainer lathe', 'One CNC trainer lathe with tooling, installation and training for the workshop.', 1250000, [['V1', 1168000, 82, true], ['V13', 1214000, 76, true], ['V14', 1296000, 58, false]], 'Awarded', 'V1');
-  tn('2026-11-10', '19 01', 'Supply of a compression testing machine, 2000 kN', 'One digital compression testing machine with accessories for the concrete lab.', 1200000, [['V1', 1143000, 84, true], ['V13', 1171000, 79, true], ['V14', 1237500, 71, true], ['V11', 1099000, 52, false], ['V23', 1260000, 66, true]], 'Pending Principal Approval', 'V1');
-  tn('2026-11-27', '19 02', 'Annual maintenance of electrical installations', 'Comprehensive annual maintenance contract for HT/LT installations and generators.', 880000, [['V2', 842000, 0, true], ['V15', 861500, 0, true]], 'Published');
+  pr('2026-07-20', '19 01', 'Supply and installation of a CNC trainer lathe', 'The workshop has no CNC machine for the revised syllabus.', [['CNC trainer lathe with tooling, installation and training', 1, 1250000]], 'Received',
+    { scope: 'One CNC trainer lathe with tooling, installation and training for the workshop.', bids: [['V1', 1098000, 82, true], ['V13', 1152000, 76, true], ['V14', 1296000, 58, false]], recommended: 'V1' });
+  pr('2026-09-14', '05 05', 'Laboratory stools, 60 nos', 'Existing stools in the chemistry lab are damaged.', [['Revolving lab stool', 60, 2400]], 'Ordered',
+    { scope: 'Supply of 60 revolving laboratory stools, steel frame, height adjustable.', bids: [['V5', 144000, 0, true], ['V18', 151200, 0, true]], recommended: 'V5' });
+  pr('2026-10-28', '19 01', 'Supply of a compression testing machine, 2000 kN', 'The concrete lab machine is beyond repair.', [['Digital compression testing machine, 2000 kN, with accessories', 1, 1200000]], 'Award Approval',
+    { scope: 'One digital compression testing machine with accessories for the concrete lab.', bids: [['V1', 1143000, 84, true], ['V13', 1171000, 79, true], ['V14', 1237500, 71, true], ['V11', 1099000, 52, false], ['V23', 1260000, 66, true]], recommended: 'V1' });
+  pr('2026-11-08', '76 01', '40 lab computers', 'Computer centre systems are over eight years old and fail during practical examinations.', [['Desktop computer, i5, 16 GB', 40, 44500], ['Network switch, 24 port', 2, 40000]], 'Award Approval',
+    { scope: 'Supply and installation of 40 desktop computers and two 24-port network switches.', bids: [['V6', 1860000, 80, true], ['V19', 1942000, 78, true], ['V20', 1988500, 74, true]], recommended: 'V6' });
+  pr('2026-11-20', '19 02', 'Annual maintenance of electrical installations', 'The previous contract ends in December.', [['Comprehensive annual maintenance, HT/LT installations and generators', 1, 880000]], 'Tender Open',
+    { scope: 'Comprehensive annual maintenance contract for HT/LT installations and generators.', bids: [['V2', 842000, 0, true], ['V15', 861500, 0, true]] });
+  pr('2026-12-02', '05 05', 'Library book racks, 12 nos', 'New arrivals have no shelf space.', [['Steel book rack, 6 shelves', 12, 18500]], 'Ready to Tender');
+  pr('2026-12-06', '47 01', 'Workshop safety equipment', 'Annual replacement of gloves, goggles and aprons.', [['Safety goggles', 120, 180], ['Leather gloves, pair', 120, 260], ['Workshop apron', 120, 420]], 'Need Verification');
+  pr('2026-12-07', '47 01', 'Gym equipment', 'Students have asked for a basic gym.', [['Multi-gym station', 1, 185000], ['Dumbbell set', 4, 9500]], 'Draft');
 
   // --- hostel collections: two instalments and a mess advance ---
   const coll: [string, Student, number, string, string][] = [];
@@ -353,12 +362,12 @@ function loaded(b: Builder) {
   // --- unread notifications waiting in each inbox ---
   b.note('2026-12-06', 'PRINCIPAL', 'Budget awaiting approval', 'Revised budget after the 3rd instalment was submitted by the Superintendent.', '/principal/approvals?tab=budgets');
   b.note('2026-12-05', 'PRINCIPAL', 'Payments awaiting approval', '4 verified payments are waiting for your decision.', '/principal/approvals?tab=bills');
-  b.note('2026-12-05', 'PRINCIPAL', 'Purchase awaiting approval', 'PR for 40 lab computers was verified and forwarded.', '/principal/approvals?tab=purchases');
-  b.note('2026-12-04', 'PRINCIPAL', 'Tender awaiting approval', 'Compression testing machine: comparative statement is ready.', '/principal/approvals?tab=tenders');
+  b.note('2026-12-05', 'PRINCIPAL', 'Tender award awaiting approval', '40 lab computers: the bid evaluation was verified and forwarded.', '/principal/approvals?tab=purchases');
+  b.note('2026-12-04', 'PRINCIPAL', 'Tender award awaiting approval', 'Compression testing machine: comparative statement is ready.', '/principal/approvals?tab=purchases');
   b.note('2026-12-05', 'PRINCIPAL', 'Re-appropriation awaiting your order', '₹1,50,000 from Furniture to Machinery and Equipment · Maintenance.', '/principal/approvals?tab=reapp');
   b.note('2026-12-07', 'PRINCIPAL', 'Hostel payment awaiting approval', '3 hostel payments were submitted by the Warden.', '/principal/approvals?tab=hostel');
   b.note('2026-12-06', 'SUPERINTENDENT', 'New payments awaiting verification', '4 payments were submitted by the Assistant.', '/superintendent/payments');
-  b.note('2026-12-06', 'SUPERINTENDENT', 'Purchase request submitted', 'Workshop safety equipment needs verification.', '/superintendent/purchases');
+  b.note('2026-12-06', 'SUPERINTENDENT', 'Purchase need to verify', 'Workshop safety equipment needs verification.', '/superintendent/purchases');
   b.note('2026-10-09', 'PRINCIPAL', 'Block Grant instalment recorded', '3rd instalment of ₹1,20,00,000 was posted to the Block Grant account.', '/principal/receipts', true);
   b.note('2026-12-04', 'ACCOUNTANT', 'Payments approved', '2 payments were approved by the Principal and are ready to pay.', '/accountant/payments');
   b.note('2026-12-02', 'ACCOUNTANT', 'Payment returned', 'Sports day trophies payment was returned for correction.', '/accountant/payments');

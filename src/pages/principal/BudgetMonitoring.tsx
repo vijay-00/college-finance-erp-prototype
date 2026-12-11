@@ -107,7 +107,7 @@ export default function BudgetMonitoring() {
       <div className="five-up">
         <Stat tone="brand" solid icon={<BadgeCheck />} label="Approved budget" value={inr(m.approved)} sub={`${m.budgets} ${m.budgets === 1 ? 'budget' : 'budgets'} approved`} />
         <Stat tone="leaf" icon={<BadgeIndianRupee />} label="Paid" value={inr(m.paid)} sub="Paid and posted to the ledger" />
-        <Stat tone="amber" icon={<Hourglass />} label="Committed" value={inr(m.committed)} sub="Payments submitted, not yet paid" />
+        <Stat tone="amber" icon={<Hourglass />} label="Committed" value={inr(m.committed)} sub="Unpaid payments and purchase orders awarded" />
         <Stat tone={m.available < 0 ? 'rose' : 'sky'} icon={<Wallet />} label="Available" value={inr(m.available)} sub="Approved less paid and committed" />
         <Stat tone="brand" icon={<Gauge />} label="Overall utilisation" value={`${Math.round(m.used)}%`} sub={m.high ? `${m.high} ${m.high === 1 ? 'head is' : 'heads are'} above 90%` : 'No head is above 90%'} />
       </div>

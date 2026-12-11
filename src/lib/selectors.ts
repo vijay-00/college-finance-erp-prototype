@@ -1,6 +1,6 @@
 // Pure read-only calculations over the data. Every figure on screen comes from here,
 // and money figures are always derived from posted journals, never copied from other screens.
-import type { Account, Bill, Budget, Data, Desk, Fund, HostelExpense, Journal, Purchase, Tender } from './types';
+import type { Account, Bill, Bid, Budget, Data, Desk, Fund, HostelExpense, Journal, Purchase } from './types';
 import { ACC, BLOCK_GRANT, GRANT_HEAD, HOSTEL_FEES_HEAD, MAIN_HOSTEL, RECEIPT_HEAD_GROUPS, expenseAccount } from './seed';
 import { MONTHS, daysBetween, fyMonthIndex } from './format';
 
@@ -92,9 +92,11 @@ export const isCommitted = (b: Bill) => b.status === 'Pending Verification' || b
 /**
  * One budget head. `allocated` is what approved budgets gave it plus budget moved in by the Principal's note orders,
  * less budget moved out. `reservedOut` is budget in a note waiting for the Principal, which cannot be spent meanwhile.
+ * `committed` is payments in the workflow plus `held`: what awarded purchase orders hold on the head until they are paid.
+ * `excludePurchaseId` leaves one order's hold out, so a payment against that order is checked once, not twice.
  */
-export interface HeadRow { headId: string; code: string; name: string; budgeted: number; movedIn: number; movedOut: number; reservedOut: number; allocated: number; paid: number; committed: number; available: number; usedPct: number }
-export function headRow(d: Data, headId: string, excludeBillId?: string, excludeMoveId?: string): HeadRow {
+export interface HeadRow { headId: string; code: string; name: string; budgeted: number; movedIn: number; movedOut: number; reservedOut: number; allocated: number; paid: number; committed: number; held: number; available: number; usedPct: number }
+export function headRow(d: Data, headId: string, excludeBillId?: string, excludeMoveId?: string, excludePurchaseId?: string): HeadRow {
   const head = d.heads.find(h => h.id === headId)!;
   const budgeted = sum(d.budgets.filter(b => b.status === 'Approved').flatMap(b => b.lines.filter(l => l.headId === headId).map(l => l.amount)));
   const moves = d.reappropriations ?? [];
@@ -104,17 +106,37 @@ export function headRow(d: Data, headId: string, excludeBillId?: string, exclude
   const allocated = budgeted + movedIn - movedOut;
   const bills = d.bills.filter(b => b.headId === headId && b.id !== excludeBillId);
   const paid = sum(bills.filter(b => b.status === 'Paid').map(b => b.amount));
-  const committed = sum(bills.filter(isCommitted).map(b => b.amount));
-  return { headId, code: head?.code ?? '', name: head?.name ?? headId, budgeted, movedIn, movedOut, reservedOut, allocated, paid, committed, available: allocated - paid - committed - reservedOut, usedPct: allocated > 0 ? ((paid + committed + reservedOut) / allocated) * 100 : 0 };
+  const skip = excludePurchaseId ?? d.bills.find(b => b.id === excludeBillId)?.purchaseId;
+  const held = sum((d.purchases ?? []).filter(p => p.headId === headId && p.id !== skip).map(p => purchaseHeld(d, p)));
+  const committed = sum(bills.filter(isCommitted).map(b => b.amount)) + held;
+  return { headId, code: head?.code ?? '', name: head?.name ?? headId, budgeted, movedIn, movedOut, reservedOut, allocated, paid, committed, held, available: allocated - paid - committed - reservedOut, usedPct: allocated > 0 ? ((paid + committed + reservedOut) / allocated) * 100 : 0 };
 }
 export const headRows = (d: Data): HeadRow[] => d.heads.map(h => headRow(d, h.id));
 export const budgetTotal = (b: Budget) => sum(b.lines.map(l => l.amount));
 export const approvedBudgetTotal = (d: Data) => sum(d.budgets.filter(b => b.status === 'Approved').map(budgetTotal));
 export const sanctionTotal = (d: Data) => sum(d.sanctions.filter(s => s.status === 'Posted').map(s => s.amount));
 export const collectionTotal = (d: Data) => sum(d.collections.map(c => c.amount));
+/** The requisition's estimate: items at their estimated rates. */
 export const purchaseTotal = (p: Purchase) => sum(p.items.map(i => i.qty * i.rate));
-export const purchaseQuote = (p: Purchase) => p.quotations.find(q => q.vendorId === p.selectedVendorId)?.amount ?? purchaseTotal(p);
-export const lowestBid = (t: Tender) => [...t.bids].filter(b => b.qualified).sort((a, b) => a.amount - b.amount)[0];
+/** Technically qualified bids, lowest first. */
+export const qualifiedBids = (p: Purchase): Bid[] => [...(p.tender?.bids ?? [])].filter(b => b.qualified).sort((a, b) => a.amount - b.amount);
+export const lowestBid = (p: Purchase): Bid | undefined => qualifiedBids(p)[0];
+export const recommendedBid = (p: Purchase): Bid | undefined => p.tender?.bids.find(b => b.vendorId === p.tender?.recommendedVendorId);
+/** What the purchase is worth where it stands: the awarded amount, else the recommended bid, else the estimate. */
+export const purchaseValue = (p: Purchase) => p.award?.amount ?? recommendedBid(p)?.amount ?? purchaseTotal(p);
+/** The two places a purchase waits for the Superintendent and the Principal: its need, then its award. */
+export const purchaseStage = (p: Purchase): 'need' | 'award' | undefined =>
+  p.status === 'Need Verification' || p.status === 'Need Approval' ? 'need' : p.status === 'Award Verification' || p.status === 'Award Approval' ? 'award' : undefined;
+export const isOnOrder = (p: Purchase) => p.status === 'Ordered' || p.status === 'Received';
+/** Payments raised against the purchase order. */
+export const purchaseBills = (d: Data, p: Purchase) => d.bills.filter(b => b.purchaseId === p.id);
+export const purchasePaid = (d: Data, p: Purchase) => sum(purchaseBills(d, p).filter(b => b.status === 'Paid').map(b => b.amount));
+/** Order value not yet in any payment (a rejected one gives its share back). `excludeBillId` leaves out the payment being edited. */
+export const orderLeft = (d: Data, p: Purchase, excludeBillId?: string) =>
+  p.award ? p.award.amount - sum(purchaseBills(d, p).filter(b => b.status !== 'Rejected' && b.id !== excludeBillId).map(b => b.amount)) : 0;
+/** Budget the order holds on its head: the awarded amount not yet covered by a payment that is submitted, approved or paid. */
+export const purchaseHeld = (d: Data, p: Purchase) =>
+  p.award && isOnOrder(p) ? Math.max(0, p.award.amount - sum(purchaseBills(d, p).filter(b => isCommitted(b) || b.status === 'Paid').map(b => b.amount))) : 0;
 export const vendorName = (d: Data, id?: string) => d.vendors.find(v => v.id === id)?.name ?? '—';
 export const headName = (d: Data, id: string) => d.heads.find(h => h.id === id)?.name ?? '—';
 export const studentName = (d: Data, id: string) => d.students.find(s => s.id === id)?.name ?? '—';
@@ -122,7 +144,7 @@ export const studentName = (d: Data, id: string) => d.students.find(s => s.id ==
 /** Date an item last changed hands — used for "days waiting". */
 export const lastEventAt = (x: { history: { at: string }[] }) => x.history[x.history.length - 1]?.at ?? '';
 
-export type ApprovalKind = 'bills' | 'budgets' | 'reapp' | 'purchases' | 'tenders' | 'hostel';
+export type ApprovalKind = 'bills' | 'budgets' | 'reapp' | 'purchases' | 'hostel';
 export interface ApprovalItem { kind: ApprovalKind; kindLabel: string; id: string; title: string; sub: string; amount: number; since: string; daysWaiting: number; stage: string }
 /** Everything sitting on the Principal's desk, oldest first. */
 export function principalQueue(d: Data, today: string): ApprovalItem[] {
@@ -132,15 +154,15 @@ export function principalQueue(d: Data, today: string): ApprovalItem[] {
     ...d.bills.filter(b => b.status === 'Pending Principal Approval').map(b => mk('bills', 'Payment', b.id, `Payment ${b.billNo.slice(-4)} · ${b.headId ? headName(d, b.headId) : b.category ?? accountLabel(d, b.fund)}`, b.vendor, b.amount, lastEventAt(b), 'Verified')),
     ...d.budgets.filter(b => b.status === 'Submitted').map(b => mk('budgets', 'Budget', b.id, b.title, `${b.lines.length} budget heads`, budgetTotal(b), lastEventAt(b), 'Submitted')),
     ...(d.reappropriations ?? []).filter(m => m.status === 'Submitted').map(m => mk('reapp', 'Re-appropriation', m.id, `${headName(d, m.fromHeadId)} to ${headName(d, m.toHeadId)}`, 'Budget moved between heads', m.amount, lastEventAt(m), 'Submitted')),
-    ...d.purchases.filter(p => p.status === 'Pending Principal Approval').map(p => mk('purchases', 'Purchase', p.id, p.title, `${p.reqNo} · ${p.quotations.length} quotations`, purchaseQuote(p), lastEventAt(p), 'Verified')),
-    ...d.tenders.filter(t => t.status === 'Pending Principal Approval').map(t => mk('tenders', 'Tender', t.id, t.title, `${t.refNo} · ${t.bids.length} bids`, lowestBid(t)?.amount ?? t.estimate, lastEventAt(t), 'Verified')),
+    ...d.purchases.filter(p => p.status === 'Need Approval').map(p => mk('purchases', 'Purchase need', p.id, p.title, `${p.reqNo} · estimate before tender`, purchaseTotal(p), lastEventAt(p), 'Verified')),
+    ...d.purchases.filter(p => p.status === 'Award Approval').map(p => mk('purchases', 'Tender award', p.id, p.title, `${p.tender?.refNo ?? p.reqNo} · ${p.tender?.bids.length ?? 0} bids`, purchaseValue(p), lastEventAt(p), 'Verified')),
     ...d.expenses.filter(e => e.status === 'Pending Principal Approval').map(e => mk('hostel', 'Hostel', e.id, e.description, `Warden · ${e.category}`, e.amount, lastEventAt(e), 'Pending')),
   ];
   return out.sort((a, b) => a.since.localeCompare(b.since));
 }
 export function principalCounts(d: Data, today: string): Record<ApprovalKind, number> & { total: number } {
   const q = principalQueue(d, today);
-  const c = { bills: 0, budgets: 0, reapp: 0, purchases: 0, tenders: 0, hostel: 0, total: q.length };
+  const c = { bills: 0, budgets: 0, reapp: 0, purchases: 0, hostel: 0, total: q.length };
   q.forEach(i => { c[i.kind]++; });
   return c;
 }
@@ -342,6 +364,7 @@ export function checks(d: Data): Check[] {
   const rows = headRows(d);
   add('Budget moved between heads leaves the Block Grant budget total unchanged', sum(rows.map(r => r.movedIn)) === sum(rows.map(r => r.movedOut)));
   add('No budget head is overspent (paid + committed ≤ approved)', rows.every(r => r.paid + r.committed <= r.allocated), rows.filter(r => r.paid + r.committed > r.allocated).map(r => r.name).join(', '));
+  add('Payments against each purchase order add up to no more than the order, and go to the awarded vendor', d.purchases.every(p => orderLeft(d, p) >= 0 && purchaseBills(d, p).every(b => !!p.award && b.headId === p.headId && b.vendor === vendorName(d, p.award.vendorId))), d.purchases.filter(p => orderLeft(d, p) < 0).map(p => p.reqNo).join(', '));
   add('Every Block Grant payment in the workflow sits on an approved budget head', d.bills.filter(b => b.fund === BLOCK_GRANT && b.status !== 'Draft' && b.status !== 'Rejected' && b.status !== 'Returned').every(b => headRow(d, b.headId).allocated > 0));
   const posted = (refType: string, id: string) => d.journals.filter(j => j.refType === refType && j.refId === id).length;
   add('Paid payments are posted exactly once; unpaid payments are not posted', d.bills.every(b => posted('Payment', b.id) === (b.status === 'Paid' ? 1 : 0)));

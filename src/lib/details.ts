@@ -2,11 +2,11 @@
 // what the pop-up card shows: the figure, three to five lines that explain it, a note and where to go next.
 // Words: a college or hostel record of money going out is a "payment", money coming in is a "receipt".
 // (Underneath they are still s.bills, s.expenses, s.collections and s.sanctions.)
-import type { AuditEvent, Bill, Budget, Collection, Data, Fund, HostelExpense, Journal, Purchase, Role, Tender } from './types';
+import type { AuditEvent, Bill, Budget, Collection, Data, Fund, HostelExpense, Journal, Purchase, Role } from './types';
 import { ROLE_PATH } from './types';
 import { BLOCK_GRANT, HOSTEL_FEES_HEAD, INSTALMENT, MAIN_HOSTEL } from './seed';
 import {
-  accountLabel, accountName, accountNote, accountRows, bankAmount, bankOf, budgetTotal, deskOf, fundSummary, fundsOf, headRow, lowestBid, monthlyFlow, netTransfer, purchaseQuote,
+  accountLabel, accountName, accountNote, accountRows, bankAmount, bankOf, budgetTotal, deskOf, fundSummary, fundsOf, headRow, lowestBid, monthlyFlow, netTransfer, purchaseTotal, purchaseValue, recommendedBid,
   receiptHeadName, receiptsByHead, studentPaid, vendorName, type AccountRow, type ApprovalItem, type ApprovalKind, type FundSummary, type HeadRow,
 } from './selectors';
 import { fmtDate, fyStart, inr, pct } from './format';
@@ -415,20 +415,22 @@ export function billsDetail(kicker: string, label: string, sub: string, tone: De
   return { kicker, tone, label, value: inr(sum(list.map(b => b.amount))), sub: `${plural(list.length, 'payment')} · ${sub}`, title: 'Payments here now', rows, empty, note, action };
 }
 
+/** Purchases whose need waits for the Superintendent: the requisition at its estimate, before any tender. */
 export function purchasesDetail(s: S, list: Purchase[], role: Role): Detail {
   return {
-    kicker: 'Waiting at your desk', tone: list.length ? 'amber' : 'neutral', label: 'Purchases awaiting verification', value: inr(sum(list.map(purchaseQuote))), sub: plural(list.length, 'requisition'), title: 'Requisitions here now',
-    rows: list.slice(0, 5).map(p => ({ label: p.title, sub: `${p.reqNo} · ${plural(p.quotations.length, 'quotation')} · ${vendorName(s, p.selectedVendorId)}`, value: inr(purchaseQuote(p)) })),
-    empty: 'No purchase request is waiting. They arrive here when the Assistant submits a requisition.',
-    note: list.length ? 'Check the quotations and the recommended vendor, then forward to the Principal.' : undefined, action: to(role, 'purchases', 'Open purchase verification'),
+    kicker: 'Waiting at your desk', tone: list.length ? 'amber' : 'neutral', label: 'Purchase needs to verify', value: inr(sum(list.map(purchaseTotal))), sub: `${plural(list.length, 'requisition')} · estimated value`, title: 'Requisitions here now',
+    rows: list.slice(0, 5).map(p => ({ label: p.title, sub: `${p.reqNo} · ${plural(p.items.length, 'item')} · ${headLabel(s, p.headId)}`, value: inr(purchaseTotal(p)) })),
+    empty: 'No purchase need is waiting. They arrive here when the Assistant submits a requisition.',
+    note: list.length ? 'Check the need and that the head has budget for the estimate. Once the Principal approves it, the tender is published.' : undefined, action: to(role, 'purchases', 'Open purchase verification'),
   };
 }
-export function tendersDetail(s: S, list: Tender[], role: Role): Detail {
+/** Purchases whose tender evaluation waits for the Superintendent: the recommended bid that the award would hold on the head. */
+export function tendersDetail(s: S, list: Purchase[], role: Role): Detail {
   return {
-    kicker: 'Waiting at your desk', tone: list.length ? 'amber' : 'neutral', label: 'Tenders awaiting review', value: inr(sum(list.map(t => t.estimate))), sub: `${plural(list.length, 'tender')} · estimated value`, title: 'Tenders here now',
-    rows: list.slice(0, 5).map(t => ({ label: t.title, sub: `${t.refNo} · ${plural(t.bids.length, 'bid')}`, value: inr(lowestBid(t)?.amount ?? t.estimate) })),
-    empty: 'No tender is waiting. They arrive here when the Assistant sends a tender for review.',
-    note: list.length ? 'The figure on each line is the lowest qualified bid.' : undefined, action: to(role, 'tenders', 'Open tender review'),
+    kicker: 'Waiting at your desk', tone: list.length ? 'amber' : 'neutral', label: 'Tender awards to verify', value: inr(sum(list.map(purchaseValue))), sub: `${plural(list.length, 'tender')} · recommended bids`, title: 'Tenders here now',
+    rows: list.slice(0, 5).map(p => ({ label: p.title, sub: `${p.tender?.refNo ?? p.reqNo} · ${plural(p.tender?.bids.length ?? 0, 'bid')} · ${vendorName(s, p.tender?.recommendedVendorId)}`, value: inr(purchaseValue(p)) })),
+    empty: 'No tender is waiting. They arrive here when the Assistant sends a bid evaluation for review.',
+    note: list.length ? 'The figure on each line is the recommended bid. On award it is held against the budget head.' : undefined, action: to(role, 'purchases', 'Open purchase verification'),
   };
 }
 
@@ -591,23 +593,21 @@ export function approvalDetail(s: S, item: ApprovalItem): Detail {
   }
   if (item.kind === 'purchases') {
     const p = s.purchases.find(x => x.id === item.id);
-    if (p) {
-      const max = Math.max(1, ...p.quotations.map(q => q.amount));
+    if (p?.status === 'Need Approval') {
+      const row = headRow(s, p.headId);
       return {
-        ...base, sub: `${p.reqNo} · ${headLabel(s, p.headId)} · ${waiting}`, title: 'Quotations compared',
-        rows: [...p.quotations].sort((a, b) => a.amount - b.amount).map(q => ({ label: vendorName(s, q.vendorId), sub: `${q.vendorId === p.selectedVendorId ? 'Recommended · ' : ''}delivery in ${plural(q.deliveryDays, 'day')}`, value: inr(q.amount), pct: pct(q.amount, max) })),
-        note: p.justification || undefined,
+        ...base, kicker: 'Purchase need · waiting for you', sub: `${p.reqNo} · ${headLabel(s, p.headId)} · ${waiting}`, title: 'Items needed',
+        rows: [...p.items.map(i => ({ label: i.name, sub: `${i.qty} × ${inr(i.rate)}`, value: inr(i.qty * i.rate) })), { label: `Available under ${row.name}`, value: inr(row.available) }],
+        note: `${p.justification ? `${p.justification.trim().replace(/\.?$/, '.')} ` : ''}Approving lets the Assistant publish the tender. Nothing is held on the head until the award.`,
       };
     }
-  }
-  if (item.kind === 'tenders') {
-    const t = s.tenders.find(x => x.id === item.id);
-    if (t) {
-      const max = Math.max(1, ...t.bids.map(b => b.amount));
+    if (p?.tender) {
+      const max = Math.max(1, ...p.tender.bids.map(b => b.amount));
+      const l1 = lowestBid(p), rec = recommendedBid(p);
       return {
-        ...base, sub: `${t.refNo} · ${headLabel(s, t.headId)} · ${waiting}`, title: 'Bids received',
-        rows: [...t.bids].sort((a, b) => a.amount - b.amount).slice(0, 5).map(b => ({ label: vendorName(s, b.vendorId), sub: `${b.vendorId === t.recommendedVendorId ? 'Recommended · ' : ''}${b.qualified ? 'qualified' : 'not qualified'} · technical score ${b.technicalScore}`, value: inr(b.amount), pct: pct(b.amount, max) })),
-        note: `Estimated value ${inr(t.estimate)}. Approving awards the tender and creates the work order.`,
+        ...base, kicker: 'Tender award · waiting for you', sub: `${p.tender.refNo} · ${headLabel(s, p.headId)} · ${waiting}`, title: 'Bids received',
+        rows: [...p.tender.bids].sort((a, b) => a.amount - b.amount).slice(0, 5).map(b => ({ label: vendorName(s, b.vendorId), sub: `${b.vendorId === p.tender?.recommendedVendorId ? 'Recommended · ' : ''}${b.qualified ? 'qualified' : 'not qualified'}${b.technicalScore ? ` · technical score ${b.technicalScore}` : ''}`, value: inr(b.amount), pct: pct(b.amount, max) })),
+        note: `Estimate ${inr(purchaseTotal(p))}.${rec && l1 && rec.vendorId !== l1.vendorId ? ` The recommended bid is not the lowest qualified one (${inr(l1.amount)}).` : ''} Approving awards the tender, issues the purchase order and holds ${inr(rec?.amount ?? 0)} on the head.`,
       };
     }
   }

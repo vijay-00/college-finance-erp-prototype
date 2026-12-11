@@ -8,13 +8,11 @@ import AccountantDashboard from './pages/accountant/Dashboard';
 import BudgetOverview from './pages/accountant/BudgetOverview';
 import Payments from './pages/accountant/Payments';
 import Purchases from './pages/accountant/Purchases';
-import Tenders from './pages/accountant/Tenders';
 
 import SuperintendentDashboard from './pages/superintendent/Dashboard';
 import Budgets from './pages/superintendent/Budgets';
 import BillVerification from './pages/superintendent/BillVerification';
 import PurchaseVerification from './pages/superintendent/PurchaseVerification';
-import TenderReview from './pages/superintendent/TenderReview';
 import ApprovalHistory from './pages/superintendent/ApprovalHistory';
 
 import PrincipalDashboard from './pages/principal/Dashboard';
@@ -62,7 +60,8 @@ export default function App() {
         <Route path="sanctions" element={<Navigate to="/accountant/receipts" replace />} />
         <Route path="bills" element={<Navigate to="/accountant/payments" replace />} />
         <Route path="purchases" element={<Purchases />} />
-        <Route path="tenders" element={<Tenders />} />
+        {/* tenders are now a stage of each purchase */}
+        <Route path="tenders" element={<Navigate to="/accountant/purchases" replace />} />
         <Route path="ledger" element={<GeneralLedger />} />
         <Route path="daybook" element={<DayBook />} />
         <Route path="trial-balance" element={<TrialBalance />} />
@@ -88,7 +87,7 @@ export default function App() {
         <Route path="sanctions" element={<Navigate to="/superintendent/receipts" replace />} />
         <Route path="bills" element={<Navigate to="/superintendent/payments" replace />} />
         <Route path="purchases" element={<PurchaseVerification />} />
-        <Route path="tenders" element={<TenderReview />} />
+        <Route path="tenders" element={<Navigate to="/superintendent/purchases" replace />} />
         <Route path="history" element={<ApprovalHistory />} />
         <Route path="documents" element={<Documents />} />
         <Route path="reports" element={<Reports />} />

@@ -4,12 +4,12 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 import type {
-  Bid, BudgetLine, Data, Desk, Fund, HeadGroup, HistoryEvent, JournalKind, JournalLine, PurchaseItem, Quotation, Res, Role, ScenarioId,
+  Bid, BudgetLine, Data, Desk, Fund, HeadGroup, HistoryEvent, JournalKind, JournalLine, PurchaseItem, Res, Role, ScenarioId,
 } from './types';
 import { ROLE_LABEL } from './types';
 import { ACC, BLOCK_GRANT, HOSTEL_FEES_HEAD, MAIN_HOSTEL, SCENARIOS, buildScenario, expenseAccount } from './seed';
-import { accountBalance, accountLabel, accountOf, bankOf, budgetTotal, deskOf, fundSummary, headRow, lowestBid, purchaseQuote } from './selectors';
-import { addDays, inr, nextQuarterStart, quarterOf } from './format';
+import { accountBalance, accountLabel, accountOf, bankOf, budgetTotal, deskOf, fundSummary, headRow, orderLeft, purchaseTotal, recommendedBid, vendorName } from './selectors';
+import { addDays, fmtDate, inr, nextQuarterStart, quarterOf } from './format';
 
 export type Decision = 'approve' | 'return' | 'reject';
 
@@ -21,10 +21,11 @@ export type Decision = 'approve' | 'return' | 'reject';
 export interface SanctionInput { quarter: 1 | 2 | 3 | 4; refNo: string; date: string; department: string; amount: number; contra: number; document?: string; remarks: string }
 export interface BudgetInput { title: string; quarter: 1 | 2 | 3 | 4; kind: 'Original' | 'Revised'; sanctionRef: string; lines: BudgetLine[]; remarks: string }
 /** `fund` is the account paid from (the Block Grant account when left out). A Block Grant payment needs a budget head; a payment from any other account needs a payment head in `category`. */
-export interface BillInput { fund?: Fund; category?: string; date: string; headId: string; subhead: string; vendor: string; invoiceNo: string; description: string; amount: number; contra: number; tax: number; document?: string; remarks: string }
-export interface PurchaseInput { headId: string; title: string; justification: string; items: PurchaseItem[]; quotations: Quotation[]; selectedVendorId?: string }
+export interface BillInput { fund?: Fund; category?: string; /** The purchase order the payment is made against, if any. */ purchaseId?: string; date: string; headId: string; subhead: string; vendor: string; invoiceNo: string; description: string; amount: number; contra: number; tax: number; document?: string; remarks: string }
+export interface PurchaseInput { headId: string; title: string; justification: string; items: PurchaseItem[] }
 export interface VendorInput { name: string; category: string; gstin: string; phone: string; city: string }
-export interface TenderInput { title: string; description: string; headId: string; estimate: number; deadline: string; eligibility: string }
+/** What the Assistant adds when publishing the tender for an approved need: the scope, who may bid, and the last date for bids. */
+export interface TenderInput { scope: string; deadline: string; eligibility: string }
 export interface StudentInput { roll: string; name: string; dept: string; year: 1 | 2 | 3 | 4; hostel: string; room: string; phone: string; joined: string; active: boolean }
 export interface CollectionInput { fund?: Fund; studentId: string; amount: number; contra: number; mode: string; description: string; headId?: string; document?: string }
 export interface ReceiptInput { fund: Fund; headId: string; date: string; from: string; amount: number; contra: number; mode: string; refNo: string; description: string; document?: string }
@@ -63,15 +64,17 @@ export interface Actions {
   saveBill(input: BillInput, id?: string): Res;
   submitBill(id: string): Res;
   payBill(id: string, payment: { mode: string; ref: string }): Res;
+  // Purchases: one record from the need to the payment, always through an open tender
   savePurchase(input: PurchaseInput, id?: string): Res;
   saveVendor(input: VendorInput): Res;
+  /** Sends the requisition (the need) to the Superintendent. */
   submitPurchase(id: string): Res;
-  issuePurchaseOrder(id: string): Res;
-  receiveGoods(id: string): Res;
-  saveTender(input: TenderInput, id?: string): Res;
-  publishTender(id: string): Res;
+  /** Publishes the tender for a purchase whose need the Principal approved. */
+  publishTender(id: string, input: TenderInput): Res;
   addBid(id: string, bid: Bid): Res;
+  /** Sends the comparative statement with the recommended bidder to the Superintendent. */
   sendTenderForReview(id: string, recommendedVendorId: string): Res;
+  receiveGoods(id: string): Res;
   importBankLines(fund: Fund, lines: { date: string; description: string; amount: number }[]): Res;
   matchBankLine(lineId: string, journalId: string): Res;
   unmatchBankLine(lineId: string): Res;
@@ -85,15 +88,15 @@ export interface Actions {
   /** Puts up a note to move budget from one head to another. It takes effect when the Principal orders it. */
   saveReappropriation(input: ReappropriationInput, id?: string): Res;
   verifyBill(id: string, decision: Decision, remarks: string): Res;
+  /** Verifies a purchase at either stage: its need, or its award. */
   verifyPurchase(id: string, decision: Decision, remarks: string): Res;
-  verifyTender(id: string, decision: Decision, remarks: string): Res;
   // Principal
   decideBudget(id: string, decision: Decision, remarks: string): Res;
   /** The Principal's note order on a re-appropriation: approve moves the budget at once. */
   decideReappropriation(id: string, decision: Decision, remarks: string): Res;
   decideBill(id: string, decision: Decision, remarks: string): Res;
+  /** Approves a purchase need (the tender may be published) or its award (the order is issued and its amount held). */
   decidePurchase(id: string, decision: Decision, remarks: string): Res;
-  decideTender(id: string, decision: Decision, remarks: string): Res;
   decideExpense(id: string, decision: Decision, remarks: string): Res;
   // Warden
   saveStudent(input: StudentInput, id?: string): Res;
@@ -356,8 +359,18 @@ export const useStore = create<State>()(persist(immer((set) => {
       if (!(input.amount > 0)) return fail('Payment amount must be more than zero.');
       const sides = twoSides('payment', input.amount, input.contra);
       if (sides) return fail(sides);
+      // A payment against a purchase order takes its head and vendor from the order, and cannot pay more than is left of it.
+      if (input.purchaseId) {
+        const order = s.purchases.find(p => p.id === input.purchaseId);
+        if (!order?.award) return fail('Purchase order not found.');
+        if (order.status !== 'Ordered' && order.status !== 'Received') return fail('Payments can be made only against an issued purchase order.');
+        if (!budgeted) return fail('A purchase order is paid from the Block Grant account.');
+        input = { ...input, headId: order.headId, vendor: vendorName(s, order.award.vendorId) };
+        const left = orderLeft(s, order, id);
+        if (input.amount > left) return fail(`Only ${inr(left)} of purchase order ${order.award.poNo} is left to pay. This payment is for ${inr(input.amount)}.`);
+      }
       if (budgeted) {
-        const row = headRow(s, input.headId, id);
+        const row = headRow(s, input.headId, id, undefined, input.purchaseId);
         if (row.allocated <= 0) return fail(`${row.name} has no approved budget yet. The Principal must approve a budget for this head first.`);
         if (input.amount > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}. This payment is for ${inr(input.amount)}.`);
       } else {
@@ -366,7 +379,7 @@ export const useStore = create<State>()(persist(immer((set) => {
         if (input.amount > free) return fail(`Only ${inr(free)} is free in ${acct.name}. This payment is for ${inr(input.amount)}.`);
       }
       if (input.invoiceNo.trim() && s.bills.some(b => b.id !== id && b.status !== 'Rejected' && b.vendor.trim().toLowerCase() === input.vendor.trim().toLowerCase() && b.invoiceNo.trim().toLowerCase() === input.invoiceNo.trim().toLowerCase())) return fail('This vendor invoice number is already on another payment.');
-      const rec = { ...oneAmount(input), fund, headId: budgeted ? input.headId : '', subhead: budgeted ? input.subhead : '', category: budgeted ? undefined : input.category };
+      const rec = { ...oneAmount(input), fund, headId: budgeted ? input.headId : '', subhead: budgeted ? input.subhead : '', category: budgeted ? undefined : input.category, purchaseId: input.purchaseId || undefined };
       if (id) {
         const b = s.bills.find(y => y.id === id);
         if (!b) return fail('Payment not found.');
@@ -384,8 +397,10 @@ export const useStore = create<State>()(persist(immer((set) => {
       const b = s.bills.find(y => y.id === id);
       if (!b) return fail('Payment not found.');
       if (b.status !== 'Draft' && b.status !== 'Returned') return fail('This payment has already been submitted.');
+      const order = b.purchaseId ? s.purchases.find(p => p.id === b.purchaseId) : undefined;
+      if (order?.award && b.amount > orderLeft(s, order, id)) return fail(`Only ${inr(orderLeft(s, order, id))} of purchase order ${order.award.poNo} is left to pay.`);
       if (b.fund === BLOCK_GRANT) {
-        const row = headRow(s, b.headId, id);
+        const row = headRow(s, b.headId, id, undefined, b.purchaseId);
         if (row.allocated <= 0) return fail(`${row.name} has no approved budget.`);
         if (b.amount > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}.`);
       } else {
@@ -412,6 +427,8 @@ export const useStore = create<State>()(persist(immer((set) => {
       b.status = 'Paid';
       b.payment = { date: s.today, mode: payment.mode, ref: payment.ref.trim(), voucherNo: j.voucherNo };
       ev(s, 'Payment', id, b.history, 'Payment processed and posted', `Voucher ${j.voucherNo} · ${payment.mode} · ${payment.ref.trim()}`);
+      const order = b.purchaseId ? s.purchases.find(p => p.id === b.purchaseId) : undefined;
+      if (order) ev(s, 'Purchase', order.id, order.history, `Payment ${b.billNo} paid`, `${inr(b.amount)} · voucher ${j.voucherNo}`);
       notify(s, 'ACCOUNTANT', 'Payment completed', `${b.billNo} · ${inr(b.amount)} paid to ${b.vendor}. Voucher ${j.voucherNo}.`, '/accountant/payments');
       notify(s, 'PRINCIPAL', 'Payment completed', `${b.billNo} · ${inr(b.amount)} was paid and posted to the ledger.`, '/principal/ledger');
       return ok(id);
@@ -429,7 +446,7 @@ export const useStore = create<State>()(persist(immer((set) => {
       return ok(id);
     }),
 
-    // ───────── Accountant: purchases ─────────
+    // ───────── Accountant: purchases (need → tender → award → order) ─────────
     savePurchase: (input, id) => act('ACCOUNTANT', s => {
       if (!input.title.trim()) return fail('Give the requisition a title.');
       if (!input.headId) return fail('Choose a budget head.');
@@ -451,83 +468,57 @@ export const useStore = create<State>()(persist(immer((set) => {
       const p = s.purchases.find(y => y.id === id);
       if (!p) return fail('Requisition not found.');
       if (p.status !== 'Draft' && p.status !== 'Returned') return fail('This requisition has already been submitted.');
-      if (p.quotations.length < 2) return fail('Add at least two vendor quotations before submitting.');
-      if (!p.selectedVendorId || !p.quotations.some(q => q.vendorId === p.selectedVendorId)) return fail('Choose the recommended vendor from the quotations.');
-      p.status = 'Pending Verification';
-      ev(s, 'Purchase', id, p.history, 'Requisition submitted for verification');
-      notify(s, 'SUPERINTENDENT', 'Purchase request submitted', `${p.reqNo} · ${p.title} · ${inr(purchaseQuote(p))}`, '/superintendent/purchases');
+      if (!(purchaseTotal(p) > 0)) return fail('Add the items with their estimated rates before submitting.');
+      const again = p.status === 'Returned';
+      p.status = 'Need Verification';
+      ev(s, 'Purchase', id, p.history, again ? 'Requisition corrected and sent for verification' : 'Requisition submitted for verification');
+      notify(s, 'SUPERINTENDENT', 'Purchase need to verify', `${p.reqNo} · ${p.title} · estimate ${inr(purchaseTotal(p))}`, '/superintendent/purchases');
       return ok(id);
     }),
-    issuePurchaseOrder: id => act('ACCOUNTANT', s => {
+    publishTender: (id, input) => act('ACCOUNTANT', s => {
       const p = s.purchases.find(y => y.id === id);
-      if (!p) return fail('Requisition not found.');
-      if (p.status !== 'Approved') return fail('A purchase order can be issued only after the Principal approves.');
-      p.poNo = nextNo('PO-', [...s.purchases.map(x => x.poNo ?? ''), ...s.tenders.map(x => x.poNo ?? '')]);
-      p.status = 'Ordered';
-      ev(s, 'Purchase', id, p.history, `Purchase order ${p.poNo} issued`);
+      if (!p) return fail('Purchase not found.');
+      if (p.status !== 'Ready to Tender') return fail('A tender can be published only after the Principal approves the need.');
+      if (!input.scope.trim()) return fail('Describe the scope of supply or work.');
+      if (!input.deadline || input.deadline <= s.today) return fail('The last date for bids must be after today.');
+      const refNo = nextNo('TPG/TN/26-27/', s.purchases.map(x => x.tender?.refNo ?? ''), 2);
+      p.tender = { refNo, published: s.today, deadline: input.deadline, scope: input.scope.trim(), eligibility: input.eligibility.trim(), bids: [] };
+      p.status = 'Tender Open';
+      ev(s, 'Purchase', id, p.history, `Tender ${refNo} published`, `Bids due by ${fmtDate(input.deadline)}`);
+      return ok(id);
+    }),
+    addBid: (id, bid) => act('ACCOUNTANT', s => {
+      const p = s.purchases.find(y => y.id === id);
+      if (!p || !p.tender) return fail('Tender not found.');
+      if (p.status !== 'Tender Open' && p.status !== 'Evaluation Returned') return fail('Bids can be recorded only while the tender is open or its evaluation is returned.');
+      if (!bid.vendorId) return fail('Choose the bidder.');
+      if (!(bid.amount > 0)) return fail('Bid amount must be more than zero.');
+      if (p.tender.bids.some(b => b.vendorId === bid.vendorId)) return fail('This vendor has already submitted a bid.');
+      p.tender.bids.push(bid);
+      ev(s, 'Purchase', id, p.history, 'Bid recorded', `${vendorName(s, bid.vendorId)} · ${inr(bid.amount)}`);
+      return ok(id);
+    }),
+    sendTenderForReview: (id, recommendedVendorId) => act('ACCOUNTANT', s => {
+      const p = s.purchases.find(y => y.id === id);
+      if (!p || !p.tender) return fail('Tender not found.');
+      if (p.status !== 'Tender Open' && p.status !== 'Evaluation Returned') return fail('This evaluation has already been sent for review.');
+      if (p.tender.bids.filter(b => b.qualified).length < 2) return fail('At least two technically qualified bids are needed for a comparative statement.');
+      const rec = p.tender.bids.find(b => b.vendorId === recommendedVendorId);
+      if (!rec || !rec.qualified) return fail('Recommend one of the technically qualified bidders.');
+      p.tender.recommendedVendorId = recommendedVendorId;
+      const again = p.status === 'Evaluation Returned';
+      p.status = 'Award Verification';
+      ev(s, 'Purchase', id, p.history, again ? 'Evaluation corrected and sent for review' : 'Bid evaluation sent for review', `${vendorName(s, rec.vendorId)} recommended at ${inr(rec.amount)}`);
+      notify(s, 'SUPERINTENDENT', 'Tender award to verify', `${p.tender.refNo} · ${p.title} · ${inr(rec.amount)}`, '/superintendent/purchases');
       return ok(id);
     }),
     receiveGoods: id => act('ACCOUNTANT', s => {
       const p = s.purchases.find(y => y.id === id);
-      if (!p) return fail('Requisition not found.');
+      if (!p) return fail('Purchase not found.');
       if (p.status !== 'Ordered') return fail('Goods can be received only against an issued purchase order.');
       p.status = 'Received';
       p.grnDate = s.today;
       ev(s, 'Purchase', id, p.history, 'Goods received and recorded');
-      return ok(id);
-    }),
-
-    // ───────── Accountant: tenders ─────────
-    saveTender: (input, id) => act('ACCOUNTANT', s => {
-      if (!input.title.trim()) return fail('Give the tender a title.');
-      if (!input.headId) return fail('Choose a budget head.');
-      if (!(input.estimate > 0)) return fail('Estimated amount must be more than zero.');
-      if (input.deadline <= s.today) return fail('The submission deadline must be after today.');
-      if (id) {
-        const t = s.tenders.find(y => y.id === id);
-        if (!t) return fail('Tender not found.');
-        if (t.status !== 'Draft') return fail('Only a draft tender can be edited.');
-        Object.assign(t, input);
-        ev(s, 'Tender', id, t.history, 'Tender updated');
-        return ok(id);
-      }
-      const nid = uid(s, 'T');
-      s.tenders.push({ id: nid, refNo: nextNo('TPG/TN/26-27/', s.tenders.map(t => t.refNo), 2), published: '', bids: [], status: 'Draft', history: [], ...input });
-      ev(s, 'Tender', nid, s.tenders[s.tenders.length - 1].history, 'Tender drafted');
-      return ok(nid);
-    }),
-    publishTender: id => act('ACCOUNTANT', s => {
-      const t = s.tenders.find(y => y.id === id);
-      if (!t) return fail('Tender not found.');
-      if (t.status !== 'Draft') return fail('This tender is already published.');
-      t.status = 'Published';
-      t.published = s.today;
-      ev(s, 'Tender', id, t.history, 'Tender published');
-      return ok(id);
-    }),
-    addBid: (id, bid) => act('ACCOUNTANT', s => {
-      const t = s.tenders.find(y => y.id === id);
-      if (!t) return fail('Tender not found.');
-      if (t.status !== 'Published' && t.status !== 'Under Evaluation' && t.status !== 'Returned') return fail('Bids can be recorded only while the tender is open or under evaluation.');
-      if (!bid.vendorId) return fail('Choose the bidder.');
-      if (!(bid.amount > 0)) return fail('Bid amount must be more than zero.');
-      if (t.bids.some(b => b.vendorId === bid.vendorId)) return fail('This vendor has already submitted a bid.');
-      t.bids.push(bid);
-      t.status = 'Under Evaluation';
-      ev(s, 'Tender', id, t.history, 'Bid recorded', `${s.vendors.find(v => v.id === bid.vendorId)?.name ?? ''} · ${inr(bid.amount)}`);
-      return ok(id);
-    }),
-    sendTenderForReview: (id, recommendedVendorId) => act('ACCOUNTANT', s => {
-      const t = s.tenders.find(y => y.id === id);
-      if (!t) return fail('Tender not found.');
-      if (t.status !== 'Published' && t.status !== 'Under Evaluation' && t.status !== 'Returned') return fail('This tender has already been sent for review.');
-      if (t.bids.filter(b => b.qualified).length < 2) return fail('At least two technically qualified bids are needed for a comparative statement.');
-      const rec = t.bids.find(b => b.vendorId === recommendedVendorId);
-      if (!rec || !rec.qualified) return fail('Recommend one of the technically qualified bidders.');
-      t.recommendedVendorId = recommendedVendorId;
-      t.status = 'Pending Verification';
-      ev(s, 'Tender', id, t.history, 'Evaluation completed and sent for review');
-      notify(s, 'SUPERINTENDENT', 'Tender awaiting review', `${t.refNo} · ${t.title}`, '/superintendent/tenders');
       return ok(id);
     }),
 
@@ -678,7 +669,7 @@ export const useStore = create<State>()(persist(immer((set) => {
       if (decision === 'approve') {
         // a Block Grant payment is checked against its budget head; any other payment against its account
         if (b.fund === BLOCK_GRANT) {
-          const row = headRow(s, b.headId, id);
+          const row = headRow(s, b.headId, id, undefined, b.purchaseId);
           if (b.amount > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}. Return the payment instead.`);
         } else if (b.amount > fundSummary(s, b.fund).available + b.amount) return fail(`${accountLabel(s, b.fund)} does not have enough balance. Return the payment instead.`);
         b.status = 'Pending Principal Approval';
@@ -698,37 +689,24 @@ export const useStore = create<State>()(persist(immer((set) => {
     }),
     verifyPurchase: (id, decision, remarks) => act('SUPERINTENDENT', s => {
       const p = s.purchases.find(y => y.id === id);
-      if (!p) return fail('Requisition not found.');
-      if (p.status !== 'Pending Verification') return fail('This requisition is not waiting for verification.');
+      if (!p) return fail('Purchase not found.');
+      if (p.status !== 'Need Verification' && p.status !== 'Award Verification') return fail('This purchase is not waiting for verification.');
       const r = needRemarks(decision, remarks);
       if (r) return fail(r);
+      const award = p.status === 'Award Verification';
+      const ref = award ? p.tender?.refNo ?? p.reqNo : p.reqNo;
       if (decision === 'approve') {
+        // the need is checked at its estimate; the award at the recommended bid, which will be held on the head
+        const amount = award ? recommendedBid(p)?.amount ?? 0 : purchaseTotal(p);
         const row = headRow(s, p.headId);
-        if (purchaseQuote(p) > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}. Return the requisition instead.`);
-        p.status = 'Pending Principal Approval';
-        ev(s, 'Purchase', id, p.history, 'Verified and forwarded to Principal', remarks);
-        notify(s, 'PRINCIPAL', 'Purchase awaiting approval', `${p.reqNo} · ${p.title} · ${inr(purchaseQuote(p))}`, '/principal/approvals?tab=purchases');
+        if (amount > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}. Return it instead.`);
+        p.status = award ? 'Award Approval' : 'Need Approval';
+        ev(s, 'Purchase', id, p.history, award ? 'Bid evaluation verified and forwarded to Principal' : 'Need verified and forwarded to Principal', remarks);
+        notify(s, 'PRINCIPAL', award ? 'Tender award awaiting approval' : 'Purchase need awaiting approval', `${ref} · ${p.title} · ${inr(amount)}`, '/principal/approvals?tab=purchases');
       } else {
-        p.status = decision === 'return' ? 'Returned' : 'Rejected';
-        ev(s, 'Purchase', id, p.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
-        notify(s, 'ACCOUNTANT', decision === 'return' ? 'Purchase request returned' : 'Purchase request rejected', `${p.reqNo}: ${remarks}`, '/accountant/purchases');
-      }
-      return ok(id);
-    }),
-    verifyTender: (id, decision, remarks) => act('SUPERINTENDENT', s => {
-      const t = s.tenders.find(y => y.id === id);
-      if (!t) return fail('Tender not found.');
-      if (t.status !== 'Pending Verification') return fail('This tender is not waiting for review.');
-      const r = needRemarks(decision, remarks);
-      if (r) return fail(r);
-      if (decision === 'approve') {
-        t.status = 'Pending Principal Approval';
-        ev(s, 'Tender', id, t.history, 'Comparative statement verified and forwarded to Principal', remarks);
-        notify(s, 'PRINCIPAL', 'Tender awaiting approval', `${t.refNo} · ${t.title}`, '/principal/approvals?tab=tenders');
-      } else {
-        t.status = decision === 'return' ? 'Returned' : 'Rejected';
-        ev(s, 'Tender', id, t.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
-        notify(s, 'ACCOUNTANT', decision === 'return' ? 'Tender returned' : 'Tender rejected', `${t.refNo}: ${remarks}`, '/accountant/tenders');
+        p.status = decision === 'reject' ? 'Rejected' : award ? 'Evaluation Returned' : 'Returned';
+        ev(s, 'Purchase', id, p.history, decision === 'return' ? (award ? 'Bid evaluation returned for correction' : 'Returned for correction') : 'Rejected', remarks);
+        notify(s, 'ACCOUNTANT', decision === 'return' ? (award ? 'Bid evaluation returned' : 'Purchase request returned') : 'Purchase rejected', `${ref}: ${remarks}`, '/accountant/purchases');
       }
       return ok(id);
     }),
@@ -799,31 +777,31 @@ export const useStore = create<State>()(persist(immer((set) => {
     }),
     decidePurchase: (id, decision, remarks) => act('PRINCIPAL', s => {
       const p = s.purchases.find(y => y.id === id);
-      if (!p) return fail('Requisition not found.');
-      if (p.status !== 'Pending Principal Approval') return fail('This requisition is not waiting for your approval.');
+      if (!p) return fail('Purchase not found.');
+      if (p.status !== 'Need Approval' && p.status !== 'Award Approval') return fail('This purchase is not waiting for your approval.');
       const r = needRemarks(decision, remarks);
       if (r) return fail(r);
-      p.status = decision === 'approve' ? 'Approved' : decision === 'return' ? 'Returned' : 'Rejected';
-      ev(s, 'Purchase', id, p.history, decision === 'approve' ? 'Approved' : decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
-      notify(s, 'ACCOUNTANT', decision === 'approve' ? 'Purchase approved' : decision === 'return' ? 'Purchase request returned' : 'Purchase request rejected', decision === 'approve' ? `${p.reqNo} · ${p.title}: issue the purchase order.` : `${p.reqNo}: ${remarks}`, '/accountant/purchases');
-      return ok(id);
-    }),
-    decideTender: (id, decision, remarks) => act('PRINCIPAL', s => {
-      const t = s.tenders.find(y => y.id === id);
-      if (!t) return fail('Tender not found.');
-      if (t.status !== 'Pending Principal Approval') return fail('This tender is not waiting for your approval.');
-      const r = needRemarks(decision, remarks);
-      if (r) return fail(r);
-      if (decision === 'approve') {
-        t.status = 'Awarded';
-        t.awardedVendorId = t.recommendedVendorId ?? lowestBid(t)?.vendorId;
-        t.poNo = nextNo('PO-', [...s.purchases.map(x => x.poNo ?? ''), ...s.tenders.map(x => x.poNo ?? '')]);
-        ev(s, 'Tender', id, t.history, 'Tender approved and awarded', remarks);
-        notify(s, 'ACCOUNTANT', 'Tender awarded', `${t.refNo} awarded. Work order ${t.poNo} generated.`, '/accountant/tenders');
+      const award = p.status === 'Award Approval';
+      const ref = award ? p.tender?.refNo ?? p.reqNo : p.reqNo;
+      if (decision === 'approve' && award) {
+        const bid = recommendedBid(p);
+        if (!bid) return fail('No bidder is recommended. Return the evaluation to the Assistant.');
+        const row = headRow(s, p.headId);
+        if (bid.amount > row.available) return fail(`Only ${inr(row.available)} is available under ${row.name}. Return the evaluation instead.`);
+        const poNo = nextNo('PO-', s.purchases.map(x => x.award?.poNo ?? ''));
+        p.award = { vendorId: bid.vendorId, amount: bid.amount, poNo, date: s.today };
+        p.status = 'Ordered';
+        ev(s, 'Purchase', id, p.history, 'Tender approved and awarded', remarks);
+        ev(s, 'Purchase', id, p.history, `Purchase order ${poNo} issued`, `${vendorName(s, bid.vendorId)} · ${inr(bid.amount)} held under ${row.name}`);
+        notify(s, 'ACCOUNTANT', 'Tender awarded', `${ref} awarded to ${vendorName(s, bid.vendorId)}. Purchase order ${poNo} issued.`, '/accountant/purchases');
+      } else if (decision === 'approve') {
+        p.status = 'Ready to Tender';
+        ev(s, 'Purchase', id, p.history, 'Need approved', remarks);
+        notify(s, 'ACCOUNTANT', 'Purchase need approved', `${p.reqNo} · ${p.title}: publish the tender.`, '/accountant/purchases');
       } else {
-        t.status = decision === 'return' ? 'Returned' : 'Rejected';
-        ev(s, 'Tender', id, t.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
-        notify(s, 'ACCOUNTANT', decision === 'return' ? 'Tender returned' : 'Tender rejected', `${t.refNo}: ${remarks}`, '/accountant/tenders');
+        p.status = decision === 'reject' ? 'Rejected' : award ? 'Evaluation Returned' : 'Returned';
+        ev(s, 'Purchase', id, p.history, decision === 'return' ? (award ? 'Bid evaluation returned for correction' : 'Returned for correction') : 'Rejected', remarks);
+        notify(s, 'ACCOUNTANT', decision === 'return' ? (award ? 'Bid evaluation returned' : 'Purchase request returned') : 'Purchase rejected', `${ref}: ${remarks}`, '/accountant/purchases');
       }
       return ok(id);
     }),
@@ -929,8 +907,9 @@ export const useStore = create<State>()(persist(immer((set) => {
 }), {
   // Bump the key whenever the meaning of saved data changes, so a browser never replays stale demo state.
   // v10: the demo starts with opening balances only, so any saved mid-year or example data is dropped.
-  name: 'tpgit.erp.v10',
-  version: 10,
+  // v11: tenders became a stage of each purchase, and payments can point to a purchase order.
+  name: 'tpgit.erp.v11',
+  version: 11,
   // actions are not serialisable; everything else is the saved demo state
   partialize: s => Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v !== 'function')) as unknown as State,
 }));

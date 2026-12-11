@@ -1,5 +1,5 @@
 import {
-  Activity, BadgeIndianRupee, BedDouble, BookOpen, BookText, ClipboardCheck, FileBarChart, FileCheck2, FileText, FolderOpen, Gavel,
+  Activity, BadgeIndianRupee, BedDouble, BookOpen, BookText, ClipboardCheck, FileBarChart, FileCheck2, FileText, FolderOpen,
   HandCoins, History, Landmark, LayoutDashboard, PieChart, ReceiptIndianRupee, Scale, ScrollText, ShieldCheck, ShoppingCart, Users, type LucideIcon,
 } from 'lucide-react';
 import type { Desk, Role } from '../lib/types';
@@ -38,8 +38,8 @@ export const NAV: Record<Role, NavGroup[]> = {
       { to: 'budget', label: 'Budget overview', icon: PieChart },
     ] },
     { title: 'Procurement', items: [
-      { to: 'purchases', label: 'Purchase management', icon: ShoppingCart, count: s => s.purchases.filter(p => p.status === 'Approved' || p.status === 'Returned').length },
-      { to: 'tenders', label: 'Tender management', icon: Gavel, count: s => s.tenders.filter(t => t.status === 'Returned').length },
+      // one purchase from need to payment; the count is what waits for the Assistant: returned work, tenders to publish, goods to record
+      { to: 'purchases', label: 'Purchases and tenders', icon: ShoppingCart, count: s => s.purchases.filter(p => p.status === 'Returned' || p.status === 'Ready to Tender' || p.status === 'Evaluation Returned' || p.status === 'Ordered').length },
     ] },
     books(s => s.bankLines.filter(l => !l.matchedJournalId).length),
     { title: 'Records', items: [
@@ -56,8 +56,7 @@ export const NAV: Record<Role, NavGroup[]> = {
     ] },
     { title: 'Verification', items: [
       { to: 'payments', label: 'Payment verification', icon: FileCheck2, count: s => s.bills.filter(b => b.status === 'Pending Verification').length },
-      { to: 'purchases', label: 'Purchase verification', icon: ShoppingCart, count: s => s.purchases.filter(p => p.status === 'Pending Verification').length },
-      { to: 'tenders', label: 'Tender review', icon: Gavel, count: s => s.tenders.filter(t => t.status === 'Pending Verification').length },
+      { to: 'purchases', label: 'Purchase verification', icon: ShoppingCart, count: s => s.purchases.filter(p => p.status === 'Need Verification' || p.status === 'Award Verification').length },
       { to: 'history', label: 'Approval history', icon: History },
     ] },
     books(),

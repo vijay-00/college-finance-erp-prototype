@@ -80,6 +80,8 @@ export interface Bill {
   id: string; billNo: string; date: string; fy: string; headId: string; subhead: string; vendor: string; invoiceNo: string;
   description: string; amount: number; tax: number; document?: string; remarks: string; status: BillStatus;
   history: HistoryEvent[]; payment?: Payment;
+  /** Set when the payment is made against a purchase order: the vendor and head come from the order, and payments add up to no more than it. */
+  purchaseId?: string;
 }
 
 export interface Student {
@@ -119,19 +121,24 @@ export interface HostelExpense {
 export interface Vendor { id: string; name: string; category: string; gstin: string; phone: string; city: string }
 
 export interface PurchaseItem { name: string; qty: number; rate: number }
-export interface Quotation { vendorId: string; amount: number; deliveryDays: number }
-export type PurchaseStatus = 'Draft' | 'Pending Verification' | 'Pending Principal Approval' | 'Approved' | 'Returned' | 'Rejected' | 'Ordered' | 'Received';
+export interface Bid { vendorId: string; amount: number; technicalScore: number; qualified: boolean }
+/** The open tender a purchase goes through once the Principal approves the need. Its bids make the comparative statement. */
+export interface PurchaseTender { refNo: string; published: string; deadline: string; scope: string; eligibility: string; bids: Bid[]; recommendedVendorId?: string }
+/** What the Principal awarded: the winning bidder, the order value held against the budget head, and the purchase order. */
+export interface PurchaseAward { vendorId: string; amount: number; poNo: string; date: string }
+/**
+ * Every purchase goes through an open tender, so one record carries it from the need to the payment:
+ * requisition → need verified and approved → tender published, bids recorded → award verified and approved
+ * (purchase order issued, amount held on the head) → goods received → paid through Payments.
+ * 'Returned' sends the requisition back to the Assistant; 'Evaluation Returned' sends the bid evaluation back.
+ */
+export type PurchaseStatus =
+  | 'Draft' | 'Need Verification' | 'Need Approval' | 'Returned'
+  | 'Ready to Tender' | 'Tender Open' | 'Award Verification' | 'Award Approval' | 'Evaluation Returned'
+  | 'Ordered' | 'Received' | 'Rejected';
 export interface Purchase {
   id: string; reqNo: string; date: string; headId: string; title: string; justification: string; items: PurchaseItem[];
-  quotations: Quotation[]; selectedVendorId?: string; poNo?: string; grnDate?: string; status: PurchaseStatus; history: HistoryEvent[];
-}
-
-export interface Bid { vendorId: string; amount: number; technicalScore: number; qualified: boolean }
-export type TenderStatus = 'Draft' | 'Published' | 'Under Evaluation' | 'Pending Verification' | 'Pending Principal Approval' | 'Awarded' | 'Returned' | 'Rejected';
-export interface Tender {
-  id: string; refNo: string; title: string; description: string; headId: string; estimate: number; published: string;
-  deadline: string; eligibility: string; bids: Bid[]; recommendedVendorId?: string; awardedVendorId?: string; poNo?: string;
-  status: TenderStatus; history: HistoryEvent[];
+  tender?: PurchaseTender; award?: PurchaseAward; grnDate?: string; status: PurchaseStatus; history: HistoryEvent[];
 }
 
 export interface JournalLine { account: string; debit: number; credit: number }
@@ -164,7 +171,6 @@ export interface Data {
   bills: Bill[];
   vendors: Vendor[];
   purchases: Purchase[];
-  tenders: Tender[];
   students: Student[];
   collections: Collection[];
   accounts: Account[];

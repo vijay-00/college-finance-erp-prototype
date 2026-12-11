@@ -11,7 +11,7 @@ the demo state lives in the browser and can be reset from the demo bar.
 - Government sanction → budget (Superintendent) → approval (Principal) → bill → verification → approval → payment
 - Hostel collections and expenses with Principal approval
 - Double-entry ledger, day book, trial balance and bank reconciliation
-- Purchases, tenders, documents, reports, notifications and an audit trail
+- Purchases that always go through an open tender (need → tender → award → order → payment), documents, reports, notifications and an audit trail
 - A demo bar to switch desk, move the date and reset the data, with live checks on the books
 
 The demo starts with **opening balances only**: last year's balances brought forward in all 38 accounts

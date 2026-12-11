@@ -5,7 +5,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ArrowRight, BadgeCheck, CornerUpLeft, FileCheck2, Gavel, Hourglass, NotebookPen, PieChart, ShoppingCart, Undo2, Wallet } from 'lucide-react';
 import { useStore } from '../../lib/store';
-import { approvedBudgetTotal, budgetTotal, headRows, purchaseQuote } from '../../lib/selectors';
+import { approvedBudgetTotal, budgetTotal, headRows, purchaseTotal, purchaseValue } from '../../lib/selectors';
 import { INSTALMENT } from '../../lib/seed';
 import { fmtDate, inr, inrShort } from '../../lib/format';
 import { ROLE_PERSON } from '../../lib/types';
@@ -67,8 +67,9 @@ export default function Dashboard() {
     const returned = s.budgets.filter(b => b.status === 'Returned');
     const returnedNotes = (s.reappropriations ?? []).filter(n => n.status === 'Returned');
     const bills = s.bills.filter(b => b.status === 'Pending Verification');
-    const purchases = s.purchases.filter(p => p.status === 'Pending Verification');
-    const tenders = s.tenders.filter(t => t.status === 'Pending Verification');
+    // a purchase comes here twice: its need before the tender, and its award after the bids
+    const purchases = s.purchases.filter(p => p.status === 'Need Verification');
+    const tenders = s.purchases.filter(p => p.status === 'Award Verification');
     const mine = s.audit.filter(a => a.by === 'SUPERINTENDENT');
     return {
       rows, approved, paid, committed,
@@ -80,8 +81,8 @@ export default function Dashboard() {
       available: sum(rows.map(r => r.available)), held: sum(rows.map(r => r.reservedOut)),
       returnedNotes, returnedNoteAmount: sum(returnedNotes.map(n => n.amount)),
       bills, billAmount: sum(bills.map(b => b.amount)),
-      purchases, purchaseAmount: sum(purchases.map(purchaseQuote)),
-      tenders, tenderAmount: sum(tenders.map(t => t.estimate)),
+      purchases, purchaseAmount: sum(purchases.map(purchaseTotal)),
+      tenders, tenderAmount: sum(tenders.map(purchaseValue)),
       returned, returnedAmount: sum(returned.map(budgetTotal)),
       billsVerified: mine.filter(a => a.entity === 'Payment' && a.action.startsWith('Verified')).length,
       billsReturned: mine.filter(a => a.entity === 'Payment' && a.action.startsWith('Returned')).length,
@@ -127,8 +128,8 @@ export default function Dashboard() {
       <SectionTitle title="Waiting at your desk" note={waitingTotal ? `${waitingTotal} ${waitingTotal === 1 ? 'item needs' : 'items need'} your attention` : 'Your desk is clear'} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <QueueCard open={() => billsDetail('Waiting at your desk', 'Payments awaiting verification', 'from the Assistant', m.bills.length ? 'amber' : 'neutral', m.bills, 'No payment is waiting. One arrives here as soon as the Assistant submits it.', m.bills.length ? 'Check the document, the amount and the budget head or payment head, then forward to the Principal.' : undefined, { label: 'Open payment verification', to: '/superintendent/payments' })} icon={<FileCheck2 />} label="Payments awaiting verification" count={m.bills.length} detail={inr(m.billAmount)} idle="No payments to verify" />
-        <QueueCard open={() => purchasesDetail(s, m.purchases, R)} icon={<ShoppingCart />} label="Purchases awaiting verification" count={m.purchases.length} detail={inr(m.purchaseAmount)} idle="No purchase requests waiting" />
-        <QueueCard open={() => tendersDetail(s, m.tenders, R)} icon={<Gavel />} label="Tenders awaiting review" count={m.tenders.length} detail={`Estimate ${inr(m.tenderAmount)}`} idle="No tenders to review" />
+        <QueueCard open={() => purchasesDetail(s, m.purchases, R)} icon={<ShoppingCart />} label="Purchase needs to verify" count={m.purchases.length} detail={`Estimate ${inr(m.purchaseAmount)}`} idle="No purchase needs waiting" />
+        <QueueCard open={() => tendersDetail(s, m.tenders, R)} icon={<Gavel />} label="Tender awards to verify" count={m.tenders.length} detail={`Recommended ${inr(m.tenderAmount)}`} idle="No tender awards waiting" />
         <QueueCard open={returnedDetail} icon={<Undo2 />} label="Budgets and notes returned to you" count={returnedCount} detail={inr(m.returnedAmount + m.returnedNoteAmount)} idle="Nothing needs correction" />
       </div>
 

@@ -35,7 +35,7 @@ S().login('PRINCIPAL');
   const g0 = det.grantYear(d);
   eq('demo: no grant received, approved or paid yet', g0.received + g0.approved + g0.paid + g0.instalments, 0);
   eq('demo: carried over from last year', g0.carried, 5580000);
-  eq('fresh: no bills, budgets, collections or expenses', S().bills.length + S().budgets.length + S().collections.length + S().expenses.length + S().purchases.length + S().tenders.length, 0);
+  eq('fresh: no bills, budgets, collections or expenses', S().bills.length + S().budgets.length + S().collections.length + S().expenses.length + S().purchases.length, 0);
   eq('fresh: nothing waiting for the Principal', sel.principalQueue(S(), S().today).length, 0);
   allChecks('fresh start');
 }
@@ -386,6 +386,103 @@ allChecks('fresh');
   eq('the Block Grant budget total is unchanged', sel.headRows(S()).reduce((a, r) => a + r.allocated, 0), totalBefore);
   yes('an ordered note cannot be ordered again', !S().decideReappropriation(n.id, 'approve', '').ok);
   allChecks('re-appropriation');
+}
+
+// ── purchase: need → tender → award (held on the head) → goods → payments against the order ──
+{
+  fixture('loaded');
+  as('ACCOUNTANT');
+  const head0 = sel.headRow(S(), 'H7601');
+  const r = S().savePurchase({ headId: 'H7601', title: 'Projectors, 3 nos', justification: 'Three classrooms have no projector.', items: [{ name: 'LCD projector, 4000 lumens', qty: 3, rate: 60000 }] });
+  yes('requisition drafted', r.ok);
+  const P = () => S().purchases.find(x => x.id === r.id);
+  yes('a tender cannot be published before the need is approved', !S().publishTender(r.id, { scope: 'x', deadline: '2027-01-30', eligibility: '' }).ok);
+  yes('need sent for verification', S().submitPurchase(r.id).ok);
+  eq('the need waits for the Superintendent', P().status, 'Need Verification');
+  as('SUPERINTENDENT');
+  yes('superintendent verifies the need', S().verifyPurchase(r.id, 'approve', '').ok);
+  as('PRINCIPAL');
+  eq('the need is on the Principal\'s desk', sel.principalQueue(S(), S().today).filter(q => q.id === r.id && q.kindLabel === 'Purchase need').length, 1);
+  yes('principal approves the need', S().decidePurchase(r.id, 'approve', '').ok);
+  eq('need approved: ready to tender', P().status, 'Ready to Tender');
+  eq('an approved need holds nothing on the head', sel.headRow(S(), 'H7601').available, head0.available);
+
+  as('ACCOUNTANT');
+  yes('the last date for bids must be after today', !S().publishTender(r.id, { scope: 'Supply of 3 projectors', deadline: S().today, eligibility: '' }).ok);
+  yes('tender published', S().publishTender(r.id, { scope: 'Supply of 3 projectors', deadline: '2027-01-30', eligibility: 'Registered suppliers' }).ok);
+  eq('the tender gets the next number', P().tender.refNo, 'TPG/TN/26-27/06');
+  yes('bid from V6', S().addBid(r.id, { vendorId: 'V6', amount: 172000, technicalScore: 80, qualified: true }).ok);
+  yes('a vendor bids only once', !S().addBid(r.id, { vendorId: 'V6', amount: 1, technicalScore: 0, qualified: true }).ok);
+  yes('two qualified bids are needed', !S().sendTenderForReview(r.id, 'V6').ok);
+  yes('bid from V19', S().addBid(r.id, { vendorId: 'V19', amount: 165000, technicalScore: 78, qualified: true }).ok);
+  yes('bid from V20, not qualified', S().addBid(r.id, { vendorId: 'V20', amount: 150000, technicalScore: 40, qualified: false }).ok);
+  yes('an unqualified bidder cannot be recommended', !S().sendTenderForReview(r.id, 'V20').ok);
+  yes('evaluation sent for review', S().sendTenderForReview(r.id, 'V19').ok);
+  as('SUPERINTENDENT');
+  yes('superintendent returns the evaluation', S().verifyPurchase(r.id, 'return', 'Add the third bidder\'s technical report.').ok);
+  eq('evaluation returned, the requisition stays approved', P().status, 'Evaluation Returned');
+  as('ACCOUNTANT');
+  yes('evaluation sent again', S().sendTenderForReview(r.id, 'V19').ok);
+  as('SUPERINTENDENT');
+  yes('superintendent verifies the award', S().verifyPurchase(r.id, 'approve', '').ok);
+  as('PRINCIPAL');
+  eq('the award is on the Principal\'s desk', sel.principalQueue(S(), S().today).filter(q => q.id === r.id && q.kindLabel === 'Tender award').length, 1);
+  yes('principal awards the tender', S().decidePurchase(r.id, 'approve', 'L1 among qualified bids.').ok);
+  eq('awarded: on order', P().status, 'Ordered');
+  eq('awarded to the recommended bidder', P().award.vendorId, 'V19');
+  eq('at the recommended bid', P().award.amount, 165000);
+  yes('a purchase order number is issued', /^PO-\d{4}$/.test(P().award.poNo) && S().purchases.filter(x => x.award?.poNo === P().award.poNo).length === 1);
+  eq('the order is held on the head', sel.headRow(S(), 'H7601').held, head0.held + 165000);
+  eq('available falls by the order', sel.headRow(S(), 'H7601').available, head0.available - 165000);
+  allChecks('after the award');
+
+  as('ACCOUNTANT');
+  const vendor = sel.vendorName(S(), 'V19');
+  const pay = (amount, invoiceNo) => S().saveBill({ purchaseId: r.id, date: S().today, headId: 'H0101', subhead: 'General', vendor: 'Someone else', invoiceNo, description: 'Projectors', amount, contra: amount, tax: 0, remarks: '' });
+  yes('a payment above the order is refused', !pay(165001, 'PJ-0').ok);
+  const b1 = pay(100000, 'PJ-1');
+  yes('first payment against the order', b1.ok);
+  const bill1 = S().bills.find(x => x.id === b1.id);
+  eq('the vendor comes from the order', bill1.vendor, vendor);
+  eq('the head comes from the order', bill1.headId, 'H7601');
+  yes('a draft payment does not release the hold', sel.headRow(S(), 'H7601').held === head0.held + 165000);
+  yes('second payment beyond what is left is refused', !pay(70000, 'PJ-2').ok);
+  const b2 = pay(65000, 'PJ-2');
+  yes('second payment for the rest', b2.ok);
+  yes('submit first payment', S().submitBill(b1.id).ok);
+  eq('a submitted payment moves its share from held to committed', sel.headRow(S(), 'H7601').held, head0.held + 65000);
+  eq('available does not change twice', sel.headRow(S(), 'H7601').available, head0.available - 165000);
+  yes('goods received', S().receiveGoods(r.id).ok);
+  as('SUPERINTENDENT'); yes('payment verified', S().verifyBill(b1.id, 'approve', '').ok);
+  as('PRINCIPAL'); yes('payment approved', S().decideBill(b1.id, 'approve', '').ok);
+  as('ACCOUNTANT'); yes('payment paid', S().payBill(b1.id, { mode: 'NEFT', ref: 'NEFT-PJ1' }).ok);
+  eq('paid against the order', sel.purchasePaid(S(), P()), 100000);
+  eq('head paid includes it', sel.headRow(S(), 'H7601').paid, head0.paid + 100000);
+  yes('the purchase history notes the payment', P().history.some(h => /^Payment .* paid$/.test(h.action)));
+  eq('nothing left to raise on the order', sel.orderLeft(S(), P()), 0);
+  allChecks('after paying against the order');
+
+  // a need that comes back, and one that is turned down
+  const r2 = S().savePurchase({ headId: 'H4701', title: 'Workshop tool kits', justification: 'Replacement', items: [{ name: 'Tool kit', qty: 10, rate: 4000 }] });
+  yes('second need sent', S().submitPurchase(r2.id).ok);
+  as('SUPERINTENDENT');
+  yes('superintendent returns the need', S().verifyPurchase(r2.id, 'return', 'Give the make and model.').ok);
+  eq('returned to the Assistant', S().purchases.find(x => x.id === r2.id).status, 'Returned');
+  as('ACCOUNTANT');
+  yes('assistant corrects it', S().savePurchase({ headId: 'H4701', title: 'Workshop tool kits', justification: 'Replacement', items: [{ name: 'Tool kit, Taparia 1001', qty: 10, rate: 4000 }] }, r2.id).ok);
+  yes('and sends it again', S().submitPurchase(r2.id).ok);
+  as('SUPERINTENDENT');
+  yes('verified', S().verifyPurchase(r2.id, 'approve', '').ok);
+  as('PRINCIPAL');
+  yes('principal rejects it', S().decidePurchase(r2.id, 'reject', 'Not this year.').ok);
+  eq('rejected', S().purchases.find(x => x.id === r2.id).status, 'Rejected');
+  const big = S();
+  as('ACCOUNTANT');
+  const r3 = S().savePurchase({ headId: 'H7601', title: 'Too big', justification: '', items: [{ name: 'Servers', qty: 1, rate: sel.headRow(big, 'H7601').available + 1 }] });
+  S().submitPurchase(r3.id);
+  as('SUPERINTENDENT');
+  yes('a need above the head\'s available budget cannot be verified', !S().verifyPurchase(r3.id, 'approve', '').ok);
+  allChecks('purchases');
 }
 
 console.log(failed ? `\n${failed} FAILED` : `\nAll engine tests passed (${inr(14080833)} Block Grant balance confirmed).`);

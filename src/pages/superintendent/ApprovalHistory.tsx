@@ -3,7 +3,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { BadgeCheck, CornerUpLeft, Download, History, ListChecks, Send } from 'lucide-react';
 import { useStore, type State } from '../../lib/store';
-import { accountLabel, budgetTotal, headRow, isBudgeted, purchaseQuote, vendorName } from '../../lib/selectors';
+import { accountLabel, budgetTotal, headRow, isBudgeted, purchaseTotal, purchaseValue, vendorName } from '../../lib/selectors';
 import { INSTALMENT } from '../../lib/seed';
 import { downloadCsv, fmtDate, inr } from '../../lib/format';
 import type { AuditEvent, Bill, HistoryEvent } from '../../lib/types';
@@ -48,7 +48,8 @@ function describe(s: State, a: AuditEvent): { ref: string; title: string } {
     return m ? { ref: m.noteOrderNo ? `No. ${m.noteOrderNo}` : `Note of ${fmtDate(m.date)}`, title: `${budgetHead(s, m.fromHeadId)} to ${budgetHead(s, m.toHeadId)}` } : { ref: a.entityId, title: '' };
   }
   if (a.entity === 'Purchase') { const p = s.purchases.find(x => x.id === a.entityId); return p ? { ref: p.reqNo, title: p.title } : { ref: a.entityId, title: '' }; }
-  if (a.entity === 'Tender') { const t = s.tenders.find(x => x.id === a.entityId); return t ? { ref: t.refNo, title: t.title } : { ref: a.entityId, title: '' }; }
+  // tenders before they became a stage of each purchase
+  if (a.entity === 'Tender') return { ref: a.entityId, title: '' };
   if (a.entity === 'Budget head') { const h = s.heads.find(x => x.id === a.entityId); return { ref: h ? `Head ${h.code}` : a.entityId, title: h?.name ?? a.detail }; }
   return { ref: a.entity, title: a.detail };
 }
@@ -82,15 +83,9 @@ function detailOf(s: State, a: AuditEvent): Detail {
   if (a.entity === 'Purchase') {
     const p = s.purchases.find(x => x.id === a.entityId);
     if (p) return { title: `Purchase ${p.reqNo}`, note: p.title, status: p.status, history: p.history, whole: true, facts: [
-      ['Budget head', budgetHead(s, p.headId)], ['Requisition date', fmtDate(p.date)], ['Recommended vendor', vendorName(s, p.selectedVendorId)],
-      ['Quotations', `${p.quotations.length}`], ['Value', <span className="num">{inr(purchaseQuote(p))}</span>], ['Purchase order', p.poNo ?? 'Not issued'],
-    ] };
-  }
-  if (a.entity === 'Tender') {
-    const t = s.tenders.find(x => x.id === a.entityId);
-    if (t) return { title: `Tender ${t.refNo}`, note: t.title, status: t.status, history: t.history, whole: true, facts: [
-      ['Budget head', budgetHead(s, t.headId)], ['Bid deadline', fmtDate(t.deadline)], ['Bids received', `${t.bids.length}`],
-      ['Recommended bidder', vendorName(s, t.recommendedVendorId)], ['Estimate', <span className="num">{inr(t.estimate)}</span>], ['Work order', t.poNo ?? 'Not issued'],
+      ['Budget head', budgetHead(s, p.headId)], ['Requisition date', fmtDate(p.date)], ['Estimate', <span className="num">{inr(purchaseTotal(p))}</span>],
+      ['Tender', p.tender ? `${p.tender.refNo} · ${p.tender.bids.length} bids` : 'Not published yet'], [p.award ? 'Awarded to' : 'Recommended bidder', vendorName(s, p.award?.vendorId ?? p.tender?.recommendedVendorId)],
+      [p.award ? 'Purchase order' : 'Value', p.award ? <span className="num">{p.award.poNo} · {inr(p.award.amount)}</span> : <span className="num">{inr(purchaseValue(p))}</span>],
     ] };
   }
   if (a.entity === 'Budget head') {
@@ -144,7 +139,7 @@ export default function ApprovalHistory() {
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat tone="brand" solid icon={<ListChecks />} label="Actions recorded" value={all.length} sub={all.length ? `Latest on ${fmtDate(all[0].audit.at)}` : 'Nothing recorded yet'} />
-        <Stat tone="leaf" icon={<BadgeCheck />} label="Verified and forwarded" value={verified} sub="Payments, purchases and tenders" />
+        <Stat tone="leaf" icon={<BadgeCheck />} label="Verified and forwarded" value={verified} sub="Payments, purchase needs and tender awards" />
         <Stat tone="rose" icon={<CornerUpLeft />} label="Returned or rejected" value={sentBack} sub="Sent back with remarks" />
         <Stat tone="sky" icon={<Send />} label="Budget submissions" value={submitted} sub="Sent to the Principal" />
       </div>

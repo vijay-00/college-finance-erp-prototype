@@ -90,6 +90,8 @@ const STATUS_TONE: Record<string, Tone> = {
   Draft: 'neutral', Posted: 'leaf', Submitted: 'amber', 'Pending Verification': 'amber', 'Pending Principal Approval': 'amber',
   Verified: 'sky', Approved: 'sky', Paid: 'leaf', Returned: 'rose', Rejected: 'rose', Published: 'sky', 'Under Evaluation': 'amber',
   Awarded: 'leaf', Ordered: 'sky', Received: 'leaf', Reconciled: 'leaf', Matched: 'leaf', Unmatched: 'amber', Active: 'leaf', Inactive: 'neutral',
+  'Need Verification': 'amber', 'Need Approval': 'amber', 'Ready to Tender': 'sky', 'Tender Open': 'sky',
+  'Award Verification': 'amber', 'Award Approval': 'amber', 'Evaluation Returned': 'rose',
 };
 /** One pill per workflow status, same colours everywhere. Amber = waiting, sky = approved, green = money moved, rose = sent back. */
 export function StatusPill({ status }: { status: string }) {

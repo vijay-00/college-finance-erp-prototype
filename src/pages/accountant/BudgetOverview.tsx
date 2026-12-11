@@ -54,7 +54,7 @@ export default function BudgetOverview() {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat solid tone="brand" label="Approved budget" value={inr(approved)} sub={`${rows.length} ${rows.length === 1 ? 'head' : 'heads'} with an allocation`} icon={<PieChart />} />
         <Stat tone="leaf" label="Paid" value={inr(paid)} sub={`${pct(paid, approved)}% of the approved budget`} icon={<BadgeIndianRupee />} />
-        <Stat tone="amber" label="Committed" value={inr(committed)} sub="Payments submitted or approved, not yet paid" icon={<Hourglass />} />
+        <Stat tone="amber" label="Committed" value={inr(committed)} sub="Unpaid payments and purchase orders awarded" icon={<Hourglass />} />
         <Stat tone="sky" label="Available" value={inr(available)} sub="Free for new payments" icon={<Wallet />} />
       </div>
 

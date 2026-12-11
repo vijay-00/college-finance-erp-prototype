@@ -6,11 +6,11 @@
 // Paying is the moment it is posted to the ledger and its payment voucher is issued.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BadgeIndianRupee, Check, CircleCheck, CornerUpLeft, Download, FilePen, FilePlus2, FileText, Hourglass, Info, Landmark, Paperclip, Pencil, Plus, ReceiptText, Send, TriangleAlert, Wallet } from 'lucide-react';
+import { BadgeIndianRupee, Check, CircleCheck, ClipboardCheck, CornerUpLeft, Download, FilePen, FilePlus2, FileText, Hourglass, Info, Landmark, Paperclip, Pencil, Plus, ReceiptText, Send, TriangleAlert, Wallet } from 'lucide-react';
 import { nextPaymentNo, useStore, type BillInput, type State } from '../../lib/store';
 import { ROLE_LABEL, ROLE_PERSON, type Bill, type BillStatus, type BudgetHead, type Fund, type HistoryEvent, type Role } from '../../lib/types';
 import { ACC, BLOCK_GRANT, COLLEGE_PAYMENT_HEAD_SUGGESTIONS, HEAD_GROUPS, expenseAccount } from '../../lib/seed';
-import { accountLabel, accountName, accountsOf, bankOf, fundSummary, headRow, isBudgeted, type FundSummary, type HeadRow } from '../../lib/selectors';
+import { accountLabel, accountName, accountsOf, bankOf, fundSummary, headRow, isBudgeted, orderLeft, purchasePaid, vendorName, type FundSummary, type HeadRow } from '../../lib/selectors';
 import { MONTHS, daysBetween, downloadCsv, fmtDate, fyMonthIndex, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
 import { DoubleEntry } from '../../components/DoubleEntry';
@@ -398,7 +398,10 @@ export default function Payments() {
   const detail = s.bills.find(b => b.id === detailId) ?? null;
   const paying = s.bills.find(b => b.id === payId) ?? null;
   const voucher = s.bills.find(b => b.id === voucherId) ?? null;
-  const heads = useMemo(() => s.heads.map(h => ({ head: h, row: headRow(s, h.id, editId ?? undefined) })), [s, editId]);
+  // A payment against a purchase order is covered by the amount the order holds on its head, so that hold is left out here.
+  const heads = useMemo(() => s.heads.map(h => ({ head: h, row: headRow(s, h.id, editId ?? undefined, undefined, form.purchaseId) })), [s, editId, form.purchaseId]);
+  const order = form.purchaseId ? s.purchases.find(p => p.id === form.purchaseId) ?? null : null;
+  const orderRoom = order ? orderLeft(s, order, editId ?? undefined) : 0;
   // The account the form pays from decides what the payment sits on: a budget head (Block Grant) or a payment head (any other).
   const fund = form.fund ?? BLOCK_GRANT;
   const budgeted = isBudgeted(fund);
@@ -439,7 +442,19 @@ export default function Payments() {
     setDetailId(null);
     setEditId(b.id);
     setGst(rateOf(b.amount, b.tax));
-    setForm({ fund: b.fund, category: b.category ?? '', date: b.date, headId: b.headId, subhead: b.subhead, vendor: b.vendor, invoiceNo: b.invoiceNo, description: b.description, amount: b.amount, contra: b.amount, tax: b.tax, document: b.document, remarks: b.remarks });
+    setForm({ fund: b.fund, category: b.category ?? '', purchaseId: b.purchaseId, date: b.date, headId: b.headId, subhead: b.subhead, vendor: b.vendor, invoiceNo: b.invoiceNo, description: b.description, amount: b.amount, contra: b.amount, tax: b.tax, document: b.document, remarks: b.remarks });
+    setFormOpen(true);
+  };
+  /** A new payment against a purchase order: the vendor, the head and what is left of the order come from it. */
+  const openForOrder = (purchaseId: string) => {
+    const p = s.purchases.find(x => x.id === purchaseId);
+    if (!p?.award) { toast('That purchase has no purchase order yet.', 'error'); return; }
+    const left = orderLeft(s, p);
+    if (left <= 0) { toast(`Purchase order ${p.award.poNo} is already fully covered by payments.`, 'error'); return; }
+    const h = s.heads.find(x => x.id === p.headId);
+    setEditId(null);
+    setGst(18);
+    setForm({ ...blank(s.today, BLOCK_GRANT), purchaseId: p.id, headId: p.headId, subhead: h?.subheads[0] ?? '', vendor: vendorName(s, p.award.vendorId), description: `${p.title} · purchase order ${p.award.poNo}`, amount: left, contra: left, tax: taxOf(left, 18) });
     setFormOpen(true);
   };
   const openPay = (id: string) => { setDetailId(null); setMode('Cheque'); setRef(''); setPayId(id); };
@@ -452,18 +467,21 @@ export default function Payments() {
     const wantsNew = params.get('new') === '1';
     const target = params.get('pay');
     const named = params.get('account');
-    if (!wantsNew && !target && !named) return;
+    const forOrder = params.get('purchase');
+    if (!wantsNew && !target && !named && !forOrder) return;
     const from = s.accounts.find(a => a.id === named && a.desk === 'COLLEGE')?.id;
     if (target) {
       const b = s.bills.find(x => x.id === target);
       if (b?.status === 'Approved') openPay(b.id);
       else if (b) setDetailId(b.id); // no longer waiting to be paid: show where it stands instead
-    } else if (wantsNew) openNew(from ?? BLOCK_GRANT);
+    } else if (forOrder) openForOrder(forOrder);
+    else if (wantsNew) openNew(from ?? BLOCK_GRANT);
     else if (from) setAcct(from);
     const next = new URLSearchParams(params);
     next.delete('new');
     next.delete('pay');
     next.delete('account');
+    next.delete('purchase');
     setParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
@@ -714,19 +732,33 @@ export default function Payments() {
       >
         <div className="grid grid-cols-1 gap-4">
           {editing && <SetbackNote bill={editing} />}
+          {order?.award && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-tile bg-leaf-tint px-4 py-3">
+              <span className="grid h-10 w-10 flex-none place-items-center rounded-[14px] bg-leaf text-white"><ClipboardCheck className="h-[17px] w-[17px]" /></span>
+              <div className="min-w-0 flex-1">
+                <div className="text-[12.5px] font-bold uppercase tracking-wider text-leaf">Against purchase order {order.award.poNo}</div>
+                <div className="truncate text-[14.5px] font-medium">{order.title} · {vendorName(s, order.award.vendorId)}</div>
+              </div>
+              <div className="text-right text-[13px] text-body">
+                <div>Order <b className="num text-ink">{inr(order.award.amount)}</b> · paid <b className="num text-ink">{inr(purchasePaid(s, order))}</b></div>
+                <div>Up to <b className="num text-ink">{inr(orderRoom)}</b> can go in this payment</div>
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_292px]">
             <div className="grid grid-cols-1 content-start gap-4 sm:grid-cols-2">
               {/* The account comes first: it decides whether the payment sits on a budget head or on a payment head. */}
               <Field label="Paid from" hint={budgeted ? 'Payments from this account are made against a budget head.' : 'Payments from this account are limited by what is free in it.'}>
-                <AccountPicker label="Paid from" desks={['COLLEGE']} value={fund} onChange={setFund} />
+                {order ? <div className="flex h-[46px] items-center rounded-2xl bg-ground px-4 text-[14.5px] font-medium">{fundName}</div>
+                  : <AccountPicker label="Paid from" desks={['COLLEGE']} value={fund} onChange={setFund} />}
               </Field>
               <Field label="Payment date">
                 <Input type="date" max={s.today} value={form.date} onChange={e => set('date', e.target.value)} />
               </Field>
               {budgeted ? (
                 <>
-                  <Field label="Budget head" hint="Only heads with an approved budget can be chosen." className={showSubhead ? undefined : 'sm:col-span-2'}>
-                    <Select value={form.headId} onChange={e => { const h = s.heads.find(x => x.id === e.target.value); setForm(x => ({ ...x, headId: e.target.value, subhead: h?.subheads[0] ?? '' })); }}>
+                  <Field label="Budget head" hint={order ? 'The head the purchase order sits on.' : 'Only heads with an approved budget can be chosen.'} className={showSubhead ? undefined : 'sm:col-span-2'}>
+                    <Select value={form.headId} disabled={!!order} onChange={e => { const h = s.heads.find(x => x.id === e.target.value); setForm(x => ({ ...x, headId: e.target.value, subhead: h?.subheads[0] ?? '' })); }}>
                       <option value="">Choose a head</option>
                       {HEAD_GROUPS.map(g => (
                         <optgroup key={g} label={g}>
@@ -760,8 +792,8 @@ export default function Payments() {
                   </span>
                 </Labelled>
               )}
-              <Field label={budgeted ? 'Vendor name' : 'Paid to'}>
-                <Combo value={form.vendor} onChange={v => set('vendor', v)} placeholder="Type a name or pick one" newLabel={budgeted ? 'New vendor, used as typed' : 'New name, used as typed'} options={s.vendors.map(v => ({ value: v.name, hint: v.category }))} />
+              <Field label={budgeted ? 'Vendor name' : 'Paid to'} hint={order ? 'The vendor the tender was awarded to.' : undefined}>
+                {order ? <div className="flex h-[46px] items-center rounded-2xl bg-ground px-4 text-[14.5px] font-medium">{form.vendor}</div> : <Combo value={form.vendor} onChange={v => set('vendor', v)} placeholder="Type a name or pick one" newLabel={budgeted ? 'New vendor, used as typed' : 'New name, used as typed'} options={s.vendors.map(v => ({ value: v.name, hint: v.category }))} />}
               </Field>
               <Field label="Invoice number">
                 <Input value={form.invoiceNo} onChange={e => set('invoiceNo', e.target.value)} placeholder={budgeted ? 'As printed on the vendor invoice' : 'Bill or reference number, if there is one'} />
@@ -774,7 +806,7 @@ export default function Payments() {
               <Field label="Description" className="sm:col-span-2">
                 <Textarea rows={2} value={form.description} onChange={e => set('description', e.target.value)} placeholder="What the payment is for" />
               </Field>
-              <Field label="Payment amount" hint={budgeted ? 'Total payable to the vendor, tax included.' : 'Total payable, tax included.'}>
+              <Field label="Payment amount" hint={order ? `Tax included. Up to ${inr(orderRoom)} is left on the order.` : budgeted ? 'Total payable to the vendor, tax included.' : 'Total payable, tax included.'}>
                 <MoneyInput value={form.amount} onChange={setAmount} />
               </Field>
               <Labelled label="Tax amount">
@@ -799,7 +831,7 @@ export default function Payments() {
               {budgeted ? <BudgetPanel row={chosen?.row ?? null} amount={form.amount} /> : <AccountPanel name={fundName} f={free} amount={form.amount} />}
               <div className="mt-3 flex items-start gap-2 px-1 text-[12.5px] leading-relaxed text-body">
                 <Info className="mt-0.5 h-3.5 w-3.5 flex-none text-brand" />
-                <span>{budgeted ? 'Pending commitments are payments already submitted or approved under this head but not yet paid.' : 'Waiting to be paid are payments from this account already submitted or approved but not yet paid.'}</span>
+                <span>{budgeted ? 'Pending commitments are payments already submitted or approved under this head but not yet paid, and purchase orders awarded on it.' : 'Waiting to be paid are payments from this account already submitted or approved but not yet paid.'}</span>
               </div>
             </div>
           </div>
@@ -849,6 +881,7 @@ export default function Payments() {
               ...(subheadText(s, detail) ? [['Subhead', subheadText(s, detail)] as [string, ReactNode]] : []),
               [isBudgeted(detail.fund) ? 'Vendor' : 'Paid to', detail.vendor],
               ['Invoice number', detail.invoiceNo || '—'],
+              ...(detail.purchaseId ? [['Purchase order', (() => { const p = s.purchases.find(x => x.id === detail.purchaseId); return p?.award ? `${p.award.poNo} · ${p.title}` : '—'; })()] as [string, ReactNode]] : []),
             ]} />
             <div>
               <div className="mb-1 text-xs font-semibold text-mute">Supporting document</div>

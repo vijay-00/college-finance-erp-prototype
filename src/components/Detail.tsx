@@ -51,13 +51,14 @@ function Body({ d, onClose }: { d: Detail; onClose: () => void }) {
   const decide = (decision: 'approve' | 'return') => {
     if (!d.decide) return;
     const { kind, id } = d.decide;
-    const run = kind === 'bills' ? s.decideBill : kind === 'budgets' ? s.decideBudget : kind === 'reapp' ? s.decideReappropriation : kind === 'purchases' ? s.decidePurchase : kind === 'tenders' ? s.decideTender : s.decideExpense;
+    const run = kind === 'bills' ? s.decideBill : kind === 'budgets' ? s.decideBudget : kind === 'reapp' ? s.decideReappropriation : kind === 'purchases' ? s.decidePurchase : s.decideExpense;
     const res = run(id, decision, remarks);
     // an ordered re-appropriation note now carries its note order number
     const no = kind === 'reapp' && decision === 'approve' && res.ok ? useStore.getState().reappropriations.find(x => x.id === id)?.noteOrderNo : undefined;
     if (report(res, no ? `Ordered by note order No. ${no}` : decision === 'approve' ? 'Approved' : 'Returned for correction')) onClose();
   };
-  const approveLabel = d.decide?.kind === 'reapp' ? 'Order' : 'Approve';
+  const purchase = d.decide?.kind === 'purchases' ? s.purchases.find(x => x.id === d.decide?.id) : undefined;
+  const approveLabel = d.decide?.kind === 'reapp' ? 'Order' : purchase?.status === 'Award Approval' ? 'Approve and award' : purchase ? 'Approve need' : 'Approve';
   const go = () => { if (d.action) { onClose(); nav(d.action.to); } };
 
   return (

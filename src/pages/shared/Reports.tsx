@@ -8,9 +8,9 @@ import {
   ReceiptIndianRupee, Search, ShieldCheck, ShoppingCart, Users, Wallet, type LucideIcon,
 } from 'lucide-react';
 import { useStore, type State } from '../../lib/store';
-import { ROLE_LABEL, type Account, type AuditEvent, type Bill, type BudgetHead, type Desk, type HostelExpense, type Purchase, type Role, type Tender } from '../../lib/types';
+import { ROLE_LABEL, type Account, type AuditEvent, type Bill, type BudgetHead, type Desk, type HostelExpense, type Purchase, type Role } from '../../lib/types';
 import {
-  TRANSFER_HEAD, accountLabel, accountNote, accountOf, accountRows, accountsOf, deskOf, fundSummary, headRows, isCommitted, lowestBid, monthlyFlow, purchaseQuote,
+  TRANSFER_HEAD, accountLabel, accountNote, accountOf, accountRows, accountsOf, deskOf, fundSummary, headRows, isCommitted, isOnOrder, lowestBid, monthlyFlow, purchasePaid, purchaseStage, purchaseTotal, purchaseValue,
   receiptHeadName, receiptRows, vendorName, type AccountRow, type HeadRow, type ReceiptRow,
 } from '../../lib/selectors';
 import { BLOCK_GRANT, HEAD_GROUPS } from '../../lib/seed';
@@ -36,7 +36,7 @@ const CATALOGUE: Entry[] = [
   { id: 'funds', title: 'General fund summary', blurb: 'Four figures and the month by month flow, for all accounts or one', group: 'Funds', icon: Wallet, roles: ACCOUNTS },
   { id: 'collections', title: 'Hostel receipts report', blurb: 'Every receipt of every hostel account, by receipt head', group: 'Hostel', icon: HandCoins, roles: ACCOUNTS },
   { id: 'hostelExpenses', title: 'Hostel payments report', blurb: 'Hostel payments by account, head and status', group: 'Hostel', icon: ReceiptIndianRupee, roles: ACCOUNTS },
-  { id: 'purchases', title: 'Purchase report', blurb: 'Requisitions, quotations and purchase orders', group: 'Procurement', icon: ShoppingCart, roles: OFFICE },
+  { id: 'purchases', title: 'Purchase report', blurb: 'Purchases from need to order, with what is paid', group: 'Procurement', icon: ShoppingCart, roles: OFFICE },
   { id: 'tenders', title: 'Tender report', blurb: 'Tenders, bids received and awards', group: 'Procurement', icon: Gavel, roles: OFFICE },
   { id: 'audit', title: 'Audit trail report', blurb: 'Who did what, and when', group: 'Control', icon: ShieldCheck, roles: ['PRINCIPAL'] },
 ];
@@ -87,7 +87,6 @@ function recordLabel(s: State, a: AuditEvent): string {
     case 'Sanction': return s.sanctions.find(x => x.id === a.entityId)?.refNo ?? a.entityId;
     case 'Budget': return s.budgets.find(x => x.id === a.entityId)?.refNo ?? a.entityId;
     case 'Purchase': return s.purchases.find(x => x.id === a.entityId)?.reqNo ?? a.entityId;
-    case 'Tender': return s.tenders.find(x => x.id === a.entityId)?.refNo ?? a.entityId;
     case 'Hostel expense': return s.expenses.find(x => x.id === a.entityId)?.expNo ?? a.entityId;
     case 'Collection': return s.collections.find(x => x.id === a.entityId)?.receiptNo ?? a.entityId;
     case 'Receipt': return s.receipts.find(x => x.id === a.entityId)?.receiptNo ?? a.entityId;
@@ -297,11 +296,11 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
           return [
             { label: 'Allocated', value: inr(allocated), sub: 'Approved Block Grant budgets only', tone: 'brand', icon: <PieChart /> },
             { label: 'Paid', value: inr(paid), sub: `${pct(paid, allocated)}% of the allocation`, tone: 'leaf', icon: <BadgeIndianRupee /> },
-            { label: 'Committed', value: inr(committed), sub: 'Payments in the workflow, not yet paid', tone: 'amber', icon: <Hourglass /> },
+            { label: 'Committed', value: inr(committed), sub: 'Unpaid payments and purchase orders', tone: 'amber', icon: <Hourglass /> },
             { label: 'Available', value: inr(sum(rs.map(r => r.available))), sub: 'Free to raise new payments', tone: 'brand', solid: true, icon: <Wallet /> },
           ];
         },
-        note: `The budget belongs to the ${account(BLOCK_GRANT)} only. Committed means payments that are submitted, verified or approved but not yet paid. Available is allocated less paid less committed.`,
+        note: `The budget belongs to the ${account(BLOCK_GRANT)} only. Committed means payments that are submitted, verified or approved but not yet paid, and purchase orders awarded but not yet paid. Available is allocated less paid less committed.`,
         empty: 'No budget head matches this view.',
       });
     }
@@ -543,59 +542,60 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
     case 'purchases': {
       const rows = s.purchases.filter(p => inPeriod(p.date) && is(p.status, f.status) && onHead(p.headId));
       return def<Purchase>({
-        rows, rowKey: p => p.id, unit: 'requisitions',
-        filters: { quarter: true, range: true, head: 'budget', selects: [{ slot: 'status', label: 'Status', options: ['Draft', 'Pending Verification', 'Pending Principal Approval', 'Approved', 'Returned', 'Rejected', 'Ordered', 'Received'] }] },
+        rows, rowKey: p => p.id, unit: 'purchases',
+        filters: { quarter: true, range: true, head: 'budget', selects: [{ slot: 'status', label: 'Status', options: ['Draft', 'Need Verification', 'Need Approval', 'Returned', 'Ready to Tender', 'Tender Open', 'Award Verification', 'Award Approval', 'Evaluation Returned', 'Ordered', 'Received', 'Rejected'] }] },
         cols: [
           { key: 'no', header: 'Requisition no', get: p => p.reqNo, strong: true },
           { key: 'date', header: 'Date', kind: 'date', get: p => p.date },
           { key: 'title', header: 'Purchase', get: p => p.title, wide: true },
           { key: 'head', header: 'Block Grant budget head', get: p => headLabel(s, p.headId) },
-          { key: 'vendor', header: 'Recommended vendor', get: p => (p.selectedVendorId ? vendorName(s, p.selectedVendorId) : '') },
-          { key: 'quotes', header: 'Quotations', kind: 'number', get: p => p.quotations.length },
-          { key: 'value', header: 'Value', kind: 'money', get: p => purchaseQuote(p), total: true, strong: true },
-          { key: 'po', header: 'Purchase order', get: p => p.poNo ?? '', nowrap: true },
+          { key: 'estimate', header: 'Estimate', kind: 'money', get: p => purchaseTotal(p), total: true },
+          { key: 'vendor', header: 'Awarded vendor', get: p => (p.award ? vendorName(s, p.award.vendorId) : '') },
+          { key: 'order', header: 'Order value', kind: 'money', get: p => p.award?.amount ?? 0, total: true, strong: true },
+          { key: 'po', header: 'Purchase order', get: p => p.award?.poNo ?? '', nowrap: true },
+          { key: 'paid', header: 'Paid', kind: 'money', get: p => purchasePaid(s, p), total: true },
           { key: 'status', header: 'Status', kind: 'status', get: p => p.status },
         ],
         tiles: rs => {
-          const ordered = rs.filter(p => p.status === 'Ordered' || p.status === 'Received'), waiting = rs.filter(p => p.status === 'Pending Verification' || p.status === 'Pending Principal Approval');
+          const ordered = rs.filter(isOnOrder), waiting = rs.filter(p => purchaseStage(p));
           return [
-            { label: 'Requisitions', value: rs.length, sub: 'In this view', tone: 'brand', icon: <ShoppingCart /> },
-            { label: 'Total value', value: inr(sum(rs.map(purchaseQuote))), sub: 'At the recommended quotation', tone: 'sky', icon: <Layers /> },
-            { label: 'Ordered or received', value: inr(sum(ordered.map(purchaseQuote))), sub: `${ordered.length} purchase orders issued`, tone: 'leaf', icon: <BadgeIndianRupee /> },
-            { label: 'Waiting for approval', value: inr(sum(waiting.map(purchaseQuote))), sub: `${waiting.length} with the Superintendent or Principal`, tone: 'amber', icon: <Hourglass /> },
+            { label: 'Purchases', value: rs.length, sub: 'In this view', tone: 'brand', icon: <ShoppingCart /> },
+            { label: 'Estimated value', value: inr(sum(rs.map(purchaseTotal))), sub: 'At the requisition estimates', tone: 'sky', icon: <Layers /> },
+            { label: 'Purchase orders', value: inr(sum(ordered.map(p => p.award?.amount ?? 0))), sub: `${ordered.length} awarded · ${inr(sum(ordered.map(p => purchasePaid(s, p))))} paid`, tone: 'leaf', icon: <BadgeIndianRupee /> },
+            { label: 'Waiting for approval', value: inr(sum(waiting.map(purchaseValue))), sub: `${waiting.length} needs or awards with the Superintendent or Principal`, tone: 'amber', icon: <Hourglass /> },
           ];
         },
-        note: 'Value is the recommended vendor\'s quotation, or the estimate when no quotation is chosen yet.',
-        empty: 'No purchase requisition matches these filters.',
+        note: 'Every purchase goes through an open tender. Order value is the awarded bid; it is held on the budget head until it is paid.',
+        empty: 'No purchase matches these filters.',
       });
     }
 
     case 'tenders': {
-      const rows = s.tenders.filter(t => is(t.status, f.status) && onHead(t.headId));
-      return def<Tender>({
-        rows, rowKey: t => t.id, unit: 'tenders',
-        filters: { head: 'budget', selects: [{ slot: 'status', label: 'Status', options: ['Draft', 'Published', 'Under Evaluation', 'Pending Verification', 'Pending Principal Approval', 'Awarded', 'Returned', 'Rejected'] }] },
+      const rows = s.purchases.filter(p => p.tender && is(p.status, f.status) && onHead(p.headId));
+      return def<Purchase>({
+        rows, rowKey: p => p.id, unit: 'tenders',
+        filters: { head: 'budget', selects: [{ slot: 'status', label: 'Status', options: ['Tender Open', 'Award Verification', 'Award Approval', 'Evaluation Returned', 'Ordered', 'Received', 'Rejected'] }] },
         cols: [
-          { key: 'no', header: 'Tender no', get: t => t.refNo, strong: true },
-          { key: 'title', header: 'Work', get: t => t.title, wide: true },
-          { key: 'head', header: 'Block Grant budget head', get: t => headLabel(s, t.headId) },
-          { key: 'estimate', header: 'Estimate', kind: 'money', get: t => t.estimate, total: true },
-          { key: 'deadline', header: 'Bids due', kind: 'date', get: t => t.deadline },
-          { key: 'bids', header: 'Bids', kind: 'number', get: t => t.bids.length },
-          { key: 'lowest', header: 'Lowest bid', kind: 'money', get: t => lowestBid(t)?.amount ?? 0, render: t => { const b = lowestBid(t); return b ? <span className="whitespace-nowrap font-semibold">{inr(b.amount)}</span> : <span className="text-mute">—</span>; } },
-          { key: 'vendor', header: 'Vendor', get: t => { const v = t.awardedVendorId ?? t.recommendedVendorId; return v ? vendorName(s, v) : ''; } },
-          { key: 'status', header: 'Status', kind: 'status', get: t => t.status },
+          { key: 'no', header: 'Tender no', get: p => p.tender?.refNo ?? '', strong: true },
+          { key: 'title', header: 'Supply or work', get: p => p.title, wide: true },
+          { key: 'head', header: 'Block Grant budget head', get: p => headLabel(s, p.headId) },
+          { key: 'estimate', header: 'Estimate', kind: 'money', get: p => purchaseTotal(p), total: true },
+          { key: 'deadline', header: 'Bids due', kind: 'date', get: p => p.tender?.deadline ?? '' },
+          { key: 'bids', header: 'Bids', kind: 'number', get: p => p.tender?.bids.length ?? 0 },
+          { key: 'lowest', header: 'Lowest bid', kind: 'money', get: p => lowestBid(p)?.amount ?? 0, render: p => { const b = lowestBid(p); return b ? <span className="whitespace-nowrap font-semibold">{inr(b.amount)}</span> : <span className="text-mute">—</span>; } },
+          { key: 'vendor', header: 'Vendor', get: p => { const v = p.award?.vendorId ?? p.tender?.recommendedVendorId; return v ? vendorName(s, v) : ''; } },
+          { key: 'status', header: 'Status', kind: 'status', get: p => p.status },
         ],
         tiles: rs => {
-          const awarded = rs.filter(t => t.status === 'Awarded');
+          const awarded = rs.filter(p => p.award);
           return [
             { label: 'Tenders', value: rs.length, sub: 'In this view', tone: 'brand', icon: <Gavel /> },
-            { label: 'Estimated value', value: inr(sum(rs.map(t => t.estimate))), sub: 'Departmental estimates', tone: 'sky', icon: <Layers /> },
-            { label: 'Awarded', value: awarded.length, sub: inr(sum(awarded.map(t => t.bids.find(b => b.vendorId === t.awardedVendorId)?.amount ?? 0))) + ' in awards', tone: 'leaf', icon: <BadgeIndianRupee /> },
-            { label: 'Bids received', value: sum(rs.map(t => t.bids.length)), sub: `${sum(rs.map(t => t.bids.filter(b => b.qualified).length))} technically qualified`, tone: 'brand', icon: <Users /> },
+            { label: 'Estimated value', value: inr(sum(rs.map(purchaseTotal))), sub: 'Requisition estimates', tone: 'sky', icon: <Layers /> },
+            { label: 'Awarded', value: awarded.length, sub: inr(sum(awarded.map(p => p.award?.amount ?? 0))) + ' in awards', tone: 'leaf', icon: <BadgeIndianRupee /> },
+            { label: 'Bids received', value: sum(rs.map(p => p.tender?.bids.length ?? 0)), sub: `${sum(rs.map(p => p.tender?.bids.filter(b => b.qualified).length ?? 0))} technically qualified`, tone: 'brand', icon: <Users /> },
           ];
         },
-        note: 'Lowest bid counts technically qualified bids only. Vendor is the awarded bidder, or the recommended one while approval is pending.',
+        note: 'Each tender belongs to a purchase whose need the Principal approved. Lowest bid counts technically qualified bids only. Vendor is the awarded bidder, or the recommended one while approval is pending.',
         empty: 'No tender matches these filters.',
       });
     }

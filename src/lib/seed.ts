@@ -201,7 +201,7 @@ const DEPTS = ['Civil', 'Mechanical', 'EEE', 'ECE', 'CSE'];
 
 export class Builder {
   d: Data = {
-    fy: '2026-27', heads: [], sanctions: [], budgets: [], reappropriations: [], bills: [], vendors: [], purchases: [], tenders: [], students: [],
+    fy: '2026-27', heads: [], sanctions: [], budgets: [], reappropriations: [], bills: [], vendors: [], purchases: [], students: [],
     collections: [], accounts: [], transfers: [], paymentHeads: [...COLLEGE_PAYMENT_HEADS], receiptHeads: RECEIPT_HEADS.map(h => ({ ...h })), expenseHeads: [...EXPENSE_CATEGORIES], receipts: [], expenses: [], journals: [], bankLines: [], documents: [], notifications: [], audit: [], seq: 0,
   };
   private counters: Record<string, number> = {};

@@ -39,7 +39,6 @@ export default function AuditTrail() {
     s.budgets.forEach(x => m.set(`Budget|${x.id}`, x.refNo));
     s.sanctions.forEach(x => m.set(`Sanction|${x.id}`, x.refNo));
     s.purchases.forEach(x => m.set(`Purchase|${x.id}`, x.reqNo));
-    s.tenders.forEach(x => m.set(`Tender|${x.id}`, x.refNo));
     s.expenses.forEach(x => m.set(`Hostel expense|${x.id}`, x.expNo));
     s.collections.forEach(x => m.set(`Collection|${x.id}`, x.receiptNo));
     s.receipts.forEach(x => m.set(`Receipt|${x.id}`, x.receiptNo));
@@ -52,7 +51,7 @@ export default function AuditTrail() {
     s.accounts.forEach(x => { m.set(`Account|${x.id}`, x.name); m.set(`Bank statement|${x.id}`, x.name); });
     s.transfers.forEach(x => m.set(`Transfer|${x.id}`, x.transferNo));
     return m;
-  }, [s.bills, s.budgets, s.sanctions, s.purchases, s.tenders, s.expenses, s.collections, s.receipts, s.receiptHeads, s.vendors, s.students, s.documents, s.heads, s.accounts, s.transfers]);
+  }, [s.bills, s.budgets, s.sanctions, s.purchases, s.expenses, s.collections, s.receipts, s.receiptHeads, s.vendors, s.students, s.documents, s.heads, s.accounts, s.transfers]);
 
   const all: Row[] = useMemo(() => s.audit
     .map((a, order) => ({ ...a, order, reference: references.get(`${a.entity}|${a.entityId}`) ?? (a.entity === 'Bank statement' ? 'Statement line' : a.entityId) }))
