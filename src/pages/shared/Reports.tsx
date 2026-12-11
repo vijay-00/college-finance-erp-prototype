@@ -464,7 +464,7 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
             ) : (
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <FundPanel title="College accounts" sub={`${college.length} accounts, the ${account(BLOCK_GRANT)} among them`} f={c} hostel={false} />
-                <FundPanel title="Hostel accounts" sub={`${hostel.length} ${hostel.length === 1 ? 'account' : 'accounts'} kept by the Warden`} f={h} hostel />
+                <FundPanel title="Hostel accounts" sub={`${hostel.length} ${hostel.length === 1 ? 'account' : 'accounts'} kept by the Hostel accountant`} f={h} hostel />
               </div>
             )}
             <div className="mb-1 mt-6 font-display text-[16px] font-semibold">Month by month</div>
@@ -512,7 +512,7 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
       return def<HostelExpense>({
         rows, rowKey: e => e.id, unit: 'payments',
         filters: { quarter: true, range: true, account: ['HOSTEL'], selects: [
-          { slot: 'status', label: 'Status', options: ['Pending Principal Approval', 'Approved', 'Returned', 'Rejected'] },
+          { slot: 'status', label: 'Status', options: ['Pending Verification', 'Pending Principal Approval', 'Approved', 'Paid', 'Returned', 'Rejected'] },
           { slot: 'extra', label: 'Payment head', options: [...s.expenseHeads] },
         ] },
         cols: [
@@ -526,15 +526,15 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
           { key: 'status', header: 'Status', kind: 'status', get: e => e.status },
         ],
         tiles: rs => {
-          const approved = rs.filter(e => e.status === 'Approved'), pending = rs.filter(e => e.status === 'Pending Principal Approval'), back = rs.filter(e => e.status === 'Returned' || e.status === 'Rejected');
+          const paid = rs.filter(e => e.status === 'Paid'), pending = rs.filter(e => e.status === 'Pending Verification' || e.status === 'Pending Principal Approval' || e.status === 'Approved'), back = rs.filter(e => e.status === 'Returned' || e.status === 'Rejected');
           return [
-            { label: 'Paid', value: inr(sum(approved.map(e => e.amount))), sub: `${approved.length} approved and posted`, tone: 'leaf', solid: true, icon: <ReceiptIndianRupee /> },
-            { label: 'Waiting for the Principal', value: inr(sum(pending.map(e => e.amount))), sub: `${pending.length} not yet in the ledger`, tone: 'amber', icon: <Hourglass /> },
-            { label: 'Returned or rejected', value: inr(sum(back.map(e => e.amount))), sub: `${back.length} sent back to the Warden`, tone: 'rose', icon: <FileText /> },
+            { label: 'Paid', value: inr(sum(paid.map(e => e.amount))), sub: `${paid.length} paid and posted`, tone: 'leaf', solid: true, icon: <ReceiptIndianRupee /> },
+            { label: 'Not yet paid', value: inr(sum(pending.map(e => e.amount))), sub: `${pending.length} with the Warden, the Principal or to pay`, tone: 'amber', icon: <Hourglass /> },
+            { label: 'Returned or rejected', value: inr(sum(back.map(e => e.amount))), sub: `${back.length} sent back to the Hostel accountant`, tone: 'rose', icon: <FileText /> },
             { label: 'Payments', value: rs.length, sub: `From ${fromWhere('every hostel account')}`, tone: 'sky', icon: <Layers /> },
           ];
         },
-        note: 'A hostel payment reaches the ledger only when the Principal approves it.',
+        note: 'A hostel payment reaches the ledger only when the Hostel accountant pays it, after the Warden verifies it and the Principal approves it.',
         empty: 'No hostel payment matches these filters.',
       });
     }
@@ -611,7 +611,7 @@ function build(id: ReportId, s: State, f: Filters): AnyBuilt {
         ] },
         cols: [
           { key: 'at', header: 'Date', kind: 'date', get: a => a.at },
-          { key: 'by', header: 'Desk', get: a => ROLE_LABEL[a.by], render: a => <Pill tone={a.by === 'PRINCIPAL' ? 'brand' : a.by === 'WARDEN' ? 'leaf' : a.by === 'SUPERINTENDENT' ? 'sky' : 'neutral'}>{ROLE_LABEL[a.by]}</Pill> },
+          { key: 'by', header: 'Desk', get: a => ROLE_LABEL[a.by], render: a => <Pill tone={a.by === 'PRINCIPAL' ? 'brand' : a.by === 'WARDEN' ? 'leaf' : a.by === 'HOSTEL_ACCOUNTANT' ? 'rose' : a.by === 'SUPERINTENDENT' ? 'sky' : 'neutral'}>{ROLE_LABEL[a.by]}</Pill> },
           { key: 'action', header: 'Action', get: a => a.action, wide: true },
           { key: 'entity', header: 'Record type', get: a => a.entity, nowrap: true },
           { key: 'record', header: 'Record', get: a => recordLabel(s, a), strong: true },

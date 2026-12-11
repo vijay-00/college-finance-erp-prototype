@@ -23,8 +23,11 @@ import AuditTrail from './pages/principal/AuditTrail';
 
 import WardenDashboard from './pages/warden/Dashboard';
 import Students from './pages/warden/Students';
-import WardenPayments from './pages/warden/Expenses';
+import PaymentVerification from './pages/warden/PaymentVerification';
 import HostelReports from './pages/warden/HostelReports';
+
+import HostelDashboard from './pages/hostel/Dashboard';
+import HostelPayments from './pages/hostel/Payments';
 
 import Accounts from './pages/shared/Accounts';
 import Receipts from './pages/shared/Receipts';
@@ -75,7 +78,8 @@ export default function App() {
       <Route path="/superintendent" element={<RoleArea role="SUPERINTENDENT" />}>
         <Route index element={<SuperintendentDashboard />} />
         <Route path="accounts" element={<Accounts />} />
-        <Route path="receipts" element={<Receipts />} />
+        {/* the Superintendent does not work with receipts */}
+        <Route path="receipts" element={<Navigate to="/superintendent" replace />} />
         <Route path="budgets" element={<Budgets />} />
         <Route path="payments" element={<BillVerification />} />
         <Route path="receipts-payments" element={<ReceiptsPayments />} />
@@ -84,7 +88,7 @@ export default function App() {
         <Route path="daybook" element={<DayBook />} />
         <Route path="trial-balance" element={<TrialBalance />} />
         <Route path="bank" element={<BankReconciliation />} />
-        <Route path="sanctions" element={<Navigate to="/superintendent/receipts" replace />} />
+        <Route path="sanctions" element={<Navigate to="/superintendent" replace />} />
         <Route path="bills" element={<Navigate to="/superintendent/payments" replace />} />
         <Route path="purchases" element={<PurchaseVerification />} />
         <Route path="tenders" element={<Navigate to="/superintendent/purchases" replace />} />
@@ -99,10 +103,11 @@ export default function App() {
         <Route index element={<PrincipalDashboard />} />
         <Route path="approvals" element={<Approvals />} />
         <Route path="accounts" element={<Accounts />} />
-        <Route path="receipts" element={<Receipts />} />
+        {/* the Principal does not work with receipts; each account's receipts are in its receipts and payments statement */}
+        <Route path="receipts" element={<Navigate to="/principal/receipts-payments" replace />} />
         <Route path="receipts-payments" element={<ReceiptsPayments />} />
         <Route path="statements" element={<AuditStatements />} />
-        <Route path="sanctions" element={<Navigate to="/principal/receipts" replace />} />
+        <Route path="sanctions" element={<Navigate to="/principal/receipts-payments" replace />} />
         <Route path="budget" element={<BudgetMonitoring />} />
         <Route path="hostel" element={<HostelOverview />} />
         <Route path="bank" element={<BankReconciliation />} />
@@ -116,20 +121,45 @@ export default function App() {
         <Route path="*" element={<Navigate to="/principal" replace />} />
       </Route>
 
+      {/* the hostel's Superintendent: the student register, verifying hostel payments, the hostel's books */}
       <Route path="/warden" element={<RoleArea role="WARDEN" />}>
         <Route index element={<WardenDashboard />} />
         <Route path="students" element={<Students />} />
         <Route path="accounts" element={<Accounts />} />
-        <Route path="receipts" element={<Receipts />} />
-        <Route path="payments" element={<WardenPayments />} />
+        {/* the Warden does not work with receipts; the Hostel accountant records them */}
+        <Route path="receipts" element={<Navigate to="/warden" replace />} />
+        <Route path="payments" element={<PaymentVerification />} />
         <Route path="receipts-payments" element={<ReceiptsPayments />} />
         <Route path="statements" element={<AuditStatements />} />
-        <Route path="collections" element={<Navigate to="/warden/receipts" replace />} />
+        <Route path="ledger" element={<GeneralLedger />} />
+        <Route path="daybook" element={<DayBook />} />
+        <Route path="trial-balance" element={<TrialBalance />} />
+        <Route path="bank" element={<BankReconciliation />} />
+        <Route path="collections" element={<Navigate to="/warden" replace />} />
         <Route path="expenses" element={<Navigate to="/warden/payments" replace />} />
         <Route path="reports" element={<HostelReports />} />
         <Route path="documents" element={<Documents />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="*" element={<Navigate to="/warden" replace />} />
+      </Route>
+
+      {/* the hostel's Assistant: the hostel accounts, receipts and payments */}
+      <Route path="/hostel-accountant" element={<RoleArea role="HOSTEL_ACCOUNTANT" />}>
+        <Route index element={<HostelDashboard />} />
+        <Route path="accounts" element={<Accounts />} />
+        <Route path="receipts" element={<Receipts />} />
+        <Route path="payments" element={<HostelPayments />} />
+        <Route path="students" element={<Students />} />
+        <Route path="receipts-payments" element={<ReceiptsPayments />} />
+        <Route path="statements" element={<AuditStatements />} />
+        <Route path="ledger" element={<GeneralLedger />} />
+        <Route path="daybook" element={<DayBook />} />
+        <Route path="trial-balance" element={<TrialBalance />} />
+        <Route path="bank" element={<BankReconciliation />} />
+        <Route path="reports" element={<HostelReports />} />
+        <Route path="documents" element={<Documents />} />
+        <Route path="notifications" element={<Notifications />} />
+        <Route path="*" element={<Navigate to="/hostel-accountant" replace />} />
       </Route>
 
       <Route path="*" element={<Home />} />

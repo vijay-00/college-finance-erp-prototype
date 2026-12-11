@@ -33,7 +33,7 @@ const DONE: Record<ApprovalKind, Record<Decision, string>> = {
   budgets: { approve: 'Budget approved and open for payments', return: 'Budget returned to the Superintendent', reject: 'Budget rejected' },
   reapp: { approve: 'Ordered. The budget is moved between the two heads', return: 'Note returned to the Superintendent', reject: 'Note rejected' },
   purchases: { approve: 'Approved', return: 'Returned to the Assistant for correction', reject: 'Purchase rejected' },
-  hostel: { approve: 'Hostel payment approved and posted to the hostel ledger', return: 'Hostel payment returned to the Warden', reject: 'Hostel payment rejected' },
+  hostel: { approve: 'Hostel payment approved. The Hostel accountant can pay it now', return: 'Hostel payment returned to the Hostel accountant', reject: 'Hostel payment rejected' },
 };
 const TH = 'whitespace-nowrap bg-ground px-3.5 py-2.5 text-[11.5px] font-bold uppercase tracking-wider text-mute first:rounded-l-xl last:rounded-r-xl';
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -383,11 +383,13 @@ function ExpenseView({ s, e, pending }: { s: State; e: HostelExpense; pending: b
           ['Paid from', account],
           ['Payment head', e.category],
           ['Paid to', e.vendor || '—'],
-          ['Submitted by', person(e.history[0]?.by ?? 'WARDEN')],
+          ['Entered by', person(e.history[0]?.by ?? 'HOSTEL_ACCOUNTANT')],
+          ['Verified by', person('WARDEN')],
         ]} />
         <TextBlock label="Description">{e.description}</TextBlock>
         <Attachment label="Supporting document" name={e.document} missing="No document attached" />
-        <TextBlock label="Warden's remarks" plain>{e.remarks || 'No remarks.'}</TextBlock>
+        <TextBlock label="Hostel accountant's remarks" plain>{e.remarks || 'No remarks.'}</TextBlock>
+        {(() => { const v = [...e.history].reverse().find(h => h.by === 'WARDEN' && /^Verified/.test(h.action)); return v?.remarks ? <TextBlock label="Warden's verification remarks" plain>{v.remarks}</TextBlock> : null; })()}
       </div>
       <div className="col-span-12 space-y-3 md:col-span-5">
         <div className={cx('rounded-tile p-4', pending && after < 0 ? 'bg-rose-tint' : 'bg-leaf-tint')}>
@@ -398,14 +400,14 @@ function ExpenseView({ s, e, pending }: { s: State; e: HostelExpense; pending: b
           {f.transfersIn !== f.transfersOut && <Line label={f.transfersIn > f.transfersOut ? 'Moved in from other accounts' : 'Moved out to other accounts'} value={inr(Math.abs(f.transfersIn - f.transfersOut))} />}
           <Line label="Balance" value={inr(f.balance)} strong />
           <Rule />
-          <Line label="Waiting for your approval" value={inr(f.pending)} />
+          <Line label="Set aside for payments not yet paid" value={inr(f.pending)} />
           {pending && <>
             <Line label="This payment" value={inr(e.amount)} />
             <Line label="Balance after approval" value={inr(after)} strong tone={after < 0 ? 'rose' : 'leaf'} />
           </>}
         </div>
         {pending && after < 0 && <Warn>{account} is short by {inr(-after)}. This payment cannot be approved until more is received into it.</Warn>}
-        {pending && after >= 0 && <div className="rounded-2xl bg-ground px-4 py-3 text-[13px] text-body">On approval the amount is paid and posted to the hostel ledger at once. There is no separate paying step.</div>}
+        {pending && after >= 0 && <div className="rounded-2xl bg-ground px-4 py-3 text-[13px] text-body">On approval it goes to the Hostel accountant to pay. It is posted to the hostel ledger when it is paid.</div>}
         <HistoryBlock events={e.history} />
       </div>
     </div>
@@ -595,7 +597,7 @@ export default function Approvals() {
                       </div>
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {q.kind === 'purchases' && <Pill tone={q.kindLabel === 'Tender award' ? 'leaf' : 'brand'}>{q.kindLabel}</Pill>}
-                        <Pill tone={q.stage === 'Verified' ? 'sky' : 'brand'}>{q.stage === 'Verified' ? 'Verified by Superintendent' : q.kind === 'hostel' ? 'Submitted by Warden' : 'Submitted by Superintendent'}</Pill>
+                        <Pill tone={q.stage === 'Verified' ? 'sky' : 'brand'}>{q.stage === 'Verified' ? (q.kind === 'hostel' ? 'Verified by Warden' : 'Verified by Superintendent') : 'Submitted by Superintendent'}</Pill>
                         <Pill tone={q.daysWaiting >= 3 ? 'rose' : 'amber'}>{waitText(q.daysWaiting)}</Pill>
                       </div>
                     </div>

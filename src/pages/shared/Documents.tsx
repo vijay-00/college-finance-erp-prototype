@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react';
 import { CalendarClock, Download, Eye, File as FileIcon, FileImage, FileSpreadsheet, FileText, FileType2, Files, FolderOpen, Info, LayoutGrid, List, Search, Tags, Upload, UserRound, type LucideIcon } from 'lucide-react';
 import { useStore } from '../../lib/store';
-import { ROLE_LABEL, ROLE_PERSON, type DocumentRec, type Role } from '../../lib/types';
+import { ROLE_LABEL, ROLE_PERSON, isHostelRole, type DocumentRec, type Role } from '../../lib/types';
 import { daysBetween, downloadCsv, fmtDate } from '../../lib/format';
 import { Button, Card, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, Pill, Select, Stat, cx, report, type Column } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
@@ -45,7 +45,7 @@ export default function Documents() {
   const [gridCount, setGridCount] = useState(12);
   const [preview, setPreview] = useState<DocumentRec | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
-  const allowed = role === 'WARDEN' ? WARDEN_CATEGORIES : OFFICE_CATEGORIES;
+  const allowed = isHostelRole(role) ? WARDEN_CATEGORIES : OFFICE_CATEGORIES;
   const [form, setForm] = useState<{ file?: string; category: string; linkedTo: string }>({ category: '', linkedTo: '' });
   const formCategory = allowed.includes(form.category) ? form.category : allowed[0];
 
@@ -129,7 +129,7 @@ export default function Documents() {
 
   return (
     <>
-      <PageHeader title="Documents" subtitle={role === 'WARDEN' ? 'Hostel receipts, expense payments and statements shared with the hostel office.' : 'Sanction orders, budgets, payments and statements, filed by category.'}>
+      <PageHeader title="Documents" subtitle={isHostelRole(role) ? 'Hostel receipts, expense payments and statements shared with the hostel office.' : 'Sanction orders, budgets, payments and statements, filed by category.'}>
         <Button icon={<Upload />} onClick={openUpload}>Upload document</Button>
       </PageHeader>
 
@@ -242,17 +242,17 @@ export default function Documents() {
           <Field label="File">
             <FilePick value={form.file} onChange={file => setForm(f => ({ ...f, file }))} label="Choose the document to upload" />
           </Field>
-          <Field label="Category" hint={role === 'WARDEN' ? 'The hostel office files receipts and expense payments.' : undefined}>
+          <Field label="Category" hint={isHostelRole(role) ? 'The hostel office files receipts and expense payments.' : undefined}>
             <Select value={formCategory} onChange={e => setForm(f => ({ ...f, category: e.target.value }))}>
               {allowed.map(c => <option key={c} value={c}>{c}</option>)}
             </Select>
           </Field>
-          <Field label="Linked to" hint={role === 'WARDEN' ? 'A reference the hostel office can search by, such as a receipt number or an expense number.' : 'A reference the office can search by, such as a payment number, receipt number or sanction order.'}>
-            <Input value={form.linkedTo} onChange={e => setForm(f => ({ ...f, linkedTo: e.target.value }))} placeholder={role === 'WARDEN' ? 'For example HX/26-27/0044' : 'For example TPG/B/26-27/0052'} />
+          <Field label="Linked to" hint={isHostelRole(role) ? 'A reference the hostel office can search by, such as a receipt number or an expense number.' : 'A reference the office can search by, such as a payment number, receipt number or sanction order.'}>
+            <Input value={form.linkedTo} onChange={e => setForm(f => ({ ...f, linkedTo: e.target.value }))} placeholder={isHostelRole(role) ? 'For example HX/26-27/0044' : 'For example TPG/B/26-27/0052'} />
           </Field>
           <div className="flex items-start gap-3 rounded-2xl bg-ground px-4 py-3 text-[13.5px] text-body">
             <Info className="mt-0.5 h-4 w-4 flex-none text-body" />
-            <span>{role === 'WARDEN' ? 'The Warden and the Principal will be able to see this document.' : 'The Assistant, the Superintendent and the Principal will be able to see this document.'} Only its details are kept in this demo.</span>
+            <span>{isHostelRole(role) ? 'The Hostel accountant, the Warden and the Principal will be able to see this document.' : 'The Assistant, the Superintendent and the Principal will be able to see this document.'} Only its details are kept in this demo.</span>
           </div>
         </div>
       </Modal>

@@ -6,16 +6,18 @@
 // Paying is the moment it is posted to the ledger and its payment voucher is issued.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BadgeIndianRupee, Check, CircleCheck, ClipboardCheck, CornerUpLeft, Download, FilePen, FilePlus2, FileText, Hourglass, Info, Landmark, Paperclip, Pencil, Plus, ReceiptText, Send, TriangleAlert, Wallet } from 'lucide-react';
+import { BadgeIndianRupee, Check, CircleCheck, ClipboardCheck, CornerUpLeft, Download, FilePen, FilePlus2, FileText, Hourglass, Info, Paperclip, Pencil, Plus, ReceiptText, Send, TriangleAlert, Wallet } from 'lucide-react';
 import { nextPaymentNo, useStore, type BillInput, type State } from '../../lib/store';
-import { ROLE_LABEL, ROLE_PERSON, type Bill, type BillStatus, type BudgetHead, type Fund, type HistoryEvent, type Role } from '../../lib/types';
-import { ACC, BLOCK_GRANT, COLLEGE_PAYMENT_HEAD_SUGGESTIONS, HEAD_GROUPS, expenseAccount } from '../../lib/seed';
-import { accountLabel, accountName, accountsOf, bankOf, fundSummary, headRow, isBudgeted, orderLeft, purchasePaid, vendorName, type FundSummary, type HeadRow } from '../../lib/selectors';
+import { ROLE_LABEL, ROLE_PERSON, type Bill, type BillStatus, type BudgetHead, type Fund, type HistoryEvent, type PaymentUse, type Role } from '../../lib/types';
+import { ACC, BLOCK_GRANT, COLLEGE_PAYMENT_HEAD_SUGGESTIONS, HEAD_GROUPS, SUGGESTED_PAYMENT_USE } from '../../lib/seed';
+import { accountLabel, accountName, accountsOf, bankOf, billDebit, fundSummary, headRow, heldLeft, isBudgeted, orderLeft, paymentUse, purchasePaid, vendorName, type FundSummary, type HeadRow } from '../../lib/selectors';
 import { MONTHS, daysBetween, downloadCsv, fmtDate, fyMonthIndex, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
 import { DoubleEntry } from '../../components/DoubleEntry';
+import { PAYMENT_USES, UsePicker, paymentSideNote, useTag } from '../../components/HeadUse';
 import { AccountPicker } from '../../components/AccountPicker';
 import { Button, Card, Combo, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, MoneyInput, Pill, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
+import { Logo } from '../../components/Logo';
 
 // The tab ids are also the values of the ?tab= parameter that dashboards and notifications link to.
 type TabId = 'all' | 'draft' | 'verification' | 'principal' | 'approved' | 'paid' | 'returned' | 'rejected';
@@ -238,8 +240,8 @@ function entryLines(s: State, bill: Bill): { side: 'Dr' | 'Cr'; account: string;
   // Payments from accounts other than the Block Grant all go to one ledger account, so the line is named after the payment head.
   const named = (code: string) => (code === ACC.OTHER_PAYMENTS && bill.category ? bill.category : accountName(s, code));
   if (j) return j.lines.map(l => ({ side: l.debit > 0 ? 'Dr' as const : 'Cr' as const, account: named(l.account), code: l.account, amount: l.debit || l.credit }));
-  const head = s.heads.find(h => h.id === bill.headId);
-  const exp = head ? expenseAccount(head.code) : ACC.OTHER_PAYMENTS;
+  // an expense, money held for others going back out, or an advance to staff (the golden rules)
+  const exp = billDebit(s, bill);
   return [
     { side: 'Dr', account: named(exp), code: exp, amount: bill.amount },
     { side: 'Cr', account: accountLabel(s, bill.fund), code: bankOf(s, bill.fund), amount: bill.amount },
@@ -278,7 +280,7 @@ function Voucher({ s, bill }: { s: State; bill: Bill }) {
   return (
     <div className="rounded-tile bg-ground p-5 sm:p-6">
       <div className="flex flex-wrap items-start gap-3">
-        <span className="grid h-11 w-11 flex-none place-items-center rounded-[15px] bg-brand text-white"><Landmark className="h-[18px] w-[18px]" /></span>
+        <span className="grid h-14 w-14 flex-none place-items-center rounded-[15px] bg-white p-1"><Logo className="h-full" /></span>
         <div className="min-w-0">
           <div className="font-display text-[16px] font-semibold leading-tight">Thanthai Periyar Government Institute of Technology</div>
           <div className="text-[12.5px] text-body">Payment voucher · {accountLabel(s, bill.fund)} · FY {bill.fy}</div>
@@ -372,6 +374,7 @@ export default function Payments() {
   const [acct, setAcct] = useState<Fund>('');
   const [headOpen, setHeadOpen] = useState(false);
   const [newHead, setNewHead] = useState('');
+  const [newUse, setNewUse] = useState<PaymentUse | ''>('');
 
   const collegeAccounts = useMemo(() => accountsOf(s, 'COLLEGE'), [s]);
   const accountGroups = useMemo(() => [...new Set(collegeAccounts.map(a => a.group))], [collegeAccounts]);
@@ -410,6 +413,9 @@ export default function Payments() {
   const chosen = budgeted ? heads.find(x => x.head.id === form.headId) ?? null : null;
   const showSubhead = !!chosen && !onlyGeneral(chosen.head);
   const payHeads = form.category && !s.paymentHeads.includes(form.category) ? [...s.paymentHeads, form.category] : s.paymentHeads;
+  // a head that refunds or passes on money held for others, or lends to staff, is not an expense
+  const use = budgeted ? (chosen?.head.advance ? 'advance' as const : undefined) : paymentUse(s, 'COLLEGE', form.category);
+  const heldRoom = !budgeted && use === 'release' ? heldLeft(s, fund, { billId: editId ?? undefined }) : 0;
   // Paying is checked against the balance of the account the payment is made from.
   const payingFund = paying ? fundSummary(s, paying.fund) : null;
   const short = paying && payingFund ? payingFund.balance < paying.amount : false;
@@ -426,8 +432,9 @@ export default function Payments() {
   };
   const addHead = () => {
     const name = newHead.trim();
-    if (!report(s.addPaymentHead(name, 'COLLEGE'), `${name} added to the payment heads`)) return;
+    if (!report(s.addPaymentHead(name, 'COLLEGE', newUse || undefined), `${name} added to the payment heads`)) return;
     setNewHead('');
+    setNewUse('');
     setForm(x => ({ ...x, category: name }));
     setHeadOpen(false);
   };
@@ -784,8 +791,10 @@ export default function Payments() {
                 <Labelled label="Payment head" className="sm:col-span-2">
                   <Select aria-label="Payment head" value={form.category ?? ''} onChange={e => set('category', e.target.value)}>
                     <option value="">Choose a payment head</option>
-                    {payHeads.map(h => <option key={h} value={h}>{h}</option>)}
+                    {payHeads.map(h => { const tag = useTag(paymentUse(s, 'COLLEGE', h)); return <option key={h} value={h}>{tag ? `${h} (${tag})` : h}</option>; })}
                   </Select>
+                  {use === 'release' && <span className="mt-1 block text-xs font-semibold text-brand">{heldRoom > 0 ? `${inr(heldRoom)} is held for others in ${fundName} and can be refunded or passed on.` : `${fundName} holds no money for others, so nothing can be paid under this head from it.`}</span>}
+                  {use === 'advance' && <span className="mt-1 block text-xs font-semibold text-brand">An advance: it is owed back by the person paid, and is recovered under the receipt head Advance recovered.</span>}
                   <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-mute">
                     <span>What the payment is for. Not in the list?</span>
                     <button type="button" onClick={() => { setNewHead(''); setHeadOpen(true); }} className="inline-flex items-center gap-1 font-semibold text-brand hover:underline"><Plus className="h-3 w-3" />Add a payment head</button>
@@ -820,8 +829,8 @@ export default function Payments() {
               </Labelled>
               <DoubleEntry what="payment" amount={form.amount}
                 debit={budgeted
-                  ? { account: chosen ? accountName(s, expenseAccount(chosen.head.code)) : 'Choose a budget head above', note: 'Money is spent under this head', unset: !chosen }
-                  : { account: form.category || 'Choose a payment head above', note: 'Money is paid under this head', unset: !form.category }}
+                  ? { account: chosen ? accountName(s, billDebit(s, { fund, headId: chosen.head.id, category: undefined })) : 'Choose a budget head above', note: chosen?.head.advance ? `${chosen.head.name}: ${paymentSideNote('advance').toLowerCase()}` : 'Money is spent under this head', unset: !chosen }
+                  : { account: form.category ? (use ? `${form.category} · ${accountName(s, billDebit(s, { fund, headId: '', category: form.category }))}` : form.category) : 'Choose a payment head above', note: paymentSideNote(use), unset: !form.category }}
                 credit={{ account: fundName, note: 'Money goes out of this account' }} />
               <Field label="Remarks" className="sm:col-span-2">
                 <Textarea rows={2} value={form.remarks} onChange={e => set('remarks', e.target.value)} placeholder="Notes for the Superintendent" />
@@ -1008,14 +1017,15 @@ export default function Payments() {
         <div className="text-[13px] font-semibold">Pick a common head, or type your own below</div>
         <div className="mt-2 flex flex-wrap gap-2">
           {COLLEGE_PAYMENT_HEAD_SUGGESTIONS.filter(x => !s.paymentHeads.some(h => h.toLowerCase() === x.toLowerCase())).map(x => (
-            <button key={x} type="button" onClick={() => setNewHead(x)} className={cx('rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition', newHead === x ? 'bg-brand text-white' : 'bg-brand-tint text-brand hover:bg-[#DCD7FA]')}>{x}</button>
+            <button key={x} type="button" onClick={() => { setNewHead(x); setNewUse(SUGGESTED_PAYMENT_USE[x] ?? ''); }} className={cx('rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition', newHead === x ? 'bg-brand text-white' : 'bg-brand-tint text-brand hover:bg-[#DCD7FA]')}>{x}</button>
           ))}
         </div>
         <Field label="Name of the payment head" className="mt-4">
           <Input autoFocus value={newHead} onChange={e => setNewHead(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && newHead.trim()) addHead(); }} placeholder="For example, Travel and conveyance" />
         </Field>
+        <UsePicker label="What is paid under it" options={PAYMENT_USES} value={newUse} onChange={setNewUse} />
         <div className="mt-4 text-[12.5px] font-semibold text-body">{s.paymentHeads.length} payment heads so far</div>
-        <div className="mt-1.5 flex flex-wrap gap-1.5">{s.paymentHeads.map(h => <Pill key={h}>{h}</Pill>)}</div>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">{s.paymentHeads.map(h => { const tag = useTag(paymentUse(s, 'COLLEGE', h)); return <Pill key={h} tone={tag ? 'brand' : 'neutral'}>{tag ? `${h} · ${tag}` : h}</Pill>; })}</div>
       </Modal>
     </>
   );

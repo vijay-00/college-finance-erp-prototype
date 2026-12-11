@@ -5,9 +5,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BadgeIndianRupee, FileText, HandCoins, Info, Landmark, Pencil, Plus, Vault, Wallet } from 'lucide-react';
 import { useStore } from '../../lib/store';
-import { ROLE_LABEL, ROLE_PATH, type Desk, type Fund, type Transfer } from '../../lib/types';
+import { ROLE_LABEL, ROLE_PATH, isHostelRole, type Desk, type Fund, type Transfer } from '../../lib/types';
 import { ACCOUNT_GROUPS } from '../../lib/seed';
-import { accountLabel, accountRows, type AccountRow } from '../../lib/selectors';
+import { accountLabel, accountRows, heldBalance, type AccountRow } from '../../lib/selectors';
 import { fmtDate, fyStart, inr } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
 import { AccountPicker, desksOf, homeAccount, keptDesk } from '../../components/AccountPicker';
@@ -25,7 +25,7 @@ const totalOf = (xs: AccountRow[]) => ({
 const Moved = ({ n }: { n: number }) => (n === 0 ? <Dash /> : <span className={n > 0 ? 'text-leaf' : 'text-amber-deep'}>{n > 0 ? '+ ' : '− '}{inr(Math.abs(n))}</span>);
 
 type Show = 'COLLEGE' | 'HOSTEL' | 'ALL';
-interface AddForm { name: string; group: string; note: string; opening: number }
+interface AddForm { name: string; group: string; note: string; opening: number; holds: boolean }
 interface RenameForm { id: Fund; name: string; note: string }
 interface TransferForm { from: Fund; to: Fund; amount: number; date: string; refNo: string; description: string; document?: string }
 
@@ -83,7 +83,7 @@ export default function Accounts() {
   const [rename, setRename] = useState<RenameForm | null>(null);
   const [move, setMove] = useState<TransferForm | null>(null);
 
-  const openAdd = () => setAdd({ name: '', group: kept === 'HOSTEL' ? 'Hostel' : '', note: '', opening: 0 });
+  const openAdd = () => setAdd({ name: '', group: kept === 'HOSTEL' ? 'Hostel' : '', note: '', opening: 0, holds: false });
   const openMove = () => {
     const mine = all.filter(r => r.account.desk === kept);
     if (mine.length < 2) { toast('Money moves between two accounts. Add a second account first.', 'error'); return; }
@@ -108,7 +108,7 @@ export default function Accounts() {
     if (!add || !kept) return;
     if (!add.name.trim()) { toast('Enter a name for the account.', 'error'); return; }
     if (!add.group) { toast('Choose the group the account belongs to.', 'error'); return; }
-    const res = useStore.getState().addAccount({ desk: kept, name: add.name, group: add.group, note: add.note, opening: add.opening });
+    const res = useStore.getState().addAccount({ desk: kept, name: add.name, group: add.group, note: add.note, opening: add.opening, holds: add.holds });
     if (report(res, `${add.name.trim()} added to the accounts`)) setAdd(null);
   };
   const saveRename = () => {
@@ -146,7 +146,7 @@ export default function Accounts() {
     { key: 'amount', header: 'Amount', align: 'right', render: x => <span className="whitespace-nowrap font-semibold">{inr(x.amount)}</span>, sort: x => x.amount },
   ];
 
-  const subtitle = role === 'WARDEN' ? 'Every hostel account, with what came in, what went out and what is left.'
+  const subtitle = isHostelRole(role) ? 'Every hostel account, with what came in, what went out and what is left.'
     : role === 'PRINCIPAL' ? 'Every college and hostel account, with what came in, what went out and what is left.'
       : 'Every college account, with what came in, what went out and what is left.';
 
@@ -171,7 +171,7 @@ export default function Accounts() {
         </div>
       )}
 
-      {role === 'WARDEN' && (
+      {role === 'HOSTEL_ACCOUNTANT' && (
         <div className="mb-3 flex items-start gap-3 rounded-2xl bg-sky-tint px-4 py-3 text-[13.5px] leading-relaxed text-body">
           <Info className="mt-0.5 h-4 w-4 flex-none text-sky" />
           <span>The hostel's accounts are yours to set up. Select an account to rename it and to say what it is for, and use Add account when the hostel needs one more.</span>
@@ -273,13 +273,13 @@ export default function Accounts() {
 
       {/* One account */}
       <Modal open={!!open} onClose={() => setOpenId(null)} title={open?.account.name ?? 'Account'}
-        note={open ? `${open.account.group} · kept by the ${ROLE_LABEL[open.account.desk === 'HOSTEL' ? 'WARDEN' : 'ACCOUNTANT']}` : undefined}
+        note={open ? `${open.account.group} · kept by the ${ROLE_LABEL[open.account.desk === 'HOSTEL' ? 'HOSTEL_ACCOUNTANT' : 'ACCOUNTANT']}` : undefined}
         footer={open && (
           <>
             {kept === open.account.desk && <Button variant="soft" icon={<Pencil />} onClick={() => { setRename({ id: open.account.id, name: open.account.name, note: open.account.note }); setOpenId(null); }}>Rename</Button>}
             {role === 'ACCOUNTANT' && open.account.desk === 'COLLEGE' && <Button variant="soft" icon={<BadgeIndianRupee />} onClick={() => nav(`/accountant/payments?new=1&account=${encodeURIComponent(open.account.id)}`)}>New payment</Button>}
-            {role === 'WARDEN' && <Button variant="soft" icon={<BadgeIndianRupee />} onClick={() => nav(`/warden/payments?new=1&account=${encodeURIComponent(open.account.id)}`)}>New payment</Button>}
-            <Button variant="soft" icon={<HandCoins />} onClick={() => nav(`${base}/receipts?account=${encodeURIComponent(open.account.id)}`)}>Receipts</Button>
+            {role === 'HOSTEL_ACCOUNTANT' && <Button variant="soft" icon={<BadgeIndianRupee />} onClick={() => nav(`/hostel-accountant/payments?new=1&account=${encodeURIComponent(open.account.id)}`)}>New payment</Button>}
+            {kept === open.account.desk && <Button variant="soft" icon={<HandCoins />} onClick={() => nav(`${base}/receipts?account=${encodeURIComponent(open.account.id)}`)}>Receipts</Button>}
             <Button icon={<FileText />} onClick={() => nav(`${base}/receipts-payments?account=${encodeURIComponent(open.account.id)}`)}>Receipts and payments account</Button>
           </>
         )}>
@@ -291,6 +291,11 @@ export default function Accounts() {
               <Figure label="Payments" value={open.spent} tint="bg-amber-tint" />
               <Figure label="Balance" value={open.balance} tint="bg-brand-tint" strong />
             </div>
+            {(open.account.holds || heldBalance(s, open.account.id) !== 0) && (
+              <div className="rounded-2xl bg-brand-tint px-4 py-3 text-[13.5px] text-body">
+                <b className="num font-semibold text-ink">{inr(heldBalance(s, open.account.id))}</b> of the balance is held for others: deposits to refund, or amounts to pass on. It is owed back, so it is not the college's own money.
+              </div>
+            )}
             {(open.transfersIn > 0 || open.transfersOut > 0) && (
               <div className="rounded-2xl bg-ground px-4 py-3 text-[13.5px] text-body">
                 {open.transfersIn > 0 && <><b className="num font-semibold text-ink">{inr(open.transfersIn)}</b> was moved in from other accounts{open.transfersOut > 0 ? ' and ' : '. '}</>}
@@ -327,7 +332,7 @@ export default function Accounts() {
             </Field>
             <Field label="Group" hint={kept === 'HOSTEL' ? 'All hostel accounts are listed together.' : 'The account is listed under this group.'}>
               {kept === 'HOSTEL' ? <Input value="Hostel" disabled readOnly /> : (
-                <Select aria-label="Group" value={add.group} onChange={e => setAdd({ ...add, group: e.target.value })}>
+                <Select aria-label="Group" value={add.group} onChange={e => setAdd({ ...add, group: e.target.value, holds: e.target.value === 'Deposits' })}>
                   <option value="">Choose a group</option>
                   {ACCOUNT_GROUPS.COLLEGE.map(g => <option key={g} value={g}>{g}</option>)}
                 </Select>
@@ -339,6 +344,13 @@ export default function Accounts() {
             <Field label="What it is for" className="sm:col-span-2">
               <Input value={add.note} placeholder="One line that says what this account is used for" onChange={e => setAdd({ ...add, note: e.target.value })} />
             </Field>
+            <label className="flex cursor-pointer items-start gap-3 rounded-2xl bg-ground px-4 py-3 sm:col-span-2">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 flex-none accent-[#5B4BE6]" checked={add.holds} onChange={e => setAdd({ ...add, holds: e.target.checked })} />
+              <span>
+                <span className="block text-[14px] font-semibold">Holds money that belongs to others</span>
+                <span className="block text-[12.5px] text-body">Deposits to be refunded, or amounts collected to be passed on. The opening balance is then owed to them and kept as held for others, not as the college's own money.</span>
+              </span>
+            </label>
           </div>
         )}
       </Modal>

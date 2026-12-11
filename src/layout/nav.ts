@@ -51,7 +51,6 @@ export const NAV: Record<Role, NavGroup[]> = {
     { items: [{ to: '', label: 'Dashboard', icon: LayoutDashboard }] },
     { title: 'Budget', items: [
       ACCOUNTS,
-      { to: 'receipts', label: 'Receipts', icon: HandCoins },
       { to: 'budgets', label: 'Budget management', icon: PieChart, count: s => s.budgets.filter(b => b.status === 'Draft' || b.status === 'Returned').length },
     ] },
     { title: 'Verification', items: [
@@ -72,7 +71,6 @@ export const NAV: Record<Role, NavGroup[]> = {
     ] },
     { title: 'Finance', items: [
       ACCOUNTS,
-      { to: 'receipts', label: 'Receipts', icon: HandCoins },
       { to: 'budget', label: 'Budget monitoring', icon: Activity },
       { to: 'hostel', label: 'Hostel management', icon: BedDouble },
     ] },
@@ -83,17 +81,33 @@ export const NAV: Record<Role, NavGroup[]> = {
       { to: 'audit', label: 'Audit trail', icon: ShieldCheck },
     ] },
   ],
+  // The hostel's Superintendent: keeps the student register and verifies hostel payments; reads the hostel's books.
   WARDEN: [
     { items: [{ to: '', label: 'Dashboard', icon: LayoutDashboard }] },
     { title: 'Hostel', items: [
       ACCOUNTS,
       { to: 'students', label: 'Student management', icon: Users },
-      { to: 'receipts', label: 'Receipts', icon: HandCoins, count: s => draftReceipts(s, 'HOSTEL') },
-      { to: 'payments', label: 'Payments', icon: ReceiptIndianRupee, count: s => s.expenses.filter(e => e.status === 'Returned').length },
     ] },
+    { title: 'Verification', items: [
+      { to: 'payments', label: 'Payment verification', icon: FileCheck2, count: s => s.expenses.filter(e => e.status === 'Pending Verification').length },
+    ] },
+    books(),
     { title: 'Records', items: [
-      { to: 'receipts-payments', label: 'Receipts and payments', icon: FileText },
-      STATEMENTS,
+      { to: 'reports', label: 'Hostel reports', icon: FileBarChart },
+      { to: 'documents', label: 'Documents', icon: FolderOpen },
+    ] },
+  ],
+  // The hostel's Assistant: keeps the hostel accounts, records every hostel receipt, enters hostel payments and pays them once approved.
+  HOSTEL_ACCOUNTANT: [
+    { items: [{ to: '', label: 'Dashboard', icon: LayoutDashboard }] },
+    { title: 'Money in and out', items: [
+      ACCOUNTS,
+      { to: 'receipts', label: 'Receipts', icon: HandCoins, count: s => draftReceipts(s, 'HOSTEL') },
+      { to: 'payments', label: 'Payments', icon: ReceiptIndianRupee, count: s => s.expenses.filter(e => e.status === 'Approved' || e.status === 'Returned').length },
+      { to: 'students', label: 'Hostel students', icon: Users },
+    ] },
+    books(s => s.bankLines.filter(l => !l.matchedJournalId && s.accounts.some(a => a.id === l.fund && a.desk === 'HOSTEL')).length),
+    { title: 'Records', items: [
       { to: 'reports', label: 'Hostel reports', icon: FileBarChart },
       { to: 'documents', label: 'Documents', icon: FolderOpen },
     ] },

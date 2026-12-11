@@ -1,12 +1,19 @@
 // Demo data. Every person, vendor, reference number and amount here is invented.
-import type { Account, Data, Desk, Fund, HeadGroup, HistoryEvent, JournalKind, JournalLine, Role, ScenarioId, Student } from './types';
+import type { Account, Data, Desk, Fund, HeadGroup, HistoryEvent, JournalKind, JournalLine, PaymentUse, ReceiptUse, Role, ScenarioId, Student } from './types';
 import { EXPENSE_CATEGORIES } from './types';
 import { addDays } from './format';
 
-/** Chart of accounts. Each bank account has its own ledger code (see Account.bank). Expense accounts for budget heads are '5' + the head code. */
+/**
+ * Chart of accounts, grouped the way the golden rules read them:
+ * 1xxx what the college has (each bank account, and advances staff owe back) · 2xxx what it holds for others
+ * (one per bank account: '2' + the rest of its bank code) · 3xxx opening balances · 4xxx income · 5xxx expenses.
+ * Expense accounts for budget heads are '5' + the head code.
+ */
 export const ACC = {
   COLLEGE_BANK: '1000',
   HOSTEL_BANK: '1010',
+  /** Advances paid to staff and not yet recovered: a personal account of each staff member, kept here as one ledger. */
+  ADVANCES: '1900',
   OPENING_COLLEGE: '3000',
   OPENING_HOSTEL: '3010',
   SANCTION: '4000',
@@ -15,7 +22,6 @@ export const ACC = {
   OTHER_RECEIPTS: '4210',
   FEES: '4220',
   CONSULTING: '4230',
-  DEPOSITS: '4240',
   SCHEME_GRANTS: '4250',
   BANK_CHARGES: '5800',
   HOSTEL_EXPENSE: '5900',
@@ -26,6 +32,8 @@ export const ACC = {
 export const BLOCK_GRANT: Fund = 'COLLEGE';
 export const MAIN_HOSTEL: Fund = 'HOSTEL';
 export const expenseAccount = (headCode: string) => '5' + headCode.replace(/\s/g, '');
+/** Ledger code of the money a bank account holds for others (deposits, amounts to pass on): '2' + the rest of its bank code. */
+export const heldCode = (bank: string) => '2' + bank.slice(1);
 export const headId = (code: string) => 'H' + code.replace(/\s/g, '');
 /** A Block Grant instalment, as it is called on screen. */
 export const INSTALMENT: Record<number, string> = { 1: '1st instalment', 2: '2nd instalment', 3: '3rd instalment', 4: '4th instalment' };
@@ -71,6 +79,8 @@ const COLLEGE_ACCOUNTS: [string, string, string, string, number][] = [
   ['A-TAM', 'Tamil Mandram account', 'Student activities', 'Competitions for students', 60000],
   ['A-PRC', 'Principal Contingency account', 'Office', 'Small urgent expenses of the office', 1.4 * L],
 ];
+/** Accounts whose money belongs to others: refundable deposits, and amounts collected to be passed on. */
+export const HOLDING_ACCOUNTS = ['A-CAU', 'A-EMD', 'A-EDL', 'A-AUE', 'A-SIS', 'A-SIP'];
 // The hostel's own accounts. The Warden can rename them, say what each is for, and add more.
 const HOSTEL_ACCOUNTS: [string, string, string, number][] = [
   ['H-2', 'Hostel account 2', 'Second hostel account. Rename it and say what it is used for.', 4.2 * L],
@@ -79,14 +89,17 @@ const HOSTEL_ACCOUNTS: [string, string, string, number][] = [
 ];
 
 /** Receipt heads every demo starts with. The desks add their own on the Receipts page. A head can be used on any account of its desk. */
-export const RECEIPT_HEADS: { id: string; desk: Desk; name: string; kind: 'grant' | 'fees' | 'other'; account: string }[] = [
+export const RECEIPT_HEADS: { id: string; desk: Desk; name: string; kind: 'grant' | 'fees' | 'other'; account: string; use?: ReceiptUse }[] = [
   { id: 'RH-GRANT', desk: 'COLLEGE', name: 'Block Grant', kind: 'grant', account: ACC.SANCTION },
   { id: 'RH-INT-C', desk: 'COLLEGE', name: 'Bank interest', kind: 'other', account: ACC.BANK_INTEREST },
   { id: 'RH-FEE-C', desk: 'COLLEGE', name: 'Fees collected', kind: 'other', account: ACC.FEES },
   { id: 'RH-CTC', desk: 'COLLEGE', name: 'Consulting and testing charges', kind: 'other', account: ACC.CONSULTING },
-  { id: 'RH-DEP', desk: 'COLLEGE', name: 'Deposits received', kind: 'other', account: ACC.DEPOSITS },
+  // money the college holds for others is owed back, so it is credited to the account's held-for-others ledger, not to income
+  { id: 'RH-DEP', desk: 'COLLEGE', name: 'Deposits and amounts held', kind: 'other', account: '', use: 'held' },
   { id: 'RH-SCH', desk: 'COLLEGE', name: 'Scheme and project grants', kind: 'other', account: ACC.SCHEME_GRANTS },
   { id: 'RH-OTH', desk: 'COLLEGE', name: 'Other receipts', kind: 'other', account: ACC.OTHER_RECEIPTS },
+  // an advance paid back is not income: it clears what the staff member owed
+  { id: 'RH-ADV', desk: 'COLLEGE', name: 'Advance recovered', kind: 'other', account: ACC.ADVANCES, use: 'recovery' },
   { id: 'RH-FEES', desk: 'HOSTEL', name: 'Hostel fees', kind: 'fees', account: ACC.HOSTEL_FEES },
   { id: 'RH-INT-H', desk: 'HOSTEL', name: 'Bank interest', kind: 'other', account: ACC.BANK_INTEREST },
 ];
@@ -103,16 +116,27 @@ export const RECEIPT_HEAD_GROUPS: Record<string, string[]> = {
   'RH-SCH': ['Schemes and grants', 'Student activities'],
 };
 /** Payment heads for college accounts other than the Block Grant (which pays against its budget heads). The Assistant can add more. */
-export const COLLEGE_PAYMENT_HEADS = ['Refunds to students', 'Refund of deposits', 'Remittance to university', 'Remittance to government', 'Scholarships and stipends', 'Honorarium and remuneration', 'Purchases', 'Repairs and maintenance', 'Student activities', 'Insurance premium', 'Other payments'];
+export const COLLEGE_PAYMENT_HEADS = ['Refunds to students', 'Refund of deposits', 'Remittance to university', 'Amounts passed on', 'Remittance to government', 'Scholarships and stipends', 'Honorarium and remuneration', 'Purchases', 'Repairs and maintenance', 'Student activities', 'Insurance premium', 'Advances to staff', 'Other payments'];
+/**
+ * Payment heads that are not an expense. 'release' pays out money the account holds for others (a deposit refunded,
+ * examination fees remitted, insurance or loan amounts passed on); 'advance' lends money to a staff member.
+ */
+export const PAYMENT_HEAD_USE: Record<string, PaymentUse> = {
+  'COLLEGE:Refund of deposits': 'release', 'COLLEGE:Remittance to university': 'release', 'COLLEGE:Amounts passed on': 'release',
+  'COLLEGE:Advances to staff': 'advance',
+};
 /** Names offered when a desk adds a payment head. */
-export const PAYMENT_HEAD_SUGGESTIONS = ['Staff wages', 'Repairs', 'Internet and telephone', 'Medical and first aid', 'Furniture and bedding', 'Laundry', 'Pest control', 'Festival and events'];
-export const COLLEGE_PAYMENT_HEAD_SUGGESTIONS = ['Travel and conveyance', 'Printing and stationery', 'Training programmes', 'Project expenses', 'Audit fees', 'Advances to staff'];
+export const PAYMENT_HEAD_SUGGESTIONS = ['Staff wages', 'Repairs', 'Internet and telephone', 'Medical and first aid', 'Furniture and bedding', 'Laundry', 'Pest control', 'Festival and events', 'Refund of caution deposit', 'Advances to staff'];
+export const COLLEGE_PAYMENT_HEAD_SUGGESTIONS = ['Travel and conveyance', 'Printing and stationery', 'Training programmes', 'Project expenses', 'Audit fees'];
+/** What a suggested head's money is, so choosing the suggestion also sets it. */
+export const SUGGESTED_PAYMENT_USE: Record<string, PaymentUse> = { 'Refund of caution deposit': 'release', 'Advances to staff': 'advance' };
+export const SUGGESTED_RECEIPT_USE: Record<string, ReceiptUse> = { 'Caution deposit': 'held', 'Advance recovered': 'recovery' };
 export const GRANT_HEAD = 'RH-GRANT';
 export const HOSTEL_FEES_HEAD = 'RH-FEES';
 /** Names offered when a desk adds a receipt head. They can also type their own. */
 export const RECEIPT_HEAD_SUGGESTIONS: Record<Desk, string[]> = {
   COLLEGE: ['Tuition fees', 'Examination fees', 'Other government grants', 'Donations', 'Rent and lease', 'Sale of scrap', 'Miscellaneous receipts'],
-  HOSTEL: ['Mess charges', 'Caution deposit', 'Guest charges', 'Fines', 'Miscellaneous receipts'],
+  HOSTEL: ['Mess charges', 'Caution deposit', 'Guest charges', 'Fines', 'Advance recovered', 'Miscellaneous receipts'],
 };
 
 /** The one demo data set: opening balances only. (The mid-year and hostel examples live in fixtures.ts, for the engine tests only.) */
@@ -151,6 +175,8 @@ export const HEAD_DEFS: [string, string, HeadGroup, number, number][] = [
   ['76 03', 'Computers and Accessories · Stationery', 'Non Salary II', 6, 0],
 ];
 export const HEAD_GROUPS: HeadGroup[] = ['Non Salary I', 'Non Salary II'];
+/** Budget heads whose payments are advances to staff, recovered later. */
+export const ADVANCE_HEADS = ['49 01'];
 
 /** Predefined share of the funds for each standard head (percent). Used only to pre-fill a budget; every figure stays editable. */
 export const SUGGESTED_SHARE: Record<string, number> = {
@@ -202,7 +228,7 @@ const DEPTS = ['Civil', 'Mechanical', 'EEE', 'ECE', 'CSE'];
 export class Builder {
   d: Data = {
     fy: '2026-27', heads: [], sanctions: [], budgets: [], reappropriations: [], bills: [], vendors: [], purchases: [], students: [],
-    collections: [], accounts: [], transfers: [], paymentHeads: [...COLLEGE_PAYMENT_HEADS], receiptHeads: RECEIPT_HEADS.map(h => ({ ...h })), expenseHeads: [...EXPENSE_CATEGORIES], receipts: [], expenses: [], journals: [], bankLines: [], documents: [], notifications: [], audit: [], seq: 0,
+    collections: [], accounts: [], transfers: [], paymentHeads: [...COLLEGE_PAYMENT_HEADS], receiptHeads: RECEIPT_HEADS.map(h => ({ ...h })), expenseHeads: [...EXPENSE_CATEGORIES], paymentHeadUse: { ...PAYMENT_HEAD_USE }, receipts: [], expenses: [], journals: [], bankLines: [], documents: [], notifications: [], audit: [], seq: 0,
   };
   private counters: Record<string, number> = {};
   id(prefix: string) { return `${prefix}-${++this.d.seq}`; }
@@ -221,11 +247,11 @@ export class Builder {
     this.d.journals.push(j);
     return j;
   }
-  /** Adds a bank account and brings its opening balance into the books. */
+  /** Adds a bank account and brings its opening balance into the books: as held for others when the money is theirs. */
   account(a: Account, opening: number) {
     this.d.accounts.push(a);
     if (opening > 0) this.journal('2026-04-01', 'Opening', a.id, `${a.name}: opening balance brought forward from FY 2025-26`, 'Opening', a.id, [
-      { account: a.bank, debit: opening, credit: 0 }, { account: a.openingCode, debit: 0, credit: opening },
+      { account: a.bank, debit: opening, credit: 0 }, { account: a.holds ? heldCode(a.bank) : a.openingCode, debit: 0, credit: opening },
     ]);
   }
   bank(fund: Fund) { return this.d.accounts.find(a => a.id === fund)!.bank; }
@@ -238,10 +264,10 @@ export class Builder {
 }
 
 export function base(b: Builder, hostelOpening: number) {
-  HEAD_DEFS.forEach(([code, name, group]) => b.d.heads.push({ id: headId(code), code, name, group, subheads: ['General'] }));
+  HEAD_DEFS.forEach(([code, name, group]) => b.d.heads.push({ id: headId(code), code, name, group, subheads: ['General'], ...(ADVANCE_HEADS.includes(code) ? { advance: true } : {}) }));
   VENDORS.forEach(([name, category, gstin, phone, city], i) => b.d.vendors.push({ id: 'V' + (i + 1), name, category, gstin, phone, city }));
   b.account({ id: BLOCK_GRANT, desk: 'COLLEGE', name: 'Block Grant account', group: 'Government grant', bank: ACC.COLLEGE_BANK, openingCode: ACC.OPENING_COLLEGE, note: 'Government Block Grant, received in instalments and spent against the budget heads' }, 5580000);
-  COLLEGE_ACCOUNTS.forEach(([id, name, group, note, opening], i) => b.account({ id, desk: 'COLLEGE', name, group, bank: String(1101 + i), openingCode: String(3101 + i), note }, opening));
+  COLLEGE_ACCOUNTS.forEach(([id, name, group, note, opening], i) => b.account({ id, desk: 'COLLEGE', name, group, bank: String(1101 + i), openingCode: String(3101 + i), note, ...(HOLDING_ACCOUNTS.includes(id) ? { holds: true } : {}) }, opening));
   // In the ₹800 / ₹300 example every hostel account starts at zero, so the sums are easy to follow.
   b.account({ id: MAIN_HOSTEL, desk: 'HOSTEL', name: 'Hostel account 1', group: 'Hostel', bank: ACC.HOSTEL_BANK, openingCode: ACC.OPENING_HOSTEL, note: 'Main hostel account: student fees and day-to-day payments' }, hostelOpening);
   HOSTEL_ACCOUNTS.forEach(([id, name, note, opening], i) => b.account({ id, desk: 'HOSTEL', name, group: 'Hostel', bank: String(1011 + i), openingCode: String(3011 + i), note }, hostelOpening > 0 ? opening : 0));

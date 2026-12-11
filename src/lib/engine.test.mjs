@@ -14,6 +14,13 @@ const eq = (label, got, want) => { const ok = got === want; if (!ok) failed++; c
 const yes = (label, cond, extra = '') => eq(label + (cond ? '' : ' ' + extra), !!cond, true);
 const S = () => useStore.getState();
 const as = role => S().switchRole(role);
+/** A hostel payment the whole way: the Warden verifies, the Principal approves, the Hostel accountant pays. */
+const hostelThrough = id => {
+  as('WARDEN'); const v = S().verifyExpense(id, 'approve', '');
+  as('PRINCIPAL'); const a = S().decideExpense(id, 'approve', '');
+  as('HOSTEL_ACCOUNTANT'); const p = S().payExpense(id, { mode: 'NEFT', ref: 'H-' + id });
+  return v.ok && a.ok && p.ok;
+};
 const allChecks = label => { const bad = sel.checks(S()).filter(c => !c.ok); yes(`${label}: all ${sel.checks(S()).length} book checks pass`, bad.length === 0, bad.map(b => b.label).join(' | ')); };
 
 // ── fresh start: only opening balances and the first sanction; everything else is zero ──
@@ -108,29 +115,58 @@ yes('sanction posted', S().postSanction(s1.id).ok);
 eq('posted sanction in ledger', sel.fundSummary(S(), 'COLLEGE').moneyIn, 48080833);
 allChecks('after sanction and budget');
 
-// ── hostel example: ₹800 in, ₹300 submitted, ₹500 free ──
+// ── hostel example: ₹800 in, ₹300 with the Principal, ₹500 free ──
+// A hostel payment goes like a college one: Hostel accountant enters → Warden verifies → Principal approves → Hostel accountant pays.
 fixture('hostel');
-as('WARDEN');
+as('HOSTEL_ACCOUNTANT');
 hos = sel.fundSummary(S(), 'HOSTEL');
 eq('hostel example: collection', hos.moneyIn, 800);
 eq('hostel example: pending', hos.pending, 300);
 eq('hostel example: available', hos.available, 500);
 eq('hostel example: nothing posted as spent', hos.spent, 0);
-yes('cannot spend the same balance twice (₹600 refused)', !S().submitExpense({ category: 'Milk', description: 'Milk', amount: 600, contra: 600, vendor: 'Aavin', remarks: '' }).ok);
-yes('₹500 is allowed', S().submitExpense({ category: 'Milk', description: 'Milk', amount: 500, contra: 500, vendor: 'Aavin', remarks: '' }).ok);
+const milk = { category: 'Milk', description: 'Milk', vendor: 'Aavin', remarks: '' };
+yes('the warden cannot enter a hostel payment', (as('WARDEN'), !S().submitExpense({ ...milk, amount: 100, contra: 100 }).ok));
+as('HOSTEL_ACCOUNTANT');
+yes('cannot spend the same balance twice (₹600 refused)', !S().submitExpense({ ...milk, amount: 600, contra: 600 }).ok);
+yes('₹500 is allowed', S().submitExpense({ ...milk, amount: 500, contra: 500 }).ok);
 eq('available now zero', sel.fundSummary(S(), 'HOSTEL').available, 0);
-as('PRINCIPAL');
 const [x300, x500] = S().expenses;
+eq('a new hostel payment goes to the Warden first', x500.status, 'Pending Verification');
+yes('the warden is told', S().notifications.some(n => n.to === 'WARDEN' && n.title === 'Hostel payment awaiting verification'));
+as('PRINCIPAL');
+yes('principal cannot approve before the warden verifies', !S().decideExpense(x500.id, 'approve', '').ok);
+yes('principal cannot verify', !S().verifyExpense(x500.id, 'approve', '').ok);
+as('WARDEN');
+yes('return needs remarks', !S().verifyExpense(x500.id, 'return', '').ok);
+yes('warden verifies ₹500', S().verifyExpense(x500.id, 'approve', 'Bill checked.').ok);
+eq('verified payment is with the Principal', S().expenses[1].status, 'Pending Principal Approval');
+yes('warden cannot approve', !S().decideExpense(x500.id, 'approve', '').ok);
+as('PRINCIPAL');
 yes('principal approves ₹300', S().decideExpense(x300.id, 'approve', '').ok);
 yes('principal rejects ₹500 with remarks', S().decideExpense(x500.id, 'reject', 'Not needed this week.').ok);
 hos = sel.fundSummary(S(), 'HOSTEL');
-eq('after approval: spent', hos.spent, 300);
-eq('after approval: balance', hos.balance, 500);
+eq('approved is not paid: nothing spent yet', hos.spent, 0);
+eq('approved and not paid is still set aside', hos.pending, 300);
+yes('principal cannot pay', !S().payExpense(x300.id, { mode: 'NEFT', ref: 'X' }).ok);
+yes('warden cannot pay', (as('WARDEN'), !S().payExpense(x300.id, { mode: 'NEFT', ref: 'X' }).ok));
+as('HOSTEL_ACCOUNTANT');
+yes('payment needs a reference', !S().payExpense(x300.id, { mode: 'NEFT', ref: '' }).ok);
+yes('rejected payment cannot be paid', !S().payExpense(x500.id, { mode: 'NEFT', ref: 'X' }).ok);
+yes('hostel accountant pays ₹300', S().payExpense(x300.id, { mode: 'UPI', ref: 'UPI-300' }).ok);
+yes('cannot pay twice', !S().payExpense(x300.id, { mode: 'UPI', ref: 'UPI-301' }).ok);
+eq('paid payment has its voucher', S().expenses[0].payment?.voucherNo, S().journals.find(j => j.refType === 'Expense' && j.refId === x300.id)?.voucherNo);
+hos = sel.fundSummary(S(), 'HOSTEL');
+eq('after payment: spent', hos.spent, 300);
+eq('after payment: balance', hos.balance, 500);
 eq('rejected expense not posted: pending', hos.pending, 0);
-as('WARDEN');
 const st = S().students[1];
+yes('warden cannot record a student receipt', (as('WARDEN'), !S().recordCollection({ studentId: st.id, amount: 100, contra: 100, mode: 'UPI', description: '' }).ok));
+as('HOSTEL_ACCOUNTANT');
 yes('collection recorded', S().recordCollection({ studentId: st.id, amount: 1200, contra: 1200, mode: 'UPI', description: 'Mess charges' }).ok);
 eq('balance after second collection', sel.fundSummary(S(), 'HOSTEL').balance, 1700);
+const newcomer = { roll: '26CE999', name: 'Test Student', dept: 'Civil', year: 1, hostel: 'Boys Hostel A', room: 'A-301', phone: '9876543210', joined: S().today, active: true };
+yes('hostel accountant cannot change the register', !S().saveStudent(newcomer).ok);
+yes('warden keeps the register', (as('WARDEN'), S().saveStudent(newcomer).ok));
 allChecks('hostel example');
 
 // ── fresh year: no budget means no bills ──
@@ -170,10 +206,11 @@ allChecks('fresh');
   eq('receipts and payments account: both sides agree', rp.opening + rp.totalReceipts, rp.totalPayments + rp.closing);
   yes('principal is told about the receipt', S().notifications.some(n => n.to === 'PRINCIPAL' && n.title === 'New receipt recorded'));
   // hostel: a head collected from students, and one that is not
-  as('WARDEN');
+  yes('warden cannot add a hostel receipt head', (as('WARDEN'), !S().addReceiptHead('HOSTEL', 'Fines').ok));
+  as('HOSTEL_ACCOUNTANT');
   const hb = sel.fundSummary(S(), 'HOSTEL').balance;
   const mess = S().addReceiptHead('HOSTEL', 'Mess charges', true), guest = S().addReceiptHead('HOSTEL', 'Guest charges');
-  yes('warden adds two hostel heads', mess.ok && guest.ok);
+  yes('hostel accountant adds two hostel heads', mess.ok && guest.ok);
   yes('student receipt under the new head', S().recordCollection({ studentId: S().students[0].id, amount: 900, contra: 900, mode: 'Cash', description: '', headId: mess.id, document: 'slip.jpg' }).ok);
   const g = S().saveReceipt({ fund: 'HOSTEL', headId: guest.id, date: S().today, from: 'Visiting faculty', amount: 400, contra: 400, mode: 'Cash', refNo: '', description: 'Two nights' });
   yes('hostel receipt not from a student', g.ok && S().postReceipt(g.id).ok);
@@ -181,13 +218,13 @@ allChecks('fresh');
   eq('hostel receipt rows', sel.receiptRows(S(), 'HOSTEL').filter(x => x.status === 'Posted').reduce((a, x) => a + x.amount, 0), sel.receiptsPaymentsAccount(S(), 'HOSTEL').totalReceipts);
   // hostel payment heads can be added too, and a payment must sit under one of them
   yes('accountant cannot add a hostel payment head', (as('ACCOUNTANT'), !S().addPaymentHead('Staff wages').ok));
-  as('WARDEN');
-  yes('warden adds a payment head', S().addPaymentHead('Staff wages').ok);
+  yes('warden cannot add a hostel payment head', (as('WARDEN'), !S().addPaymentHead('Staff wages').ok));
+  as('HOSTEL_ACCOUNTANT');
+  yes('hostel accountant adds a payment head', S().addPaymentHead('Staff wages').ok);
   yes('same payment head refused', !S().addPaymentHead('staff wages').ok);
   yes('payment under an unknown head refused', !S().submitExpense({ category: 'No such head', description: 'x', amount: 100, contra: 100, vendor: '', remarks: '' }).ok);
   yes('payment under the new head submitted', S().submitExpense({ category: 'Staff wages', description: 'Cook, April wages', amount: 500, contra: 500, vendor: 'Cook', document: 'wage-slip.pdf', remarks: '' }).ok);
-  as('PRINCIPAL');
-  yes('principal approves it', S().decideExpense(S().expenses.at(-1).id, 'approve', '').ok);
+  yes('verified, approved and paid', hostelThrough(S().expenses.at(-1).id));
   eq('new head has its own line in the hostel account statement', sel.receiptsPaymentsAccount(S(), 'HOSTEL').payments.find(p => p.label === 'Staff wages')?.amount, 500);
   allChecks('receipts');
 }
@@ -213,7 +250,7 @@ allChecks('fresh');
   const p0 = S().saveBill({ ...pay, amount: 1000, contra: 0 });
   yes('payment without its credit side is refused', !p0.ok && /credit side/.test(p0.error));
   yes('payment whose two sides differ is refused', !S().saveBill({ ...pay, amount: 1000, contra: 100 }).ok);
-  as('WARDEN');
+  as('HOSTEL_ACCOUNTANT');
   const st = S().students[0];
   yes('student receipt without its debit side is refused', !S().recordCollection({ studentId: st.id, amount: 700, contra: 0, mode: 'Cash', description: '' }).ok);
   yes('student receipt whose two sides differ is refused', !S().recordCollection({ studentId: st.id, amount: 700, contra: 70, mode: 'Cash', description: '' }).ok);
@@ -287,25 +324,25 @@ allChecks('fresh');
   eq('shown as a transfer in', sel.receiptsPaymentsAccount(S(), 'A-CRP').receipts.find(x => /^Transfer from Consulting/.test(x.label))?.amount, 250000);
   eq('listed with the receipts of the receiving account', sel.receiptRows(S(), 'A-CRP').filter(x => x.source === 'transfer').length, 1);
 
-  // accounts can be added and renamed; the hostel's accounts are the Warden's to set up
+  // accounts can be added and renamed; the hostel's accounts are the Hostel accountant's to set up
   yes('assistant cannot add a hostel account', !S().addAccount({ desk: 'HOSTEL', name: 'Mess account', group: 'Hostel', note: '', opening: 0 }).ok);
   const a = S().addAccount({ desk: 'COLLEGE', name: 'Alumni Fund', group: 'Office', note: 'Donations from alumni', opening: 40000 });
   yes('assistant adds a college account with an opening balance', a.ok);
   eq('its opening balance is in the books', sel.fundSummary(S(), a.id).opening, 40000);
   yes('same account name refused', !S().addAccount({ desk: 'COLLEGE', name: 'alumni fund', group: 'Office', note: '', opening: 0 }).ok);
-  as('WARDEN');
+  yes('warden cannot add a hostel account', (as('WARDEN'), !S().addAccount({ desk: 'HOSTEL', name: 'Mess account', group: 'Hostel', note: '', opening: 0 }).ok));
+  as('HOSTEL_ACCOUNTANT');
   const h = S().addAccount({ desk: 'HOSTEL', name: 'Mess account', group: 'Hostel', note: 'Mess charges and provisions', opening: 0 });
-  yes('warden adds a hostel account', h.ok);
-  yes('warden renames a hostel account', S().updateAccount('H-2', 'Hostel caution deposit account', 'Refundable deposits of hostel students').ok);
+  yes('hostel accountant adds a hostel account', h.ok);
+  yes('hostel accountant renames a hostel account', S().updateAccount('H-2', 'Hostel caution deposit account', 'Refundable deposits of hostel students').ok);
   eq('the new name is used', sel.accountLabel(S(), 'H-2'), 'Hostel caution deposit account');
-  yes('warden cannot rename a college account', !S().updateAccount('A-SPF', 'x', '').ok);
+  yes('hostel accountant cannot rename a college account', !S().updateAccount('A-SPF', 'x', '').ok);
   const st = S().students[0];
   yes('student receipt into the new hostel account', S().recordCollection({ fund: h.id, studentId: st.id, amount: 1500, contra: 1500, mode: 'Cash', description: 'Mess charges' }).ok);
   eq('it is in that account only', sel.fundSummary(S(), h.id).balance, 1500);
   yes('hostel payment from the new account', S().submitExpense({ fund: h.id, category: S().expenseHeads[0], description: 'Provisions', amount: 1000, contra: 1000, vendor: 'Stores', remarks: '' }).ok);
   yes('it cannot spend more than that account holds', !S().submitExpense({ fund: h.id, category: S().expenseHeads[0], description: 'More', amount: 600, contra: 600, vendor: 'Stores', remarks: '' }).ok);
-  as('PRINCIPAL');
-  yes('principal approves the hostel payment', S().decideExpense(S().expenses.at(-1).id, 'approve', '').ok);
+  yes('the hostel payment is verified, approved and paid', hostelThrough(S().expenses.at(-1).id));
   eq('it left the account it was paid from', sel.fundSummary(S(), h.id).balance, 500);
   eq('the first hostel account is untouched', sel.fundSummary(S(), 'HOSTEL').balance, 660000);
   allChecks('all accounts');
@@ -326,10 +363,10 @@ allChecks('fresh');
   eq('loaded: all college accounts, opening + receipts − payments = balance', add('opening') + add('moneyIn') - add('spent'), add('balance'));
   // the receipt form offers the heads that fit the account it is received into
   const offered = id => sel.receiptHeadsToRecord(S(), id).map(h => h.id).join(',');
-  eq('form heads: Block Grant account', offered('COLLEGE'), 'RH-GRANT,RH-INT-C,RH-OTH');
-  eq('form heads: a fee account, fees first', offered('A-SPF'), 'RH-FEE-C,RH-INT-C,RH-OTH');
-  eq('form heads: a deposit account', offered('A-AUE'), 'RH-DEP,RH-INT-C,RH-OTH');
-  eq('form heads: a student activity account', offered('A-NSS'), 'RH-SCH,RH-INT-C,RH-OTH');
+  eq('form heads: Block Grant account', offered('COLLEGE'), 'RH-GRANT,RH-INT-C,RH-OTH,RH-ADV');
+  eq('form heads: a fee account, fees first', offered('A-SPF'), 'RH-FEE-C,RH-INT-C,RH-OTH,RH-ADV');
+  eq('form heads: a deposit account', offered('A-AUE'), 'RH-DEP,RH-INT-C,RH-OTH,RH-ADV');
+  eq('form heads: a student activity account', offered('A-NSS'), 'RH-SCH,RH-INT-C,RH-OTH,RH-ADV');
   // the Block Grant this year: what was released and how it is used, not the bank account
   const gy = det.grantYear(S());
   eq('grant this year: three instalments received', gy.instalments, 3);
@@ -483,6 +520,112 @@ allChecks('fresh');
   as('SUPERINTENDENT');
   yes('a need above the head\'s available budget cannot be verified', !S().verifyPurchase(r3.id, 'approve', '').ok);
   allChecks('purchases');
+}
+
+// ── golden rules: deposits and amounts to pass on are held for others; advances are owed by staff ──
+fixture('loaded');
+{
+  const st = await import('./statements.ts');
+  const { ACC } = await import('./seed.ts');
+  const debitOf = (refType, id) => S().journals.find(j => j.refType === refType && j.refId === id)?.lines.find(l => l.debit > 0)?.account;
+  const creditOf = (refType, id) => S().journals.find(j => j.refType === refType && j.refId === id)?.lines.find(l => l.credit > 0)?.account;
+  const payThrough = input => {
+    as('ACCOUNTANT');
+    const r = S().saveBill(input);
+    if (!r.ok) return r;
+    const steps = [S().submitBill(r.id), (as('SUPERINTENDENT'), S().verifyBill(r.id, 'approve', '')), (as('PRINCIPAL'), S().decideBill(r.id, 'approve', '')), (as('ACCOUNTANT'), S().payBill(r.id, { mode: 'NEFT', ref: 'UTR-' + r.id }))];
+    const bad = steps.find(x => !x.ok);
+    return bad ?? r;
+  };
+  const other = { date: S().today, headId: '', subhead: '', invoiceNo: '', tax: 0, remarks: '' };
+
+  // opening balances and receipts of a deposit account are owed to others
+  eq('caution deposits held: opening + deposits received − refunded', sel.heldBalance(S(), 'A-CAU'), 3200000 + 480000 - 96000);
+  eq('EMD held', sel.heldBalance(S(), 'A-EMD'), 300000 + 50000 + 80000 - 200000);
+  eq('student insurance held after the premium was passed on', sel.heldBalance(S(), 'A-SIS'), 760000 - 70000);
+  eq('a deposit account has nothing in its own opening balance', sel.accountBalance(S(), sel.accountOf(S(), 'A-CAU').openingCode), 0);
+  eq('the PD account is the college\'s own money: nothing held', sel.heldBalance(S(), 'A-PD'), 0);
+  const depReceipt = S().receipts.find(r => r.fund === 'A-CAU' && r.headId === 'RH-DEP');
+  eq('a deposit received is credited to held for others, not income', creditOf('Receipt', depReceipt.id), sel.heldOf(S(), 'A-CAU'));
+  eq('its ledger name', sel.accountName(S(), sel.heldOf(S(), 'A-CAU')), 'Caution Deposit account · held for others');
+  const refund = S().bills.find(b => b.fund === 'A-CAU' && b.category === 'Refund of deposits');
+  eq('a refund is debited to held for others, not expense', debitOf('Payment', refund.id), sel.heldOf(S(), 'A-CAU'));
+
+  // refunds are limited to what is held
+  as('ACCOUNTANT');
+  const oth = S().saveReceipt({ fund: 'A-CAU', headId: 'RH-OTH', date: S().today, from: 'Bank', amount: 10000, contra: 10000, mode: 'Bank transfer', refNo: 'X1', description: 'Not a deposit' });
+  yes('a receipt that is not a deposit goes in as income', oth.ok && S().postReceipt(oth.id).ok && creditOf('Receipt', oth.id) === ACC.OTHER_RECEIPTS);
+  const heldCau = sel.heldBalance(S(), 'A-CAU');
+  const tooMuch = S().saveBill({ ...other, fund: 'A-CAU', category: 'Refund of deposits', vendor: 'Students', description: 'Refund', amount: heldCau + 5000, contra: heldCau + 5000 });
+  yes('a refund above what is held is refused, even with the money in the bank', !tooMuch.ok && /held for others/.test(tooMuch.error), tooMuch.error);
+  const noneHeld = S().saveBill({ ...other, fund: 'A-SPF', category: 'Refund of deposits', vendor: 'Students', description: 'Refund', amount: 1000, contra: 1000 });
+  yes('a refund from an account that holds nothing is refused', !noneHeld.ok && /holds no money/.test(noneHeld.error), noneHeld.error);
+  const emd0 = sel.heldBalance(S(), 'A-EMD'), otherPay0 = sel.accountBalance(S(), ACC.OTHER_PAYMENTS);
+  const r1 = S().saveBill({ ...other, fund: 'A-EMD', category: 'Refund of deposits', vendor: 'Kaveri Electricals', description: 'EMD returned', amount: 50000, contra: 50000 });
+  yes('EMD refund saved and submitted', r1.ok && S().submitBill(r1.id).ok);
+  eq('a refund in the workflow is set aside from what is held', sel.heldLeft(S(), 'A-EMD'), emd0 - 50000);
+  yes('a second refund cannot use the same held money', !S().saveBill({ ...other, fund: 'A-EMD', category: 'Refund of deposits', vendor: 'X', description: 'EMD', amount: emd0 - 40000, contra: emd0 - 40000 }).ok);
+  as('SUPERINTENDENT'); S().verifyBill(r1.id, 'approve', ''); as('PRINCIPAL'); S().decideBill(r1.id, 'approve', ''); as('ACCOUNTANT');
+  yes('EMD refund paid', S().payBill(r1.id, { mode: 'NEFT', ref: 'UTR-EMD' }).ok);
+  eq('held EMD goes down', sel.heldBalance(S(), 'A-EMD'), emd0 - 50000);
+  eq('no expense was booked for it', sel.accountBalance(S(), ACC.OTHER_PAYMENTS), otherPay0);
+  eq('the statement names the line after the payment head', sel.receiptsPaymentsAccount(S(), 'A-EMD').payments.find(x => x.label === 'Refund of deposits')?.amount, 250000);
+  eq('and the receipts after the receipt head', sel.receiptsPaymentsAccount(S(), 'A-EMD').receipts.find(x => x.label === 'Deposits and amounts held')?.amount, 130000);
+
+  // advances: the festival advance is spent from the budget but owed back by the staff member
+  const fa0 = sel.headRow(S(), 'H4901');
+  const fa = payThrough({ ...other, fund: 'COLLEGE', headId: 'H4901', subhead: 'General', vendor: 'R. Selvi', description: 'Festival advance for Pongal', amount: 10000, contra: 10000 });
+  yes('festival advance paid', fa.ok, fa.error);
+  eq('it is debited to Advances to staff, not an expense', debitOf('Payment', fa.id), ACC.ADVANCES);
+  eq('the budget head still counts it as paid', sel.headRow(S(), 'H4901').paid, fa0.paid + 10000);
+  eq('the head\'s expense account is untouched', sel.accountBalance(S(), '54901'), 0);
+  eq('the audit statement still reads it under its budget head', st.cashBook(S(), 'COLLEGE', st.periodOf(S().fy, S().today)).byHead.get('H4901')?.reduce((a, b) => a + b, 0), 10000);
+  eq('the Block Grant statement names the line after the head', sel.receiptsPaymentsAccount(S(), 'COLLEGE').payments.find(x => x.label === 'Festival Advance (FA Debit)')?.amount, 10000);
+  const adv = payThrough({ ...other, fund: 'A-PRC', category: 'Advances to staff', vendor: 'K. Ravi', description: 'Advance for a training programme', amount: 5000, contra: 5000 });
+  yes('advance from another account paid', adv.ok, adv.error);
+  eq('Advances to staff holds both', sel.accountBalance(S(), ACC.ADVANCES), 15000);
+  eq('what each person owes', sel.advancesDue(S(), 'COLLEGE').map(r => `${r.name}:${r.due}`).join(','), 'R. Selvi:10000,K. Ravi:5000');
+  as('ACCOUNTANT');
+  const rec = { fund: 'COLLEGE', headId: 'RH-ADV', date: S().today, mode: 'Cash', refNo: '', description: 'Festival advance instalment' };
+  const over = S().saveReceipt({ ...rec, from: 'R. Selvi', amount: 12000, contra: 12000 });
+  yes('recovering more than is owed is refused', !over.ok && /owes only/.test(over.error), over.error);
+  yes('recovering from someone who owes nothing is refused', !S().saveReceipt({ ...rec, from: 'Nobody', amount: 100, contra: 100 }).ok);
+  const back = S().saveReceipt({ ...rec, from: '  r. selvi ', amount: 4000, contra: 4000 });
+  yes('a recovery is matched to the person whatever the spacing or case', back.ok && S().postReceipt(back.id).ok, back.error);
+  eq('a recovery is credited to Advances to staff, not income', creditOf('Receipt', back.id), ACC.ADVANCES);
+  eq('what R. Selvi still owes', sel.advanceDueFrom(S(), 'COLLEGE', 'R. Selvi'), 6000);
+  eq('Advances to staff after the recovery', sel.accountBalance(S(), ACC.ADVANCES), 11000);
+
+  // the hostel: a caution deposit collected from a student, and refunded
+  as('HOSTEL_ACCOUNTANT');
+  yes('a recovery head cannot be collected from students', !S().addReceiptHead('HOSTEL', 'Mess advance back', true, 'recovery').ok);
+  const ch = S().addReceiptHead('HOSTEL', 'Caution deposit', true, 'held');
+  yes('hostel accountant adds a caution deposit head', ch.ok);
+  const hostelHeld0 = sel.heldBalance(S(), 'HOSTEL');
+  const col = S().recordCollection({ studentId: S().students[0].id, amount: 2000, contra: 2000, mode: 'Cash', description: 'Caution deposit', headId: ch.id });
+  yes('caution deposit collected', col.ok);
+  eq('it is held for the student, not hostel income', creditOf('Collection', col.id), sel.heldOf(S(), 'HOSTEL'));
+  eq('hostel holds it', sel.heldBalance(S(), 'HOSTEL'), hostelHeld0 + 2000);
+  yes('hostel accountant adds a refund head', S().addPaymentHead('Refund of caution deposit', 'HOSTEL', 'release').ok);
+  const hx = { category: 'Refund of caution deposit', description: 'Caution deposit refunded', vendor: S().students[0].name, remarks: '' };
+  yes('a hostel refund above what is held is refused', !S().submitExpense({ ...hx, amount: hostelHeld0 + 3000, contra: hostelHeld0 + 3000 }).ok);
+  const hr = S().submitExpense({ ...hx, amount: 1500, contra: 1500 });
+  yes('a refund within it is submitted', hr.ok);
+  yes('the refund is verified, approved and paid', hostelThrough(hr.id));
+  eq('it is debited to held for others', debitOf('Expense', hr.id), sel.heldOf(S(), 'HOSTEL'));
+  eq('hostel still holds the rest', sel.heldBalance(S(), 'HOSTEL'), hostelHeld0 + 500);
+
+  // a new account that holds money for others brings its opening forward as held
+  as('ACCOUNTANT');
+  const na = S().addAccount({ desk: 'COLLEGE', name: 'Library deposit account', group: 'Deposits', note: 'Library deposits of students', opening: 50000, holds: true });
+  yes('holding account added', na.ok);
+  eq('its opening is held for others', sel.heldBalance(S(), na.id), 50000);
+  eq('not the college\'s own opening balance', sel.accountBalance(S(), sel.accountOf(S(), na.id).openingCode), 0);
+
+  // ledger names read cleanly
+  eq('a receipt head already named "collected" is not called "collected received"', sel.accountName(S(), ACC.FEES), 'Fees collected');
+  eq('advances ledger name', sel.accountName(S(), ACC.ADVANCES), 'Advances to staff');
+  allChecks('golden rules');
 }
 
 console.log(failed ? `\n${failed} FAILED` : `\nAll engine tests passed (${inr(14080833)} Block Grant balance confirmed).`);

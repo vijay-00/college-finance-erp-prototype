@@ -402,11 +402,24 @@ export function Empty({ icon, title, body, children }: { icon?: ReactNode; title
   );
 }
 
+/** An on/off switch. */
+export function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}
+      className={cx('relative h-7 w-12 flex-none rounded-full transition', on ? 'bg-brand' : 'bg-[#D5D2E3]')}>
+      <span className={cx('absolute top-1 h-5 w-5 rounded-full bg-white transition-all', on ? 'left-6' : 'left-1')} />
+    </button>
+  );
+}
+
 export interface Column<T> { key: string; header: string; render: (row: T) => ReactNode; align?: 'left' | 'right'; sort?: (row: T) => string | number; width?: string }
-/** Table with search, click-to-sort headers and paging. Rows are tinted on hover; no grid lines. */
-export function DataTable<T>({ rows, columns, search, placeholder = 'Search', pageSize = 8, empty, onRowClick, toolbar, rowKey }: {
+/**
+ * Table with search, click-to-sort headers and paging. Rows are tinted on hover; no grid lines.
+ * `footer` adds a totals row under every page, one cell per column key (a column left out stays empty).
+ */
+export function DataTable<T>({ rows, columns, search, placeholder = 'Search', pageSize = 8, empty, onRowClick, toolbar, rowKey, footer }: {
   rows: T[]; columns: Column<T>[]; search?: (row: T) => string; placeholder?: string; pageSize?: number; empty?: ReactNode;
-  onRowClick?: (row: T) => void; toolbar?: ReactNode; rowKey: (row: T) => string;
+  onRowClick?: (row: T) => void; toolbar?: ReactNode; rowKey: (row: T) => string; footer?: Record<string, ReactNode>;
 }) {
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
@@ -461,6 +474,15 @@ export function DataTable<T>({ rows, columns, search, placeholder = 'Search', pa
                 </tr>
               ))}
             </tbody>
+            {footer && (
+              <tfoot>
+                <tr>
+                  {columns.map(c => (
+                    <td key={c.key} className={cx('whitespace-nowrap bg-ground px-3.5 py-3 font-display font-semibold first:rounded-l-xl last:rounded-r-xl', c.align === 'right' && 'num text-right')}>{footer[c.key]}</td>
+                  ))}
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       )}

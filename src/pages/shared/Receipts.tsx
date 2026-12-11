@@ -8,14 +8,16 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeftRight, BedDouble, Check, Download, FileClock, HandCoins, Info, Landmark, Layers, Paperclip, Pencil, PieChart, Plus, ReceiptText, Search, Tags, Users } from 'lucide-react';
 import { useStore, type ReceiptInput, type SanctionInput } from '../../lib/store';
-import { ROLE_LABEL, ROLE_PERSON, type Desk, type Fund, type HistoryEvent, type ReceiptHead } from '../../lib/types';
-import { BLOCK_GRANT, GRANT_HEAD, HOSTEL_FEES_HEAD, INSTALMENT, MAIN_HOSTEL, RECEIPT_HEAD_SUGGESTIONS } from '../../lib/seed';
-import { TRANSFER_HEAD, accountLabel, accountName, bankOf, deskOf, receiptHeadsFor, receiptHeadsToRecord, receiptRows, receiptsByHead, studentPaid, type ReceiptRow } from '../../lib/selectors';
+import { ROLE_LABEL, ROLE_PERSON, type Desk, type Fund, type HistoryEvent, type ReceiptHead, type ReceiptUse } from '../../lib/types';
+import { BLOCK_GRANT, GRANT_HEAD, HOSTEL_FEES_HEAD, INSTALMENT, MAIN_HOSTEL, RECEIPT_HEAD_SUGGESTIONS, SUGGESTED_RECEIPT_USE } from '../../lib/seed';
+import { TRANSFER_HEAD, accountLabel, accountName, advancesDue, bankOf, deskOf, receiptCredit, receiptHeadsFor, receiptHeadsToRecord, receiptRows, receiptsByHead, studentPaid, type ReceiptRow } from '../../lib/selectors';
 import { MONTHS, downloadCsv, fmtDate, fyMonthIndex, inr, pct } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
 import { AccountPicker, desksOf, keptDesk, useAccountParam } from '../../components/AccountPicker';
 import { DoubleEntry, EntryView } from '../../components/DoubleEntry';
-import { Button, Card, CardTitle, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, MoneyInput, Pill, SectionTitle, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
+import { RECEIPT_USES, UsePicker, receiptSideNote, useTag } from '../../components/HeadUse';
+import { Button, Card, CardTitle, Combo, DataTable, Empty, Field, FilePick, Input, KeyValue, Modal, MoneyInput, Pill, SectionTitle, Select, Stat, StatusPill, Tabs, Textarea, Timeline, cx, report, toast, type Column } from '../../ui';
+import { Logo } from '../../components/Logo';
 
 type TabId = 'all' | 'recorded' | 'drafts';
 type Kind = ReceiptHead['kind'];
@@ -108,10 +110,10 @@ export default function Receipts() {
   const desk = deskOf(s, fund);
   const isGrant = fund === BLOCK_GRANT;
   const isHostel = desk === 'HOSTEL';
-  // Only the desk that keeps the account records in it: the Assistant on college accounts, the Warden on hostel accounts.
+  // Only the desk that keeps the account records in it: the Assistant on college accounts, the Hostel accountant on hostel accounts.
   const canRecord = keptDesk(role) === desk;
   const account = accountLabel(s, fund);
-  const ownerDesk = ROLE_LABEL[desk === 'COLLEGE' ? 'ACCOUNTANT' : 'WARDEN'];
+  const ownerDesk = ROLE_LABEL[desk === 'COLLEGE' ? 'ACCOUNTANT' : 'HOSTEL_ACCOUNTANT'];
 
   const [tab, setTab] = useState<TabId>('all');
   const [headFilter, setHeadFilter] = useState('all');
@@ -124,7 +126,7 @@ export default function Receipts() {
   const [slip, setSlip] = useState<{ id: string; fresh: boolean } | null>(null);
   // The add-head dialog, opened from the page or from inside the receipt form.
   const [headOpen, setHeadOpen] = useState<null | 'page' | 'form'>(null);
-  const [newHead, setNewHead] = useState({ name: '', fromStudents: false });
+  const [newHead, setNewHead] = useState<{ name: string; fromStudents: boolean; use: ReceiptUse | '' }>({ name: '', fromStudents: false, use: '' });
 
   // ───────── figures ─────────
   // Heads that can be used on this account: the heads of its office; the government grant head only on the Block Grant account.
@@ -208,8 +210,10 @@ export default function Receipts() {
   const entryPanel = formHead && (
     <DoubleEntry what="receipt" amount={form.amount}
       debit={{ account: accountName(s, bankOf(s, form.fund)), note: 'Money comes into this account' }}
-      credit={{ account: accountName(s, formHead.account), note: 'Money is received under this head' }} />
+      credit={{ account: formHead.use ? `${formHead.name} · ${accountName(s, receiptCredit(s, form.fund, formHead))}` : accountName(s, formHead.account), note: receiptSideNote(formHead.use) }} />
   );
+  // an advance is paid back by someone who owes one: offer those people, with what each still owes
+  const owing = useMemo(() => formHead?.use === 'recovery' ? advancesDue(s, deskOf(s, form.fund)).filter(r => r.due > 0) : [], [s, formHead, form.fund]);
   const editing = !!edit;
   const formStudent = s.students.find(x => x.id === form.studentId);
   const studentOptions = useMemo(() => s.students.filter(x => x.active || x.id === form.studentId).sort((a, b) => a.name.localeCompare(b.name)), [s.students, form.studentId]);
@@ -334,16 +338,16 @@ export default function Receipts() {
   const officeHeads = s.receiptHeads.filter(h => h.desk === desk);
   const office = isHostel ? 'hostel' : 'college office';
   const offers = RECEIPT_HEAD_SUGGESTIONS[desk].filter(n => !officeHeads.some(h => h.name.toLowerCase() === n.toLowerCase()));
-  const openAddHead = (from: 'page' | 'form') => { setNewHead({ name: '', fromStudents: false }); setHeadOpen(from); };
+  const openAddHead = (from: 'page' | 'form') => { setNewHead({ name: '', fromStudents: false, use: '' }); setHeadOpen(from); };
   const addHead = () => {
     const name = newHead.name.trim();
-    const res = s.addReceiptHead(desk, name, isHostel && newHead.fromStudents);
+    const res = s.addReceiptHead(desk, name, isHostel && newHead.fromStudents, newHead.use || undefined);
     if (!report(res, `${name} added. You can add as many receipt heads as you need.`) || !res.ok) return;
     if (headOpen === 'form') {
       // Back to the receipt being entered, with the new head chosen.
       if (res.id) set('headId', res.id);
       setHeadOpen(null);
-    } else setNewHead({ name: '', fromStudents: false });
+    } else setNewHead({ name: '', fromStudents: false, use: '' });
   };
 
   // ───────── detail and receipt slip ─────────
@@ -357,7 +361,7 @@ export default function Receipts() {
   const detailVoucher = detail ? voucherOf(detail) : undefined;
   const detailHead = detail ? heads.find(h => h.id === detail.headId) : undefined;
   const detailHistory: HistoryEvent[] = detailSanction?.history ?? detailReceipt?.history ?? detailTransfer?.history
-    ?? (detail ? [{ at: detail.date, by: 'WARDEN', action: 'Receipt recorded and posted', remarks: inr(detail.amount) }] : []);
+    ?? (detail ? [{ at: detail.date, by: 'HOSTEL_ACCOUNTANT', action: 'Receipt recorded and posted', remarks: inr(detail.amount) }] : []);
   const detailItems: [string, ReactNode][] = !detail ? [] : detailSanction ? [
     ['Receipt number', detailVoucher ?? <Quiet>Given when it is recorded</Quiet>],
     ['Receipt head', detail.headName],
@@ -434,6 +438,7 @@ export default function Receipts() {
 
   const subtitle = role === 'PRINCIPAL' ? `Money received into the ${account}. The ${ownerDesk} records it, and you can read every college and hostel account here.`
     : role === 'SUPERINTENDENT' ? `Money received into the ${account}. The ${ownerDesk} records it${isGrant ? ', and you budget against the Block Grant.' : ', and you can read every college account here.'}`
+      : role === 'WARDEN' ? `Money received into the ${account}. The ${ownerDesk} records it, and you can read every hostel account here.`
       : `Every amount received into the ${account}, each under its receipt head and with its supporting document.`;
   const headIcon = (k: string) => (k === 'grant' ? <Landmark /> : k === 'fees' ? <Users /> : k === 'transfer' ? <ArrowLeftRight /> : <HandCoins />);
   const headTint = (k: string) => (k === 'grant' ? 'bg-brand-tint text-brand' : k === 'fees' ? 'bg-leaf-tint text-leaf' : k === 'transfer' ? 'bg-amber-tint text-amber-deep' : 'bg-sky-tint text-sky');
@@ -599,7 +604,7 @@ export default function Receipts() {
                 search={r => `${r.roll} ${r.name} ${r.hostel} ${r.room}`}
                 onRowClick={canRecord ? r => openNew(undefined, r.id) : undefined}
                 empty={s.students.length === 0
-                  ? <Empty icon={<Users />} title="No students on the register" body={canRecord ? 'Add students in Student management, then record what they pay here.' : 'Students appear here once the Warden adds them to the hostel register.'}>{canRecord && <Button variant="soft" icon={<Users />} onClick={() => nav('/warden/students')}>Open student management</Button>}</Empty>
+                  ? <Empty icon={<Users />} title="No students on the register" body={canRecord ? 'The Warden adds students to the hostel register. Then record what they pay here.' : 'Students appear here once the Warden adds them to the hostel register.'}>{canRecord && <Button variant="soft" icon={<Users />} onClick={() => nav('/hostel-accountant/students')}>Open hostel students</Button>}</Empty>
                   : <Empty icon={<Search />} title="No student matches" body="Try a different name, ID or room." />}
               />
             </Card>
@@ -761,8 +766,10 @@ export default function Receipts() {
 
           {kind === 'other' && (
             <>
-              <Field label="Received from" className="sm:col-span-2">
-                <Input value={form.from} onChange={e => set('from', e.target.value)} placeholder="Person, office or organisation that paid" />
+              <Field label={formHead?.use === 'recovery' ? 'Paid back by' : 'Received from'} className="sm:col-span-2" hint={formHead?.use === 'recovery' ? (owing.length ? 'The staff member repaying an advance. Only what they still owe can be received.' : 'Nobody owes an advance to this office yet.') : formHead?.use === 'held' ? 'Who the money is held for, or who paid it in. It is owed back, so it is not income.' : undefined}>
+                {formHead?.use === 'recovery'
+                  ? <Combo value={form.from} onChange={v => set('from', v)} placeholder="Name as on the advance payment" newLabel="Use as typed" options={owing.map(r => ({ value: r.name, hint: `owes ${inr(r.due)}` }))} />
+                  : <Input value={form.from} onChange={e => set('from', e.target.value)} placeholder="Person, office or organisation that paid" />}
               </Field>
               <Field label="Amount"><MoneyInput value={form.amount} onChange={n => set('amount', n)} /></Field>
               <Field label="Date">
@@ -807,7 +814,7 @@ export default function Receipts() {
               <div className="mb-2 text-[13px] font-semibold text-body">Pick a common head, or type your own below</div>
               <div className="flex flex-wrap gap-2">
                 {offers.map(n => (
-                  <button key={n} type="button" onClick={() => setNewHead({ name: n, fromStudents: isHostel && STUDENT_HEADS.includes(n) })}
+                  <button key={n} type="button" onClick={() => setNewHead({ name: n, fromStudents: isHostel && STUDENT_HEADS.includes(n), use: SUGGESTED_RECEIPT_USE[n] ?? '' })}
                     className={cx('rounded-full px-3.5 py-2 text-[13px] font-semibold transition', newHead.name === n ? 'bg-brand text-white' : 'bg-brand-tint text-brand hover:bg-[#DDD9F9]')}>{n}</button>
                 ))}
               </div>
@@ -816,9 +823,10 @@ export default function Receipts() {
           <Field label="Name of the receipt head">
             <Input autoFocus value={newHead.name} onChange={e => setNewHead(h => ({ ...h, name: e.target.value }))} onKeyDown={e => { if (e.key === 'Enter' && newHead.name.trim()) addHead(); }} placeholder={isHostel ? 'For example, Mess charges' : 'For example, Tuition fees'} />
           </Field>
+          <div className="-mt-4"><UsePicker label="What is received under it" options={RECEIPT_USES} value={newHead.use} onChange={use => setNewHead(h => ({ ...h, use, fromStudents: use === 'recovery' ? false : h.fromStudents }))} /></div>
           {isHostel && (
-            <label className="flex cursor-pointer items-start gap-3 rounded-2xl bg-ground px-4 py-3">
-              <input type="checkbox" className="mt-0.5 h-4 w-4 flex-none accent-[#5B4BE6]" checked={newHead.fromStudents} onChange={e => setNewHead(h => ({ ...h, fromStudents: e.target.checked }))} />
+            <label className={cx('flex items-start gap-3 rounded-2xl bg-ground px-4 py-3', newHead.use === 'recovery' ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
+              <input type="checkbox" disabled={newHead.use === 'recovery'} className="mt-0.5 h-4 w-4 flex-none accent-[#5B4BE6]" checked={newHead.fromStudents && newHead.use !== 'recovery'} onChange={e => setNewHead(h => ({ ...h, fromStudents: e.target.checked }))} />
               <span>
                 <span className="block text-[14px] font-semibold">Collected from students</span>
                 <span className="block text-[12.5px] text-body">Tick this when every receipt under the head comes from a student on the hostel register. Each receipt then names the student and is issued at once.</span>
@@ -827,7 +835,7 @@ export default function Receipts() {
           )}
           <div>
             <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-body"><Tags className="h-3.5 w-3.5" />{plural(heads.length, 'head', 'heads')} so far</div>
-            <div className="flex flex-wrap gap-1.5">{heads.map(h => <Pill key={h.id}>{h.name}</Pill>)}</div>
+            <div className="flex flex-wrap gap-1.5">{heads.map(h => <Pill key={h.id} tone={h.use ? 'brand' : 'neutral'}>{h.use ? `${h.name} · ${useTag(h.use)}` : h.name}</Pill>)}</div>
           </div>
         </div>
       </Modal>
@@ -854,7 +862,7 @@ export default function Receipts() {
             </div>
             <div className="rounded-tile bg-ground p-4">
               <div className="mb-2 text-xs font-bold uppercase tracking-wider text-mute">Ledger entry that will be made</div>
-              {[['Dr', accountName(s, bankOf(s, fund))], ['Cr', confirmHead ? accountName(s, confirmHead.account) : confirming.headName]].map(([side, name]) => (
+              {[['Dr', accountName(s, bankOf(s, fund))], ['Cr', confirmHead ? accountName(s, receiptCredit(s, confirming.fund, confirmHead)) : confirming.headName]].map(([side, name]) => (
                 <div key={side} className="flex items-center gap-3 py-1.5 text-[14px]">
                   <span className={cx('w-8 rounded-md px-1.5 py-0.5 text-center text-[11px] font-bold', side === 'Dr' ? 'bg-brand-tint text-brand' : 'bg-leaf-tint text-leaf')}>{side}</span>
                   <span className={cx(side === 'Cr' && 'pl-4')}>{name}</span>
@@ -909,7 +917,7 @@ export default function Receipts() {
               debit={{ account: accountName(s, bankOf(s, fund)), note: 'Money comes into this account' }}
               credit={detail.source === 'transfer'
                 ? { account: detailTransfer ? accountLabel(s, detailTransfer.from) : detail.from, note: 'Money goes out of this account' }
-                : { account: detailHead ? accountName(s, detailHead.account) : detail.headName, note: 'Money is received under this head' }} />
+                : { account: detailHead ? (detailHead.use ? `${detailHead.name} · ${accountName(s, receiptCredit(s, fund, detailHead))}` : accountName(s, detailHead.account)) : detail.headName, note: receiptSideNote(detailHead?.use) }} />
             {detail.description && (
               <div>
                 <div className="text-xs font-semibold text-mute">{detail.source === 'sanction' ? 'Remarks' : 'Description'}</div>
@@ -944,7 +952,7 @@ export default function Receipts() {
         {slipCollection && (
           <div className="rounded-tile bg-ground p-5 sm:p-6">
             <div className="flex items-start gap-3">
-              <span className="grid h-11 w-11 flex-none place-items-center rounded-[14px] bg-leaf text-white"><Landmark className="h-[18px] w-[18px]" /></span>
+              <span className="grid h-14 w-14 flex-none place-items-center rounded-[14px] bg-white p-1"><Logo className="h-full" /></span>
               <div className="min-w-0">
                 <div className="font-display text-[16.5px] font-semibold leading-snug">Thanthai Periyar Government Institute of Technology · Hostel</div>
                 <div className="text-[12.5px] text-body">{slipHead} receipt</div>
@@ -983,7 +991,7 @@ export default function Receipts() {
 
             <div className="mt-4 flex flex-wrap items-end gap-3 text-[12.5px] text-body">
               <span>Computer-generated demo receipt. No signature is needed.</span>
-              <span className="ml-auto text-right">Received by<span className="block font-semibold text-ink">{ROLE_PERSON.WARDEN}, Warden</span></span>
+              <span className="ml-auto text-right">Received by<span className="block font-semibold text-ink">{ROLE_PERSON.HOSTEL_ACCOUNTANT}, Hostel accountant</span></span>
             </div>
           </div>
         )}

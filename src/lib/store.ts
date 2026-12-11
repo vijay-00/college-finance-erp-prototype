@@ -4,11 +4,14 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 import type {
-  Bid, BudgetLine, Data, Desk, Fund, HeadGroup, HistoryEvent, JournalKind, JournalLine, PurchaseItem, Res, Role, ScenarioId,
+  Bid, BudgetLine, Data, Desk, Fund, HeadGroup, HistoryEvent, JournalKind, JournalLine, PaymentUse, PurchaseItem, ReceiptUse, Res, Role, ScenarioId,
 } from './types';
-import { ROLE_LABEL } from './types';
-import { ACC, BLOCK_GRANT, HOSTEL_FEES_HEAD, MAIN_HOSTEL, SCENARIOS, buildScenario, expenseAccount } from './seed';
-import { accountBalance, accountLabel, accountOf, bankOf, budgetTotal, deskOf, fundSummary, headRow, orderLeft, purchaseTotal, recommendedBid, vendorName } from './selectors';
+import { ROLE_LABEL, isHostelRole } from './types';
+import { ACC, BLOCK_GRANT, HOSTEL_FEES_HEAD, MAIN_HOSTEL, SCENARIOS, buildScenario, heldCode } from './seed';
+import {
+  accountBalance, accountLabel, accountOf, advanceDueFrom, bankOf, billDebit, budgetTotal, deskOf, expenseDebit, fundSummary, headRow, heldLeft, heldOf,
+  orderLeft, purchaseTotal, receiptCredit, recommendedBid, vendorName,
+} from './selectors';
 import { addDays, fmtDate, inr, nextQuarterStart, quarterOf } from './format';
 
 export type Decision = 'approve' | 'return' | 'reject';
@@ -31,7 +34,8 @@ export interface CollectionInput { fund?: Fund; studentId: string; amount: numbe
 export interface ReceiptInput { fund: Fund; headId: string; date: string; from: string; amount: number; contra: number; mode: string; refNo: string; description: string; document?: string }
 export interface ExpenseInput { fund?: Fund; category: string; description: string; amount: number; contra: number; vendor: string; document?: string; remarks: string }
 export interface ReappropriationInput { fromHeadId: string; toHeadId: string; amount: number; reason: string; document?: string }
-export interface AccountInput { desk: Desk; name: string; group: string; note: string; opening: number }
+/** `holds`: the account keeps money that belongs to others (deposits, amounts to pass on), so its opening balance is owed to them. */
+export interface AccountInput { desk: Desk; name: string; group: string; note: string; opening: number; holds?: boolean }
 export interface TransferInput { from: Fund; to: Fund; amount: number; date: string; refNo: string; description: string; document?: string }
 
 interface Session { role: Role | null; today: string; scenario: ScenarioId }
@@ -46,16 +50,19 @@ export interface Actions {
   markRead(id: string): void;
   markAllRead(): void;
   uploadDocument(name: string, category: string, linkedTo: string): Res;
-  // Accounts: the Assistant for the college accounts, the Warden for the hostel accounts
+  // Accounts: the Assistant for the college accounts, the Hostel accountant for the hostel accounts
   /** Opens a new bank account in the books, with its opening balance. */
   addAccount(input: AccountInput): Res;
   /** Renames an account or changes the line saying what it is for. */
   updateAccount(id: Fund, name: string, note: string): Res;
   /** Moves money from one account to another account of the same office. Posted at once. */
   recordTransfer(input: TransferInput): Res;
-  // Receipts: the Assistant for the college accounts, the Warden for the hostel accounts
-  /** Adds a receipt head. `fromStudents` (hostel only) means each receipt under it is collected from a student. */
-  addReceiptHead(desk: Desk, name: string, fromStudents?: boolean): Res;
+  // Receipts: the Assistant for the college accounts, the Hostel accountant for the hostel accounts
+  /**
+   * Adds a receipt head. `fromStudents` (hostel only) means each receipt under it is collected from a student.
+   * `use`: income when left out; 'held' for money received for others; 'recovery' for an advance paid back.
+   */
+  addReceiptHead(desk: Desk, name: string, fromStudents?: boolean, use?: ReceiptUse): Res;
   saveReceipt(input: ReceiptInput, id?: string): Res;
   postReceipt(id: string): Res;
   // Accountant
@@ -98,12 +105,19 @@ export interface Actions {
   /** Approves a purchase need (the tender may be published) or its award (the order is issued and its amount held). */
   decidePurchase(id: string, decision: Decision, remarks: string): Res;
   decideExpense(id: string, decision: Decision, remarks: string): Res;
-  // Warden
+  // Warden: the student register, and verifying hostel payments (the hostel's Superintendent)
   saveStudent(input: StudentInput, id?: string): Res;
+  verifyExpense(id: string, decision: Decision, remarks: string): Res;
+  // Hostel accountant: receipts from students, hostel payments, and paying them once approved
   recordCollection(input: CollectionInput): Res;
+  /** Sends a hostel payment (new, or a returned one corrected) to the Warden for verification. */
   submitExpense(input: ExpenseInput, id?: string): Res;
-  /** Adds a payment head: for the hostel accounts (Warden) or for the college accounts other than the Block Grant (Assistant). */
-  addPaymentHead(name: string, desk?: Desk): Res;
+  payExpense(id: string, payment: { mode: string; ref: string }): Res;
+  /**
+   * Adds a payment head: for the hostel accounts (Hostel accountant) or for the college accounts other than the Block Grant (Assistant).
+   * `use`: an expense when left out; 'release' to refund or pass on money held for others; 'advance' to lend to staff.
+   */
+  addPaymentHead(name: string, desk?: Desk, use?: PaymentUse): Res;
 }
 export type State = Data & Session & Actions;
 
@@ -150,7 +164,9 @@ export const useStore = create<State>()(persist(immer((set) => {
     return j;
   };
   /** The desk that keeps an office's accounts. */
-  const keeper = (desk: Desk): Role => (desk === 'COLLEGE' ? 'ACCOUNTANT' : 'WARDEN');
+  const keeper = (desk: Desk): Role => (desk === 'COLLEGE' ? 'ACCOUNTANT' : 'HOSTEL_ACCOUNTANT');
+  /** Only the desk that keeps an account works on its bank statement. */
+  const notKeeper = (s: State, fund: Fund): string | null => (s.role === keeper(deskOf(s, fund)) ? null : `Only the ${ROLE_LABEL[keeper(deskOf(s, fund))]} can do this.`);
   const office = (desk: Desk) => (desk === 'COLLEGE' ? 'college' : 'hostel');
   /** Trimmed, non-empty, unique subheads; or an error sentence. */
   const cleanSubheads = (list?: string[]): string[] | string => {
@@ -174,6 +190,21 @@ export const useStore = create<State>()(persist(immer((set) => {
   /** The stored record keeps one amount; the second side has done its job once the entry is accepted. */
   const oneAmount = <T extends { contra: number }>(input: T): Omit<T, 'contra'> => { const { contra: _c, ...rest } = input; return rest; };
   const needRemarks = (decision: Decision, remarks: string) => decision !== 'approve' && !remarks.trim() ? 'Add remarks so the other desk knows what to correct.' : null;
+  /** A refund or pass-on payment cannot pay out more than the account holds for others. */
+  const overHeld = (s: State, fund: Fund, debit: string, amount: number, exclude: { billId?: string; expenseId?: string }): string | null => {
+    if (debit !== heldOf(s, fund)) return null;
+    const left = heldLeft(s, fund, exclude);
+    if (amount <= left) return null;
+    return left > 0
+      ? `Only ${inr(left)} is held for others in ${accountLabel(s, fund)}. This payment is for ${inr(amount)}.`
+      : `${accountLabel(s, fund)} holds no money for others, so nothing can be refunded or passed on from it under this head.`;
+  };
+  /** An advance paid back cannot be more than the person still owes. */
+  const overRecovered = (s: State, desk: Desk, from: string, amount: number): string | null => {
+    const due = advanceDueFrom(s, desk, from);
+    if (amount <= due) return null;
+    return due > 0 ? `${from.trim()} owes only ${inr(due)} in advances. This receipt is for ${inr(amount)}.` : `No advance is due from ${from.trim()}. Enter the name exactly as it was on the advance payment.`;
+  };
 
   return {
     ...buildScenario(DEFAULT),
@@ -198,7 +229,7 @@ export const useStore = create<State>()(persist(immer((set) => {
       if (!name.trim()) return fail('Choose a file first.');
       const everyone: Role[] = ['ACCOUNTANT', 'SUPERINTENDENT', 'PRINCIPAL'];
       const id = uid(s, 'D');
-      s.documents.push({ id, name: name.trim(), category, fy: s.fy, date: s.today, linkedTo, uploadedBy: s.role!, roles: s.role === 'WARDEN' ? ['WARDEN', 'PRINCIPAL'] : everyone });
+      s.documents.push({ id, name: name.trim(), category, fy: s.fy, date: s.today, linkedTo, uploadedBy: s.role!, roles: isHostelRole(s.role) ? ['HOSTEL_ACCOUNTANT', 'WARDEN', 'PRINCIPAL'] : everyone });
       s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Document uploaded', entity: 'Document', entityId: id, detail: name.trim() });
       return ok(id);
     }),
@@ -212,9 +243,10 @@ export const useStore = create<State>()(persist(immer((set) => {
       const used = s.accounts.map(a => +a.bank);
       const bank = String(Math.max(1199, ...used) + 1);
       const id = uid(s, input.desk === 'COLLEGE' ? 'A' : 'H');
-      s.accounts.push({ id, desk: input.desk, name, group: input.group.trim() || (input.desk === 'COLLEGE' ? 'Office' : 'Hostel'), bank, openingCode: '3' + bank.slice(1), note: input.note.trim() });
+      s.accounts.push({ id, desk: input.desk, name, group: input.group.trim() || (input.desk === 'COLLEGE' ? 'Office' : 'Hostel'), bank, openingCode: '3' + bank.slice(1), note: input.note.trim(), ...(input.holds ? { holds: true } : {}) });
       if (input.opening > 0) {
-        post(s, 'Opening', id, `${name}: balance when the account was added`, 'Opening', id, [{ account: bank, debit: input.opening, credit: 0 }, { account: '3' + bank.slice(1), debit: 0, credit: input.opening }]);
+        // money that belongs to others is owed to them, so it is brought forward as held for others, not as the college's own
+        post(s, 'Opening', id, `${name}: balance when the account was added`, 'Opening', id, [{ account: bank, debit: input.opening, credit: 0 }, { account: input.holds ? heldCode(bank) : '3' + bank.slice(1), debit: 0, credit: input.opening }]);
       }
       s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Account added', entity: 'Account', entityId: id, detail: `${name} · opening ${inr(input.opening)}` });
       notify(s, 'PRINCIPAL', 'New account added', `${name} was added to the ${office(input.desk)} accounts with an opening balance of ${inr(input.opening)}.`, '/principal/accounts');
@@ -255,13 +287,16 @@ export const useStore = create<State>()(persist(immer((set) => {
     }),
 
     // ───────── Receipts other than the government grant and student fees ─────────
-    addReceiptHead: (fund, name, fromStudents) => act(keeper(fund), s => {
+    addReceiptHead: (fund, name, fromStudents, use) => act(keeper(fund), s => {
       const n = name.trim();
       if (!n) return fail('Enter a name for the receipt head.');
       if (s.receiptHeads.some(h => h.desk === fund && h.name.toLowerCase() === n.toLowerCase())) return fail(`"${n}" is already a receipt head.`);
+      if (use === 'recovery' && fromStudents) return fail('An advance is paid back by a staff member, not collected from a student.');
       const id = uid(s, 'RH');
       const used = s.receiptHeads.map(h => +h.account).filter(c => c >= 4300 && c < 4400);
-      s.receiptHeads.push({ id, desk: fund, name: n, kind: fund === 'HOSTEL' && fromStudents ? 'fees' : 'other', account: String(Math.max(4300, ...used) + 1) });
+      // income gets a ledger account of its own; held money goes to the receiving account's held-for-others ledger, recoveries to Advances to staff
+      const account = use === 'held' ? '' : use === 'recovery' ? ACC.ADVANCES : String(Math.max(4300, ...used) + 1);
+      s.receiptHeads.push({ id, desk: fund, name: n, kind: fund === 'HOSTEL' && fromStudents ? 'fees' : 'other', account, ...(use ? { use } : {}) });
       s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Receipt head added', entity: 'Receipt head', entityId: id, detail: n });
       return ok(id);
     }),
@@ -276,6 +311,7 @@ export const useStore = create<State>()(persist(immer((set) => {
       if (!(input.amount > 0)) return fail('Amount must be more than zero.');
       const sides = twoSides('receipt', input.amount, input.contra);
       if (sides) return fail(sides);
+      if (head.use === 'recovery') { const over = overRecovered(s, acct.desk, input.from, input.amount); if (over) return fail(over); }
       const rec = oneAmount(input);
       if (id) {
         const r = s.receipts.find(y => y.id === id);
@@ -300,13 +336,14 @@ export const useStore = create<State>()(persist(immer((set) => {
       if (r.status !== 'Draft') return fail('This receipt is already recorded.');
       const head = s.receiptHeads.find(h => h.id === r.headId);
       if (!head) return fail('The receipt head was not found.');
+      if (head.use === 'recovery') { const over = overRecovered(s, deskOf(s, r.fund), r.from, r.amount); if (over) return fail(over); }
       r.status = 'Posted';
       post(s, 'Receipt', r.fund, `${r.receiptNo} · ${head.name} · ${r.from}`, 'Receipt', id, [
-        { account: bankOf(s, r.fund), debit: r.amount, credit: 0 }, { account: head.account, debit: 0, credit: r.amount },
+        { account: bankOf(s, r.fund), debit: r.amount, credit: 0 }, { account: receiptCredit(s, r.fund, head), debit: 0, credit: r.amount },
       ]);
       ev(s, 'Receipt', id, r.history, 'Receipt recorded and posted', inr(r.amount));
-      notify(s, 'PRINCIPAL', 'New receipt recorded', `${head.name} · ${inr(r.amount)} from ${r.from} was posted to ${accountLabel(s, r.fund)}.`, `/principal/receipts?account=${r.fund}`);
-      notify(s, owner, 'Receipt recorded', `${r.receiptNo} · ${inr(r.amount)} is in the ledger.`, owner === 'ACCOUNTANT' ? '/accountant/receipts' : '/warden/receipts');
+      notify(s, 'PRINCIPAL', 'New receipt recorded', `${head.name} · ${inr(r.amount)} from ${r.from} was posted to ${accountLabel(s, r.fund)}.`, `/principal/receipts-payments?account=${r.fund}`);
+      notify(s, owner, 'Receipt recorded', `${r.receiptNo} · ${inr(r.amount)} is in the ledger.`, owner === 'ACCOUNTANT' ? '/accountant/receipts' : '/hostel-accountant/receipts');
       return ok(id);
     }),
 
@@ -341,7 +378,7 @@ export const useStore = create<State>()(persist(immer((set) => {
         { account: ACC.COLLEGE_BANK, debit: x.amount, credit: 0 }, { account: ACC.SANCTION, debit: 0, credit: x.amount },
       ]);
       ev(s, 'Sanction', id, x.history, 'Government grant recorded and posted', inr(x.amount));
-      notify(s, 'PRINCIPAL', 'Block Grant instalment recorded', `Instalment ${x.quarter} of ${inr(x.amount)} was posted to the Block Grant account.`, '/principal/receipts');
+      notify(s, 'PRINCIPAL', 'Block Grant instalment recorded', `Instalment ${x.quarter} of ${inr(x.amount)} was posted to the Block Grant account.`, '/principal/receipts-payments');
       notify(s, 'ACCOUNTANT', 'Block Grant instalment recorded', `${x.refNo} · ${inr(x.amount)} is in the Block Grant account ledger.`, '/accountant/receipts');
       return ok(id);
     }),
@@ -377,6 +414,8 @@ export const useStore = create<State>()(persist(immer((set) => {
         // a payment from any other account is limited by what is free in that account
         const free = fundSummary(s, fund).available;
         if (input.amount > free) return fail(`Only ${inr(free)} is free in ${acct.name}. This payment is for ${inr(input.amount)}.`);
+        const over = overHeld(s, fund, billDebit(s, { fund, headId: '', category: input.category }), input.amount, { billId: id });
+        if (over) return fail(over);
       }
       if (input.invoiceNo.trim() && s.bills.some(b => b.id !== id && b.status !== 'Rejected' && b.vendor.trim().toLowerCase() === input.vendor.trim().toLowerCase() && b.invoiceNo.trim().toLowerCase() === input.invoiceNo.trim().toLowerCase())) return fail('This vendor invoice number is already on another payment.');
       const rec = { ...oneAmount(input), fund, headId: budgeted ? input.headId : '', subhead: budgeted ? input.subhead : '', category: budgeted ? undefined : input.category, purchaseId: input.purchaseId || undefined };
@@ -406,6 +445,8 @@ export const useStore = create<State>()(persist(immer((set) => {
       } else {
         const free = fundSummary(s, b.fund).available;
         if (b.amount > free) return fail(`Only ${inr(free)} is free in ${accountLabel(s, b.fund)}.`);
+        const over = overHeld(s, b.fund, billDebit(s, b), b.amount, { billId: id });
+        if (over) return fail(over);
       }
       const again = b.status === 'Returned';
       b.status = 'Pending Verification';
@@ -420,9 +461,12 @@ export const useStore = create<State>()(persist(immer((set) => {
       if (!payment.ref.trim()) return fail('Enter the bank transaction reference.');
       const bank = bankOf(s, b.fund);
       if (accountBalance(s, bank) < b.amount) return fail(`${accountLabel(s, b.fund)} does not have enough balance for this payment.`);
-      const head = s.heads.find(h => h.id === b.headId);
+      // the golden rules decide the debit: an expense, money held for others going back out, or an advance to staff
+      const debit = billDebit(s, b);
+      const over = overHeld(s, b.fund, debit, b.amount, { billId: id });
+      if (over) return fail(over);
       const j = post(s, 'Payment', b.fund, `${b.billNo} · ${b.vendor} · ${b.description}`, 'Payment', id, [
-        { account: head ? expenseAccount(head.code) : ACC.OTHER_PAYMENTS, debit: b.amount, credit: 0 }, { account: bank, debit: 0, credit: b.amount },
+        { account: debit, debit: b.amount, credit: 0 }, { account: bank, debit: 0, credit: b.amount },
       ]);
       b.status = 'Paid';
       b.payment = { date: s.today, mode: payment.mode, ref: payment.ref.trim(), voucherNo: j.voucherNo };
@@ -522,8 +566,10 @@ export const useStore = create<State>()(persist(immer((set) => {
       return ok(id);
     }),
 
-    // ───────── Accountant: bank reconciliation ─────────
-    importBankLines: (fund, lines) => act('ACCOUNTANT', s => {
+    // ───────── Bank reconciliation: the Assistant for the college accounts, the Hostel accountant for the hostel's ─────────
+    importBankLines: (fund, lines) => act(null, s => {
+      const who = notKeeper(s, fund);
+      if (who) return fail(who);
       const fresh = lines.filter(l => l.date && l.amount && !s.bankLines.some(b => b.fund === fund && b.date === l.date && b.amount === l.amount && b.description === l.description));
       if (!fresh.length) return fail('No new statement lines found. Lines already imported are skipped.');
       fresh.forEach(l => s.bankLines.push({ id: uid(s, 'BL'), fund, date: l.date, description: l.description, amount: l.amount }));
@@ -531,10 +577,12 @@ export const useStore = create<State>()(persist(immer((set) => {
       s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Bank statement imported', entity: 'Bank statement', entityId: fund, detail: `${fresh.length} lines` });
       return ok();
     }),
-    matchBankLine: (lineId, journalId) => act('ACCOUNTANT', s => {
+    matchBankLine: (lineId, journalId) => act(null, s => {
       const line = s.bankLines.find(l => l.id === lineId);
       const j = s.journals.find(x => x.id === journalId);
       if (!line || !j) return fail('Line or entry not found.');
+      const who = notKeeper(s, line.fund);
+      if (who) return fail(who);
       if (line.matchedJournalId) return fail('This statement line is already matched.');
       if (s.bankLines.some(l => l.fund === line.fund && l.matchedJournalId === journalId)) return fail('That book entry is already matched to another statement line.');
       const bank = bankOf(s, line.fund);
@@ -544,18 +592,22 @@ export const useStore = create<State>()(persist(immer((set) => {
       s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Bank line matched', entity: 'Bank statement', entityId: lineId, detail: `${j.voucherNo} · ${inr(line.amount)}` });
       return ok();
     }),
-    unmatchBankLine: lineId => act('ACCOUNTANT', s => {
+    unmatchBankLine: lineId => act(null, s => {
       const line = s.bankLines.find(l => l.id === lineId);
       if (!line || !line.matchedJournalId) return fail('This line is not matched.');
+      const who = notKeeper(s, line.fund);
+      if (who) return fail(who);
       // A line booked from the statement (interest or charges) created its own ledger entry, so the two stay together.
       if (s.journals.some(j => j.id === line.matchedJournalId && j.refType === 'BankLine')) return fail('This line was booked into the ledger from the statement, so it stays matched.');
       line.matchedJournalId = undefined;
       line.note = undefined;
       return ok();
     }),
-    postBankLine: lineId => act('ACCOUNTANT', s => {
+    postBankLine: lineId => act(null, s => {
       const line = s.bankLines.find(l => l.id === lineId);
       if (!line) return fail('Statement line not found.');
+      const who = notKeeper(s, line.fund);
+      if (who) return fail(who);
       if (line.matchedJournalId) return fail('This statement line is already matched.');
       const bank = bankOf(s, line.fund);
       const amt = Math.abs(line.amount);
@@ -812,23 +864,39 @@ export const useStore = create<State>()(persist(immer((set) => {
       const r = needRemarks(decision, remarks);
       if (r) return fail(r);
       if (decision === 'approve') {
-        const bank = bankOf(s, e.fund);
-        if (accountBalance(s, bank) < e.amount) return fail(`${accountLabel(s, e.fund)} does not have enough balance for this payment.`);
+        // approved, not paid: the Hostel accountant pays it and only then is it posted
         e.status = 'Approved';
-        post(s, 'Payment', e.fund, `${e.expNo} · ${e.category} · ${e.description}`, 'Expense', id, [
-          { account: ACC.HOSTEL_EXPENSE, debit: e.amount, credit: 0 }, { account: bank, debit: 0, credit: e.amount },
-        ]);
         ev(s, 'Hostel expense', id, e.history, 'Approved', remarks);
-        notify(s, 'WARDEN', 'Hostel payment approved', `${e.description} · ${inr(e.amount)} was approved and posted.`, '/warden/payments');
+        notify(s, 'HOSTEL_ACCOUNTANT', 'Hostel payment approved', `${e.expNo} · ${e.description} · ${inr(e.amount)} is ready to pay.`, '/hostel-accountant/payments?tab=topay');
+        notify(s, 'WARDEN', 'Hostel payment approved', `${e.expNo} · ${e.description} · ${inr(e.amount)} was approved by the Principal.`, '/warden/payments');
       } else {
         e.status = decision === 'return' ? 'Returned' : 'Rejected';
         ev(s, 'Hostel expense', id, e.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
-        notify(s, 'WARDEN', decision === 'return' ? 'Hostel payment returned' : 'Hostel payment rejected', `${e.description}: ${remarks}`, '/warden/payments');
+        notify(s, 'HOSTEL_ACCOUNTANT', decision === 'return' ? 'Hostel payment returned' : 'Hostel payment rejected', `${e.expNo} · ${e.description}: ${remarks}`, '/hostel-accountant/payments?tab=returned');
+        notify(s, 'WARDEN', decision === 'return' ? 'Hostel payment returned' : 'Hostel payment rejected', `${e.expNo} · ${e.description}: ${remarks}`, '/warden/payments');
       }
       return ok(id);
     }),
 
-    // ───────── Warden: hostel ─────────
+    // ───────── Warden: the student register, and verifying hostel payments ─────────
+    verifyExpense: (id, decision, remarks) => act('WARDEN', s => {
+      const e = s.expenses.find(y => y.id === id);
+      if (!e) return fail('Payment not found.');
+      if (e.status !== 'Pending Verification') return fail('This payment is not waiting for verification.');
+      const r = needRemarks(decision, remarks);
+      if (r) return fail(r);
+      if (decision === 'approve') {
+        e.status = 'Pending Principal Approval';
+        ev(s, 'Hostel expense', id, e.history, 'Verified and forwarded to Principal', remarks);
+        notify(s, 'PRINCIPAL', 'Hostel payment awaiting approval', `${e.expNo} · ${e.description} · ${inr(e.amount)}, verified by the Warden`, '/principal/approvals?tab=hostel');
+        notify(s, 'HOSTEL_ACCOUNTANT', 'Hostel payment verified', `${e.expNo} was verified and sent to the Principal.`, '/hostel-accountant/payments');
+      } else {
+        e.status = decision === 'return' ? 'Returned' : 'Rejected';
+        ev(s, 'Hostel expense', id, e.history, decision === 'return' ? 'Returned for correction' : 'Rejected', remarks);
+        notify(s, 'HOSTEL_ACCOUNTANT', decision === 'return' ? 'Hostel payment returned' : 'Hostel payment rejected', `${e.expNo} · ${e.description}: ${remarks}`, '/hostel-accountant/payments?tab=returned');
+      }
+      return ok(id);
+    }),
     saveStudent: (input, id) => act('WARDEN', s => {
       if (!input.roll.trim() || !input.name.trim()) return fail('Enter the student ID and name.');
       if (s.students.some(x => x.id !== id && x.roll.trim().toLowerCase() === input.roll.trim().toLowerCase())) return fail('A student with this ID is already in the hostel register.');
@@ -844,7 +912,8 @@ export const useStore = create<State>()(persist(immer((set) => {
       s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Student added', entity: 'Student', entityId: nid, detail: `${input.roll} · ${input.name}` });
       return ok(nid);
     }),
-    recordCollection: input => act('WARDEN', s => {
+    // ───────── Hostel accountant: receipts from students, hostel payments ─────────
+    recordCollection: input => act('HOSTEL_ACCOUNTANT', s => {
       const st = s.students.find(x => x.id === input.studentId);
       if (!st) return fail('Choose the student who is paying.');
       if (!(input.amount > 0)) return fail('Amount must be more than zero.');
@@ -858,22 +927,23 @@ export const useStore = create<State>()(persist(immer((set) => {
       const receiptNo = nextNo('HR/26-27/', [...s.collections.map(c => c.receiptNo), ...s.receipts.map(r => r.receiptNo)]);
       s.collections.push({ id, receiptNo, studentId: st.id, date: s.today, amount: input.amount, mode: input.mode, description: input.description.trim() || head.name, headId: head.id, document: input.document, fund });
       post(s, 'Receipt', fund, `${receiptNo} · ${st.name} · ${input.description.trim() || head.name}`, 'Collection', id, [
-        { account: bankOf(s, fund), debit: input.amount, credit: 0 }, { account: head.account, debit: 0, credit: input.amount },
+        { account: bankOf(s, fund), debit: input.amount, credit: 0 }, { account: receiptCredit(s, fund, head), debit: 0, credit: input.amount },
       ]);
       s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Hostel receipt recorded', entity: 'Collection', entityId: id, detail: `${receiptNo} · ${st.name} · ${inr(input.amount)}` });
-      notify(s, 'WARDEN', 'Receipt recorded', `${receiptNo} · ${inr(input.amount)} from ${st.name}.`, '/warden/receipts');
+      notify(s, 'HOSTEL_ACCOUNTANT', 'Receipt recorded', `${receiptNo} · ${inr(input.amount)} from ${st.name}.`, '/hostel-accountant/receipts');
       return ok(id);
     }),
-    addPaymentHead: (name, desk = 'HOSTEL') => act(keeper(desk), s => {
+    addPaymentHead: (name, desk = 'HOSTEL', use) => act(keeper(desk), s => {
       const n = name.trim();
       if (!n) return fail('Enter a name for the payment head.');
       const list = desk === 'HOSTEL' ? s.expenseHeads : s.paymentHeads;
       if (list.some(h => h.toLowerCase() === n.toLowerCase())) return fail(`"${n}" is already a payment head.`);
       list.push(n);
+      if (use) { s.paymentHeadUse ??= {}; s.paymentHeadUse[`${desk}:${n}`] = use; }
       s.audit.push({ id: uid(s, 'AU'), at: s.today, by: s.role!, action: 'Payment head added', entity: 'Payment head', entityId: n, detail: n });
       return ok(n);
     }),
-    submitExpense: (input, id) => act('WARDEN', s => {
+    submitExpense: (input, id) => act('HOSTEL_ACCOUNTANT', s => {
       if (!s.expenseHeads.includes(input.category)) return fail('Choose a payment head.');
       if (!input.description.trim()) return fail('Describe what the payment is for.');
       if (!(input.amount > 0)) return fail('Amount must be more than zero.');
@@ -884,32 +954,57 @@ export const useStore = create<State>()(persist(immer((set) => {
       if (!acct || acct.desk !== 'HOSTEL') return fail('Choose the hostel account the payment is made from.');
       const rec = { ...oneAmount(input), fund };
       const f = fundSummary(s, fund);
-      const free = f.available + (id && s.expenses.find(e => e.id === id)?.status === 'Pending Principal Approval' ? s.expenses.find(e => e.id === id)!.amount : 0);
-      if (input.amount > free) return fail(`Only ${inr(free)} of the balance in ${acct.name} is free. ${inr(f.pending)} is already waiting for the Principal's approval.`);
+      const free = f.available;
+      if (input.amount > free) return fail(`Only ${inr(free)} of the balance in ${acct.name} is free. ${inr(f.pending)} is already set aside for payments on their way.`);
+      const over = overHeld(s, fund, expenseDebit(s, rec), input.amount, { expenseId: id });
+      if (over) return fail(over);
       if (id) {
         const e = s.expenses.find(y => y.id === id);
         if (!e) return fail('Payment not found.');
         if (e.status !== 'Returned') return fail('Only a returned payment can be corrected and resubmitted.');
         Object.assign(e, rec);
-        e.status = 'Pending Principal Approval';
-        ev(s, 'Hostel expense', id, e.history, 'Corrected and resubmitted for Principal approval');
-        notify(s, 'PRINCIPAL', 'Hostel payment awaiting approval', `${e.description} · ${inr(e.amount)}`, '/principal/approvals?tab=hostel');
+        e.status = 'Pending Verification';
+        ev(s, 'Hostel expense', id, e.history, 'Corrected and resubmitted for verification');
+        notify(s, 'WARDEN', 'Hostel payment awaiting verification', `${e.expNo} · ${e.description} · ${inr(e.amount)}`, '/warden/payments');
         return ok(id);
       }
       const nid = uid(s, 'X');
-      s.expenses.push({ id: nid, expNo: nextNo('HX/26-27/', s.expenses.map(e => e.expNo)), date: s.today, status: 'Pending Principal Approval', history: [], ...rec });
+      s.expenses.push({ id: nid, expNo: nextNo('HX/26-27/', s.expenses.map(e => e.expNo)), date: s.today, status: 'Pending Verification', history: [], ...rec });
       const e = s.expenses[s.expenses.length - 1];
-      ev(s, 'Hostel expense', nid, e.history, 'Submitted for Principal approval', inr(e.amount));
-      notify(s, 'PRINCIPAL', 'Hostel payment awaiting approval', `${e.description} · ${inr(e.amount)}`, '/principal/approvals?tab=hostel');
+      ev(s, 'Hostel expense', nid, e.history, 'Submitted for verification', inr(e.amount));
+      notify(s, 'WARDEN', 'Hostel payment awaiting verification', `${e.expNo} · ${e.description} · ${inr(e.amount)}`, '/warden/payments');
       return ok(nid);
+    }),
+    payExpense: (id, payment) => act('HOSTEL_ACCOUNTANT', s => {
+      const e = s.expenses.find(y => y.id === id);
+      if (!e) return fail('Payment not found.');
+      if (e.status !== 'Approved') return fail('Only a payment approved by the Principal can be paid.');
+      if (!payment.ref.trim()) return fail('Enter the bank transaction reference.');
+      const bank = bankOf(s, e.fund);
+      if (accountBalance(s, bank) < e.amount) return fail(`${accountLabel(s, e.fund)} does not have enough balance for this payment.`);
+      // the golden rules decide the debit: a hostel expense, money held for others going back out, or an advance to staff
+      const debit = expenseDebit(s, e);
+      const over = overHeld(s, e.fund, debit, e.amount, { expenseId: id });
+      if (over) return fail(over);
+      const j = post(s, 'Payment', e.fund, `${e.expNo} · ${e.category} · ${e.description}`, 'Expense', id, [
+        { account: debit, debit: e.amount, credit: 0 }, { account: bank, debit: 0, credit: e.amount },
+      ]);
+      e.status = 'Paid';
+      e.payment = { date: s.today, mode: payment.mode, ref: payment.ref.trim(), voucherNo: j.voucherNo };
+      ev(s, 'Hostel expense', id, e.history, 'Payment processed and posted', `Voucher ${j.voucherNo} · ${payment.mode} · ${payment.ref.trim()}`);
+      notify(s, 'WARDEN', 'Hostel payment made', `${e.expNo} · ${inr(e.amount)} paid to ${e.vendor || e.category}. Voucher ${j.voucherNo}.`, '/warden/payments');
+      notify(s, 'PRINCIPAL', 'Hostel payment made', `${e.expNo} · ${inr(e.amount)} was paid and posted to the ledger.`, '/principal/hostel');
+      return ok(id);
     }),
   };
 }), {
   // Bump the key whenever the meaning of saved data changes, so a browser never replays stale demo state.
   // v10: the demo starts with opening balances only, so any saved mid-year or example data is dropped.
   // v11: tenders became a stage of each purchase, and payments can point to a purchase order.
-  name: 'tpgit.erp.v11',
-  version: 11,
+  // v12: deposits and amounts to pass on are held for others, and advances are owed by staff (the golden rules), not income or expense.
+  // v13: the hostel has a Hostel accountant; hostel payments are verified by the Warden and paid after approval.
+  name: 'tpgit.erp.v13',
+  version: 13,
   // actions are not serialisable; everything else is the saved demo state
   partialize: s => Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v !== 'function')) as unknown as State,
 }));

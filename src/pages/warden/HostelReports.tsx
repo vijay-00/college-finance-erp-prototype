@@ -11,7 +11,7 @@ import { HostelAccountsCard } from '../../components/FundsWidget';
 import { Button, Card, Empty, Field, HEX, Input, Select, StatusPill, cx, toast } from '../../ui';
 
 const HOSTELS = ['Boys Hostel A', 'Boys Hostel B', 'Girls Hostel'];
-const STATUSES: ExpenseStatus[] = ['Approved', 'Pending Principal Approval', 'Returned', 'Rejected'];
+const STATUSES: ExpenseStatus[] = ['Paid', 'Approved', 'Pending Principal Approval', 'Pending Verification', 'Returned', 'Rejected'];
 
 // Internal ids keep the old names: 'collection' is the receipts report, 'expense' is the payments report.
 type ReportId = 'collection' | 'expense' | 'students' | 'summary';
@@ -77,7 +77,7 @@ export default function HostelReports() {
   const [from, setFrom] = useState(start);
   const [to, setTo] = useState(s.today);
   const [hostel, setHostel] = useState('All');
-  const [status, setStatus] = useState<'All' | ExpenseStatus>('Approved');
+  const [status, setStatus] = useState<'All' | ExpenseStatus>('Paid');
   const [category, setCategory] = useState('All');
   const [receiptHead, setReceiptHead] = useState('All');
   const [collectionView, setCollectionView] = useState<'head' | 'month' | 'receipts'>('head');
@@ -117,7 +117,7 @@ export default function HostelReports() {
     [s.expenses, from, to, status, category],
   );
   const expenseSum = expenses.reduce((a, e) => a + e.amount, 0);
-  const postedSum = expenses.filter(e => e.status === 'Approved').reduce((a, e) => a + e.amount, 0);
+  const postedSum = expenses.filter(e => e.status === 'Paid').reduce((a, e) => a + e.amount, 0);
   const categories = useMemo(() => [...new Set([...s.expenseHeads, ...s.expenses.map(e => e.category)])], [s.expenseHeads, s.expenses]);
 
   // ───────── student statement ─────────
@@ -297,7 +297,7 @@ export default function HostelReports() {
             <Figure label="Students who paid" value={collectionStudents} />
           </>}
           {report === 'expense' && <>
-            <Figure tone="solid" label={status === 'All' ? 'Submitted in this period' : `${status === 'Pending Principal Approval' ? 'Pending' : status} in this period`} value={inr(expenseSum)} />
+            <Figure tone="solid" label={status === 'All' ? 'Submitted in this period' : `${status === 'Pending Principal Approval' ? 'With the Principal' : status === 'Pending Verification' ? 'With the Warden' : status} in this period`} value={inr(expenseSum)} />
             <Figure tone="leaf" label="Of this, approved and posted" value={inr(postedSum)} />
             <Figure tone={expenseSum - postedSum > 0 ? 'amber' : 'ground'} label="Not posted to the account" value={inr(expenseSum - postedSum)} />
           </>}
@@ -313,8 +313,8 @@ export default function HostelReports() {
           </>}
         </div>
 
-        {report === 'expense' && status !== 'Approved' && (
-          <p className="mb-4 rounded-2xl bg-sky-tint px-4 py-3 text-[13px] text-ink">Only approved payments are posted to the hostel account they are paid from. Pending and returned payments are not posted yet, and rejected payments never are.</p>
+        {report === 'expense' && status !== 'Paid' && (
+          <p className="mb-4 rounded-2xl bg-sky-tint px-4 py-3 text-[13px] text-ink">Only paid payments are posted to the hostel account they are paid from. Payments with the Warden or the Principal, approved but not yet paid, or returned are not posted yet, and rejected payments never are.</p>
         )}
 
         {report === 'summary' && flow.some(m => m.inMonth > 0 || m.outMonth > 0) && (

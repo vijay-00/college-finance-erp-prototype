@@ -1,16 +1,16 @@
 // Audit trail: every action of every desk, newest first. Entries carry the entity they touched as a string
 // ('Payment' for a college payment, 'Receipt', 'Sanction', 'Budget' and so on), which the entity filter uses.
 import { useMemo, useState } from 'react';
-import { BadgeIndianRupee, BedDouble, ClipboardCheck, Download, Search, ShieldCheck, Stamp, X } from 'lucide-react';
+import { BadgeIndianRupee, BedDouble, ClipboardCheck, Download, Search, ShieldCheck, Stamp, Wallet, X } from 'lucide-react';
 import { useStore } from '../../lib/store';
 import { downloadCsv, fmtDate } from '../../lib/format';
 import { ROLE_LABEL, ROLE_PERSON, type AuditEvent, type Role } from '../../lib/types';
 import { PageHeader } from '../../layout/PageHeader';
 import { Button, Card, CardTitle, DataTable, Empty, Pill, Select, Stat, cx, toast, type Column, type Tone } from '../../ui';
 
-const ROLES: Role[] = ['ACCOUNTANT', 'SUPERINTENDENT', 'PRINCIPAL', 'WARDEN'];
-const ROLE_TONE: Record<Role, Tone> = { ACCOUNTANT: 'brand', SUPERINTENDENT: 'sky', PRINCIPAL: 'amber', WARDEN: 'leaf' };
-const ROLE_ICON: Record<Role, JSX.Element> = { ACCOUNTANT: <BadgeIndianRupee />, SUPERINTENDENT: <ClipboardCheck />, PRINCIPAL: <Stamp />, WARDEN: <BedDouble /> };
+const ROLES: Role[] = ['ACCOUNTANT', 'SUPERINTENDENT', 'HOSTEL_ACCOUNTANT', 'WARDEN', 'PRINCIPAL'];
+const ROLE_TONE: Record<Role, Tone> = { ACCOUNTANT: 'brand', SUPERINTENDENT: 'sky', PRINCIPAL: 'amber', WARDEN: 'leaf', HOSTEL_ACCOUNTANT: 'rose' };
+const ROLE_ICON: Record<Role, JSX.Element> = { ACCOUNTANT: <BadgeIndianRupee />, SUPERINTENDENT: <ClipboardCheck />, PRINCIPAL: <Stamp />, WARDEN: <BedDouble />, HOSTEL_ACCOUNTANT: <Wallet /> };
 
 interface Row extends AuditEvent { order: number; reference: string }
 
@@ -80,7 +80,7 @@ export default function AuditTrail() {
     { key: 'at', header: 'Date', width: '120px', sort: a => a.at, render: a => <span className="num whitespace-nowrap text-body">{fmtDate(a.at)}</span> },
     { key: 'by', header: 'Who', sort: a => ROLE_LABEL[a.by], render: a => (
       <span className="flex items-center gap-2.5 whitespace-nowrap">
-        <span className={cx('grid h-8 w-8 flex-none place-items-center rounded-[11px] [&>svg]:h-[15px] [&>svg]:w-[15px]', a.by === 'ACCOUNTANT' && 'bg-brand-tint text-brand', a.by === 'SUPERINTENDENT' && 'bg-sky-tint text-sky', a.by === 'PRINCIPAL' && 'bg-amber-tint text-amber-deep', a.by === 'WARDEN' && 'bg-leaf-tint text-leaf')}>{ROLE_ICON[a.by]}</span>
+        <span className={cx('grid h-8 w-8 flex-none place-items-center rounded-[11px] [&>svg]:h-[15px] [&>svg]:w-[15px]', a.by === 'ACCOUNTANT' && 'bg-brand-tint text-brand', a.by === 'SUPERINTENDENT' && 'bg-sky-tint text-sky', a.by === 'PRINCIPAL' && 'bg-amber-tint text-amber-deep', a.by === 'WARDEN' && 'bg-leaf-tint text-leaf', a.by === 'HOSTEL_ACCOUNTANT' && 'bg-rose-tint text-rose-deep')}>{ROLE_ICON[a.by]}</span>
         <span><span className="block text-[13.5px] font-semibold leading-tight">{ROLE_LABEL[a.by]}</span><span className="block text-[12px] leading-tight text-mute">{ROLE_PERSON[a.by]}</span></span>
       </span>
     ) },

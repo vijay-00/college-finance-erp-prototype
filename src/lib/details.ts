@@ -3,7 +3,7 @@
 // Words: a college or hostel record of money going out is a "payment", money coming in is a "receipt".
 // (Underneath they are still s.bills, s.expenses, s.collections and s.sanctions.)
 import type { AuditEvent, Bill, Budget, Collection, Data, Fund, HostelExpense, Journal, Purchase, Role } from './types';
-import { ROLE_PATH } from './types';
+import { ROLE_PATH, isHostelRole } from './types';
 import { BLOCK_GRANT, HOSTEL_FEES_HEAD, INSTALMENT, MAIN_HOSTEL } from './seed';
 import {
   accountLabel, accountName, accountNote, accountRows, bankAmount, bankOf, budgetTotal, deskOf, fundSummary, fundsOf, headRow, lowestBid, monthlyFlow, netTransfer, purchaseTotal, purchaseValue, recommendedBid,
@@ -29,8 +29,10 @@ const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? o
 const last = <T,>(xs: T[]) => xs[xs.length - 1];
 /** A budget head as it is printed: government code, then name. */
 const headLabel = (s: S, id: string) => { const h = s.heads.find(x => x.id === id); return h ? `${h.code} · ${h.name}` : '—'; };
+/** The Receipts page, or for a desk that does not work with receipts (Superintendent, Warden, Principal) the account's receipts and payments statement. */
+const receiptsPage = (role: Role, q = ''): Go => (role === 'SUPERINTENDENT' || role === 'WARDEN' || role === 'PRINCIPAL' ? to(role, `receipts-payments${q}`, 'Open receipts and payments') : to(role, `receipts${q}`, 'Open receipts'));
 /** `?account=<id>` for a page that works on one account. Nothing for the account the page opens on anyway. */
-const accountQuery = (fund: Fund, role: Role) => (fund === BLOCK_GRANT || (role === 'WARDEN' && fund === MAIN_HOSTEL) ? '' : `?account=${encodeURIComponent(fund)}`);
+const accountQuery = (fund: Fund, role: Role) => (fund === BLOCK_GRANT || (isHostelRole(role) && fund === MAIN_HOSTEL) ? '' : `?account=${encodeURIComponent(fund)}`);
 
 /** The biggest few as bars, the rest folded into one line. */
 function topRows(items: { label: string; amount: number; sub?: string }[], keep: number, restLabel: (n: number) => string): DetailRow[] {
@@ -79,14 +81,15 @@ export type FundPart = 'account' | 'opening' | 'in' | 'spent' | 'balance';
 function fundAction(s: S, role: Role, fund: Fund, part: FundPart): Go {
   const q = accountQuery(fund, role);
   if (deskOf(s, fund) === 'HOSTEL') {
-    if (role === 'PRINCIPAL') return part === 'in' ? to(role, `receipts${q}`, 'Open receipts') : to(role, 'hostel', 'Open hostel management');
-    if (role === 'WARDEN') return part === 'in' ? to(role, `receipts${q}`, 'Open hostel receipts') : part === 'spent' ? to(role, 'payments', 'Open hostel payments') : to(role, 'reports', 'Open hostel reports');
+    if (role === 'PRINCIPAL') return part === 'in' ? receiptsPage(role, q) : to(role, 'hostel', 'Open hostel management');
+    if (role === 'HOSTEL_ACCOUNTANT') return part === 'in' ? to(role, `receipts${q}`, 'Open hostel receipts') : part === 'spent' ? to(role, 'payments?tab=paid', 'Open hostel payments') : to(role, `receipts-payments${q}`, 'Open receipts and payments');
+    if (role === 'WARDEN') return part === 'in' ? to(role, `receipts-payments${q}`, 'Open receipts and payments') : part === 'spent' ? to(role, 'payments', 'Open payment verification') : to(role, `receipts-payments${q}`, 'Open receipts and payments');
     return role === 'SUPERINTENDENT' ? to(role, 'reports', 'Open reports') : undefined;
   }
-  if (role === 'WARDEN') return undefined;
+  if (isHostelRole(role)) return undefined;
   // a college account other than the Block Grant has no budget: its receipts, or its statement
-  if (fund !== BLOCK_GRANT) return part === 'in' ? to(role, `receipts${q}`, 'Open receipts') : to(role, `receipts-payments${q}`, 'Open receipts and payments');
-  if (part === 'in') return to(role, 'receipts', 'Open receipts');
+  if (fund !== BLOCK_GRANT) return part === 'in' ? receiptsPage(role, q) : to(role, `receipts-payments${q}`, 'Open receipts and payments');
+  if (part === 'in') return receiptsPage(role);
   if (role === 'PRINCIPAL') return part === 'opening' || part === 'account' ? to(role, 'ledger', 'Open general ledger') : to(role, 'budget', 'Open budget monitoring');
   if (role === 'ACCOUNTANT') return part === 'spent' ? to(role, 'payments?tab=paid', 'Open payments') : part === 'balance' ? to(role, 'budget', 'Open budget overview') : to(role, 'ledger', 'Open general ledger');
   return role === 'SUPERINTENDENT' ? to(role, 'budgets', 'Open budget management') : undefined;
@@ -159,8 +162,8 @@ export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail
     const students = new Set(s.collections.filter(c => (c.fund ?? MAIN_HOSTEL) === fund).map(c => c.studentId)).size;
     return {
       kicker, tone: 'leaf', label: inLabel, value: inr(f.moneyIn), sub: count ? `${plural(count, 'receipt')} this year${students ? ` · ${plural(students, 'student')} paid` : ''}` : 'No receipt recorded yet',
-      title: 'What was received', rows: byHead(), empty: 'Nothing has been received yet. Each receipt the Warden records is added here.',
-      note: 'Hostel money comes from the students and from any other receipt head the Warden adds. The Block Grant is not for the hostel.', action,
+      title: 'What was received', rows: byHead(), empty: 'Nothing has been received yet. Each receipt the Hostel accountant records is added here.',
+      note: 'Hostel money comes from the students and from any other receipt head the Hostel accountant adds. The Block Grant is not for the hostel.', action,
     };
   }
   if (part === 'spent') {
@@ -171,30 +174,26 @@ export function fundDetail(s: S, fund: Fund, part: FundPart, role: Role): Detail
       return [...m.entries()].map(([label, amount]) => ({ label, amount }));
     };
     const lines = grant ? s.heads.map(h => ({ label: `${h.code} · ${h.name}`, amount: headRow(s, h.id).paid })).filter(h => h.amount > 0)
-      : hostel ? byName(s.expenses.filter(e => e.fund === fund && e.status === 'Approved').map(e => ({ name: e.category, amount: e.amount })))
+      : hostel ? byName(s.expenses.filter(e => e.fund === fund && e.status === 'Paid').map(e => ({ name: e.category, amount: e.amount })))
       : byName(s.bills.filter(b => b.fund === fund && b.status === 'Paid').map(b => ({ name: b.category || 'Other payments', amount: b.amount })));
     const rows = topRows(lines, 4, n => `${n} other ${n === 1 ? 'head' : 'heads'}`);
     const other = f.spent - sum(lines.map(l => l.amount));
     if (other > 0) rows.push({ label: 'Bank charges and other', value: inr(other) });
     return {
       kicker, tone: 'amber', label: 'Payments', value: inr(f.spent), sub: `${Math.round(f.spentPct)}% of this year's funds`, title: 'Where it went', rows, action,
-      empty: hostel ? 'Nothing has been spent yet. Spending appears here when the Principal approves a hostel payment.' : 'Nothing has been spent yet. Spending appears here once the Assistant pays what the Principal has approved.',
-      note: (hostel ? 'Every hostel payment is approved by the Principal before it is counted here.' : 'Only what has actually been paid is counted here. Payments approved but not yet paid are shown under Balance.')
+      empty: hostel ? 'Nothing has been spent yet. Spending appears here once the Hostel accountant pays what the Principal has approved.' : 'Nothing has been spent yet. Spending appears here once the Assistant pays what the Principal has approved.',
+      note: (hostel ? 'Every hostel payment is verified by the Warden and approved by the Principal before it is paid and counted here.' : 'Only what has actually been paid is counted here. Payments approved but not yet paid are shown under Balance.')
         + (f.transfersOut > 0 ? ` ${inr(f.transfersOut)} moved to other accounts is not a payment and is not counted here.` : ''),
     };
   }
   if (part === 'balance') {
     const rows: DetailRow[] = [];
-    if (!hostel) {
-      const approved = sum(s.bills.filter(b => b.fund === fund && b.status === 'Approved').map(b => b.amount));
-      const waiting = f.pending - approved;
-      rows.push({ label: 'Approved payments, not yet paid', value: inr(approved), pct: pct(approved, f.balance) });
-      rows.push({ label: 'Payments waiting for verification or approval', value: inr(waiting), pct: pct(waiting, f.balance) });
-      rows.push({ label: 'Free to use', value: inr(f.available), pct: pct(f.available, f.balance) });
-    } else {
-      rows.push({ label: "Waiting for the Principal's approval", value: inr(f.pending), pct: pct(f.pending, f.balance) });
-      rows.push({ label: 'Free to spend', value: inr(f.available), pct: pct(f.available, f.balance) });
-    }
+    // college and hostel payments go the same way now: verified, approved, then paid
+    const approved = hostel ? sum(s.expenses.filter(e => e.fund === fund && e.status === 'Approved').map(e => e.amount)) : sum(s.bills.filter(b => b.fund === fund && b.status === 'Approved').map(b => b.amount));
+    const waiting = f.pending - approved;
+    rows.push({ label: 'Approved payments, not yet paid', value: inr(approved), pct: pct(approved, f.balance) });
+    rows.push({ label: 'Payments waiting for verification or approval', value: inr(waiting), pct: pct(waiting, f.balance) });
+    rows.push({ label: hostel ? 'Free to spend' : 'Free to use', value: inr(f.available), pct: pct(f.available, f.balance) });
     return { kicker, tone: solid, label: 'Balance', value: inr(f.balance), sub: `${100 - Math.round(f.spentPct)}% of this year's funds still available`, title: 'What the balance is kept for', rows, note: net === 0 ? formula : `${formula} ${net > 0 ? `${inr(net)} was moved in from other accounts` : `${inr(-net)} was moved out to other accounts`} this year.`, action };
   }
   const bank = bankOf(s, fund);
@@ -265,7 +264,7 @@ export function bothDetail(s: S, role: Role): Detail {
     rows: [
       { label: accountLabel(s, BLOCK_GRANT), sub: 'Spent against the budget heads', value: inr(g.balance), pct: pct(g.balance, total) },
       { label: SET_LABEL.OTHER_COLLEGE, sub: plural(others.length, 'account'), value: inr(o.balance), pct: pct(o.balance, total) },
-      { label: SET_LABEL.HOSTEL, sub: `${plural(hostel.length, 'account')} · kept by the Warden`, value: inr(h.balance), pct: pct(h.balance, total) },
+      { label: SET_LABEL.HOSTEL, sub: `${plural(hostel.length, 'account')} · kept by the Hostel accountant`, value: inr(h.balance), pct: pct(h.balance, total) },
       { label: 'Receipts this year', value: inr(g.moneyIn + o.moneyIn + h.moneyIn) },
       { label: 'Payments this year', value: inr(g.spent + o.spent + h.spent) },
     ],
@@ -301,7 +300,7 @@ export function grantDetail(s: S, part: GrantPart, role: Role): Detail {
       kicker, tone: 'leaf', label: 'Grant received', value: inr(g.received), sub: `${g.instalments} of 4 instalments received`, title: 'Instalment by instalment',
       rows: posted.map(x => ({ label: INSTALMENT[x.quarter], sub: `${fmtDate(x.date)} · ${x.refNo}`, value: inr(x.amount), pct: pct(x.amount, max) })),
       empty: 'No instalment has been received yet. The Assistant records each one, with its sanction order, when the money reaches the Block Grant account.',
-      note: carriedNote || undefined, action: to(role, 'receipts', 'Open receipts'),
+      note: carriedNote || undefined, action: receiptsPage(role),
     };
   }
   if (part === 'approved') {
@@ -438,28 +437,30 @@ export function tendersDetail(s: S, list: Purchase[], role: Role): Detail {
 export function expenseDetail(s: S, e: HostelExpense, action: Go): Detail {
   const f = fundSummary(s, e.fund);
   const ev = last(e.history);
-  const pending = e.status === 'Pending Principal Approval';
+  const pending = e.status === 'Pending Verification' || e.status === 'Pending Principal Approval' || e.status === 'Approved';
+  const where = e.status === 'Pending Verification' ? 'with the Warden' : e.status === 'Pending Principal Approval' ? 'with the Principal' : e.status === 'Approved' ? 'ready to pay' : e.status;
   const rows: DetailRow[] = [
     { label: 'Paid from', value: accountLabel(s, e.fund) },
     { label: 'Payment head', value: e.category },
     { label: 'Paid to', value: e.vendor || '—' },
   ];
   if (pending) rows.push({ label: 'Balance of this account now', value: inr(f.balance) }, { label: 'Balance after this payment', value: inr(f.balance - e.amount) });
-  else rows.push({ label: 'Payment date', value: fmtDate(e.date) });
+  else rows.push({ label: e.payment ? 'Paid on' : 'Payment date', value: fmtDate(e.payment?.date ?? e.date) }, ...(e.payment ? [{ label: 'Voucher', value: `${e.payment.voucherNo} · ${e.payment.mode} · ${e.payment.ref}` }] : []));
   return {
-    kicker: `Hostel payment · ${pending ? 'with the Principal' : e.status}`, tone: e.status === 'Returned' || e.status === 'Rejected' ? 'rose' : e.status === 'Approved' ? 'leaf' : 'amber',
+    kicker: `Hostel payment · ${where}`, tone: e.status === 'Returned' || e.status === 'Rejected' ? 'rose' : e.status === 'Paid' ? 'leaf' : e.status === 'Approved' ? 'sky' : 'amber',
     label: e.description, value: inr(e.amount), sub: `${e.expNo} · ${fmtDate(e.date)}`, title: 'About this payment', rows,
     note: ev ? `${ev.action} on ${fmtDate(ev.at)}${ev.remarks ? `: ${ev.remarks}` : '.'}` : undefined, action,
   };
 }
-/** Hostel payments with the Principal, whichever hostel account they are paid from. */
+/** Hostel payments on their way (with the Warden, with the Principal, or approved and not yet paid), whichever hostel account they are paid from. */
 export function expensesDetail(s: S, list: HostelExpense[], role: Role): Detail {
-  const rows: DetailRow[] = list.slice(0, 5).map(e => ({ label: e.description, sub: `${e.expNo} · ${e.category} · ${accountLabel(s, e.fund)}`, value: inr(e.amount) }));
+  const where = (e: HostelExpense) => (e.status === 'Pending Verification' ? 'with the Warden' : e.status === 'Pending Principal Approval' ? 'with the Principal' : 'ready to pay');
+  const rows: DetailRow[] = list.slice(0, 5).map(e => ({ label: e.description, sub: `${e.expNo} · ${e.category} · ${where(e)}`, value: inr(e.amount) }));
   if (list.length > 5) rows.push({ label: `and ${list.length - 5} more`, value: inr(sum(list.slice(5).map(e => e.amount))) });
   return {
-    kicker: 'Hostel accounts', tone: 'amber', label: 'Waiting for Principal approval', value: inr(sum(list.map(e => e.amount))), sub: list.length ? `${plural(list.length, 'payment')} submitted` : 'Nothing is waiting', title: 'Payments with the Principal',
-    rows, empty: 'Nothing is waiting. Payments you submit stay here until the Principal decides.',
-    note: 'This money is set aside from the balance of the account it is paid from until each payment is approved, returned or rejected.', action: to(role, 'payments', 'Open hostel payments'),
+    kicker: 'Hostel accounts', tone: 'amber', label: 'Set aside for payments', value: inr(sum(list.map(e => e.amount))), sub: list.length ? `${plural(list.length, 'payment')} on their way` : 'Nothing is on its way', title: 'Payments not yet paid',
+    rows, empty: 'Nothing is on its way. A payment stays here from when it is entered until it is paid, returned or rejected.',
+    note: 'This money is set aside from the balance of the account it is paid from until each payment is paid, returned or rejected.', action: to(role, 'payments', role === 'WARDEN' ? 'Open payment verification' : 'Open hostel payments'),
   };
 }
 /** What can still be spent from the hostel accounts: all of them together, then account by account. */
@@ -468,10 +469,10 @@ export function freeToSpendDetail(s: S, role: Role): Detail {
   const f = accountsTotal(list);
   const max = Math.max(1, ...list.map(r => r.available));
   return {
-    kicker: 'Hostel accounts', tone: f.available < 0 ? 'rose' : 'leaf', label: 'Free to spend', value: inr(f.available), sub: `Balance ${inr(f.balance)} less ${inr(f.pending)} waiting for approval`, title: 'Account by account',
-    rows: list.map(r => ({ label: r.account.name, sub: r.pending > 0 ? `Balance ${inr(r.balance)} · ${inr(r.pending)} waiting for approval` : undefined, value: inr(r.available), pct: pct(Math.max(0, r.available), max) })),
+    kicker: 'Hostel accounts', tone: f.available < 0 ? 'rose' : 'leaf', label: 'Free to spend', value: inr(f.available), sub: `Balance ${inr(f.balance)} less ${inr(f.pending)} set aside for payments`, title: 'Account by account',
+    rows: list.map(r => ({ label: r.account.name, sub: r.pending > 0 ? `Balance ${inr(r.balance)} · ${inr(r.pending)} set aside` : undefined, value: inr(r.available), pct: pct(Math.max(0, r.available), max) })),
     empty: 'There is no hostel account yet.',
-    note: 'A new payment cannot be more than what is free in the account it is paid from.', action: to(role, 'payments', 'Open hostel payments'),
+    note: 'A new payment cannot be more than what is free in the account it is paid from.', action: to(role, 'payments', role === 'WARDEN' ? 'Open payment verification' : 'Open hostel payments'),
   };
 }
 export function studentsDetail(s: S, role: Role): Detail {
@@ -481,17 +482,17 @@ export function studentsDetail(s: S, role: Role): Detail {
   rows.push({ label: 'Have paid something this year', value: `${paid} of ${active.length}` });
   return {
     kicker: 'Hostel register', tone: 'sky', label: 'Hostel students', value: String(active.length), sub: s.students.length === active.length ? 'All on the register are active' : `${s.students.length - active.length} inactive on the register`,
-    title: 'Active students by year', rows, empty: 'No student is on the register yet.', action: to(role, 'students', 'Open student management'),
+    title: 'Active students by year', rows, empty: 'No student is on the register yet.', action: to(role, 'students', role === 'WARDEN' ? 'Open student management' : 'Open hostel students'),
   };
 }
-/** Approved hostel payments under one payment head, from every hostel account. */
+/** Paid hostel payments under one payment head, from every hostel account. */
 export function categoryDetail(s: S, category: string, role: Role): Detail {
-  const list = s.expenses.filter(e => e.status === 'Approved' && e.category === category).sort((a, b) => b.date.localeCompare(a.date));
-  const all = sum(s.expenses.filter(e => e.status === 'Approved').map(e => e.amount));
+  const list = s.expenses.filter(e => e.status === 'Paid' && e.category === category).sort((a, b) => b.date.localeCompare(a.date));
+  const all = sum(s.expenses.filter(e => e.status === 'Paid').map(e => e.amount));
   const rows: DetailRow[] = list.slice(0, 5).map(e => ({ label: e.description, sub: `${e.expNo} · ${fmtDate(e.date)} · ${accountLabel(s, e.fund)}`, value: inr(e.amount) }));
   if (list.length > 5) rows.push({ label: `and ${list.length - 5} more`, value: inr(sum(list.slice(5).map(e => e.amount))) });
   return {
-    kicker: 'Approved hostel payments', tone: 'amber', label: category, value: inr(sum(list.map(e => e.amount))), sub: `${plural(list.length, 'payment')} · ${pct(sum(list.map(e => e.amount)), all)}% of hostel spending`,
+    kicker: 'Paid hostel payments', tone: 'amber', label: category, value: inr(sum(list.map(e => e.amount))), sub: `${plural(list.length, 'payment')} · ${pct(sum(list.map(e => e.amount)), all)}% of hostel spending`,
     title: 'Latest under this head', rows, action: to(role, 'payments', 'Open hostel payments'),
   };
 }
@@ -615,7 +616,7 @@ export function approvalDetail(s: S, item: ApprovalItem): Detail {
   if (e) {
     const f = fundSummary(s, e.fund);
     return {
-      ...base, kicker: 'Hostel payment · waiting for you', sub: `${e.expNo} · from the Warden · ${waiting}`,
+      ...base, kicker: 'Hostel payment · waiting for you', sub: `${e.expNo} · verified by the Warden · ${waiting}`,
       rows: [
         { label: 'Paid from', value: accountLabel(s, e.fund) },
         { label: 'Payment head', value: e.category },
@@ -623,7 +624,7 @@ export function approvalDetail(s: S, item: ApprovalItem): Detail {
         { label: 'Balance of this account now', value: inr(f.balance) },
         { label: 'Balance after this payment', value: inr(f.balance - e.amount) },
       ],
-      note: `Approving pays this from ${accountLabel(s, e.fund)} straight away.` + (e.remarks ? ` Warden's remarks: ${e.remarks}` : ''),
+      note: `Approving sends it to the Hostel accountant to pay from ${accountLabel(s, e.fund)}.` + (e.remarks ? ` Hostel accountant's remarks: ${e.remarks}` : ''),
     };
   }
   return { ...base, sub: item.sub, rows: [] };

@@ -35,6 +35,9 @@ export default function Students() {
   const [detailId, setDetailId] = useState<string | null>(null);
   const [hostel, setHostel] = useState('All');
   const [status, setStatus] = useState('All');
+  // the Warden keeps the register; the Hostel accountant reads it and records what each student pays
+  const keeps = s.role === 'WARDEN';
+  const records = s.role === 'HOSTEL_ACCOUNTANT';
 
   const rows: Row[] = useMemo(() => s.students.map(st => ({ ...st, paid: studentPaid(s, st.id) })), [s]);
   const shown = useMemo(() => rows.filter(r => (hostel === 'All' || r.hostel === hostel) && (status === 'All' || (status === 'Active') === r.active)), [rows, hostel, status]);
@@ -77,8 +80,8 @@ export default function Students() {
 
   return (
     <div>
-      <PageHeader title="Student management" subtitle="The hostel register: who stays where, and what has been received from each student">
-        <Button icon={<UserPlus />} onClick={openNew}>Add student</Button>
+      <PageHeader title={keeps ? 'Student management' : 'Hostel students'} subtitle={keeps ? 'The hostel register: who stays where, and what has been received from each student' : 'The hostel register the Warden keeps, and what you have received from each student'}>
+        {keeps && <Button icon={<UserPlus />} onClick={openNew}>Add student</Button>}
       </PageHeader>
 
       <div className="five-up">
@@ -112,7 +115,7 @@ export default function Students() {
             </Select>
           </>}
           empty={rows.length === 0
-            ? <Empty icon={<Users />} title="The hostel register is empty" body="Add the first student to start recording receipts from students."><Button icon={<UserPlus />} onClick={openNew}>Add student</Button></Empty>
+            ? <Empty icon={<Users />} title="The hostel register is empty" body={keeps ? 'Add the first student. The Hostel accountant then records what each student pays.' : 'Students appear here once the Warden adds them to the register.'}>{keeps && <Button icon={<UserPlus />} onClick={openNew}>Add student</Button>}</Empty>
             : <Empty icon={<Users />} title="No student matches" body="Try a different name, room or hostel." />}
         />
       </Card>
@@ -157,8 +160,9 @@ export default function Students() {
       {/* student detail */}
       <Modal wide open={!!detail} onClose={() => setDetailId(null)} title={detail?.name ?? ''} note={detail ? `${detail.roll} · ${detail.hostel} · Room ${detail.room}` : undefined}
         footer={detail && <>
-          <Button variant="soft" icon={<Pencil />} onClick={() => { const st = detail; setDetailId(null); openEdit(st); }}>Edit details</Button>
-          <Button icon={<HandCoins />} onClick={() => nav(`/warden/receipts?new=1&student=${encodeURIComponent(detail.id)}`)}>New receipt for this student</Button>
+          {keeps && <Button variant="soft" icon={<Pencil />} onClick={() => { const st = detail; setDetailId(null); openEdit(st); }}>Edit details</Button>}
+          {records && <Button icon={<HandCoins />} onClick={() => nav(`/hostel-accountant/receipts?new=1&student=${encodeURIComponent(detail.id)}`)}>New receipt for this student</Button>}
+          {!keeps && !records && <Button variant="soft" onClick={() => setDetailId(null)}>Close</Button>}
         </>}>
         {detail && (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">

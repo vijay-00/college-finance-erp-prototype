@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Download, Printer } from 'lucide-react';
 import { useStore } from '../../lib/store';
 import { BLOCK_GRANT } from '../../lib/seed';
+import { isHostelRole } from '../../lib/types';
 import { accountLabel } from '../../lib/selectors';
 import { downloadCsv, fmtDate } from '../../lib/format';
 import { STATEMENTS, money2, rupees, sheetCsv, sheetOf, type Block, type Cell, type Col, type StatementId } from '../../lib/statements';
@@ -65,7 +66,7 @@ export default function AuditStatements() {
   const [account, setAccount] = useAccountParam();
 
   // The Warden prepares only the hostel's statements; the Superintendent only the college office's; the others see all of them.
-  const list = STATEMENTS.filter(x => (role !== 'WARDEN' || x.hostel) && (role !== 'SUPERINTENDENT' || x.id !== 'hostel'));
+  const list = STATEMENTS.filter(x => (!isHostelRole(role) || x.hostel) && (role !== 'SUPERINTENDENT' || x.id !== 'hostel'));
   // the books the statements are filled from: the college office's only, for the Superintendent
   const books = useBooks();
   const current = list.find(x => x.id === params.get('statement')) ?? list[0];

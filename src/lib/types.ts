@@ -1,11 +1,18 @@
-export type Role = 'ACCOUNTANT' | 'SUPERINTENDENT' | 'PRINCIPAL' | 'WARDEN';
+/**
+ * The desks. The college office: the Assistant keeps the accounts, the Superintendent verifies, the Principal approves.
+ * The hostel works the same way: the Hostel accountant keeps the hostel accounts, the Warden verifies (and keeps the
+ * student register), the Principal approves.
+ */
+export type Role = 'ACCOUNTANT' | 'SUPERINTENDENT' | 'PRINCIPAL' | 'WARDEN' | 'HOSTEL_ACCOUNTANT';
+/** The two hostel desks. */
+export const isHostelRole = (role: Role | null | undefined) => role === 'WARDEN' || role === 'HOSTEL_ACCOUNTANT';
 /**
  * An account id. The college keeps many bank accounts, each with its own receipts and payments.
  * 'COLLEGE' is the Block Grant account (the only one with a budget) and 'HOSTEL' is the first hostel account;
  * every other account has an id of its own.
  */
 export type Fund = string;
-/** Which office runs an account: the college office (Assistant, Superintendent, Principal) or the hostel (Warden). */
+/** Which office runs an account: the college office (Assistant, Superintendent, Principal) or the hostel (Hostel accountant, Warden). */
 export type Desk = 'COLLEGE' | 'HOSTEL';
 export interface Account {
   id: string; desk: Desk; name: string; group: string;
@@ -13,6 +20,12 @@ export interface Account {
   bank: string; openingCode: string;
   /** What the account is for, in one line. */
   note: string;
+  /**
+   * The account keeps money that belongs to others: deposits to be refunded, or amounts collected to be passed on
+   * (examination fees, insurance, loans). Its opening balance is owed to them, so it is brought forward as held for
+   * others, not as the college's own money.
+   */
+  holds?: boolean;
 }
 /** Money moved from one account of a desk to another. Posted at once as a contra entry between the two bank ledgers. */
 export interface Transfer {
@@ -27,12 +40,14 @@ export const ROLE_LABEL: Record<Role, string> = {
   SUPERINTENDENT: 'Superintendent',
   PRINCIPAL: 'Principal',
   WARDEN: 'Warden',
+  HOSTEL_ACCOUNTANT: 'Hostel accountant',
 };
 export const ROLE_PATH: Record<Role, string> = {
   ACCOUNTANT: '/accountant',
   SUPERINTENDENT: '/superintendent',
   PRINCIPAL: '/principal',
   WARDEN: '/warden',
+  HOSTEL_ACCOUNTANT: '/hostel-accountant',
 };
 /** Invented demo people. */
 export const ROLE_PERSON: Record<Role, string> = {
@@ -40,6 +55,7 @@ export const ROLE_PERSON: Record<Role, string> = {
   SUPERINTENDENT: 'R. Vasanthi',
   PRINCIPAL: 'Dr. M. Elangovan',
   WARDEN: 'P. Arulmozhi',
+  HOSTEL_ACCOUNTANT: 'V. Sangeetha',
 };
 
 export interface HistoryEvent { at: string; by: Role; action: string; remarks?: string }
@@ -52,7 +68,11 @@ export interface Sanction {
 }
 
 /** `code` is the government head code as printed, for example '05 03'. */
-export interface BudgetHead { id: string; code: string; name: string; group: HeadGroup; subheads: string[] }
+export interface BudgetHead {
+  id: string; code: string; name: string; group: HeadGroup; subheads: string[];
+  /** Money paid under the head is lent to staff (festival advance): it is spent from the budget, but in the books it is owed back, not an expense. */
+  advance?: boolean;
+}
 export interface BudgetLine { headId: string; amount: number }
 export type BudgetStatus = 'Draft' | 'Submitted' | 'Approved' | 'Returned' | 'Rejected';
 export interface Budget {
@@ -102,20 +122,34 @@ export interface Collection {
  * 'fees' is money collected from a hostel student (kept as a Collection, so each student's dues stay known),
  * 'other' is everything else.
  */
-export interface ReceiptHead { id: string; desk: Desk; name: string; kind: 'grant' | 'fees' | 'other'; account: string }
+/**
+ * What a head's money is, in the books (the golden rules).
+ * Receipts: income (the default), 'held' (a deposit or an amount to pass on: the college owes it to the giver) or
+ * 'recovery' (a staff member paying back an advance).
+ * Payments: expense (the default), 'release' (refunding or passing on money held for others) or 'advance' (lent to staff).
+ */
+export type ReceiptUse = 'held' | 'recovery';
+export type PaymentUse = 'release' | 'advance';
+export interface ReceiptHead { id: string; desk: Desk; name: string; kind: 'grant' | 'fees' | 'other'; account: string; use?: ReceiptUse }
 export interface Receipt {
   id: string; receiptNo: string; fund: Fund; headId: string; date: string; from: string; amount: number; mode: string;
   refNo: string; description: string; document?: string; status: 'Draft' | 'Posted'; history: HistoryEvent[];
   /** Set when the receipt was booked straight from a bank statement line (bank interest). */
   bankLineId?: string;
 }
-export type ExpenseStatus = 'Pending Principal Approval' | 'Approved' | 'Returned' | 'Rejected';
+/**
+ * A hostel payment goes the same way as a college payment: the Hostel accountant enters it, the Warden verifies it,
+ * the Principal approves it, and the Hostel accountant pays it. Only a paid payment is in the ledger.
+ */
+export type ExpenseStatus = 'Pending Verification' | 'Pending Principal Approval' | 'Approved' | 'Returned' | 'Rejected' | 'Paid';
 export const EXPENSE_CATEGORIES = ['Food and Groceries', 'Vegetables', 'Milk', 'Gas', 'Kitchen Supplies', 'Cleaning Supplies', 'Maintenance', 'Electricity', 'Water', 'Other Expenses'] as const;
 export interface HostelExpense {
   /** Hostel account it is paid from. */
   fund: Fund;
   id: string; expNo: string; date: string; category: string; description: string; amount: number; vendor: string;
   document?: string; remarks: string; status: ExpenseStatus; history: HistoryEvent[];
+  /** How and when the Hostel accountant paid it, once paid. */
+  payment?: Payment;
 }
 
 export interface Vendor { id: string; name: string; category: string; gstin: string; phone: string; city: string }
@@ -178,8 +212,10 @@ export interface Data {
   /** Payment heads for college accounts other than the Block Grant. The Assistant can add more. */
   paymentHeads: string[];
   receiptHeads: ReceiptHead[];
-  /** Hostel payment heads. Starts as EXPENSE_CATEGORIES; the Warden can add more. */
+  /** Hostel payment heads. Starts as EXPENSE_CATEGORIES; the Hostel accountant can add more. */
   expenseHeads: string[];
+  /** Payment heads that are not an expense, keyed "COLLEGE:Refund of deposits" or "HOSTEL:<head>". Every other payment head is an expense. */
+  paymentHeadUse: Record<string, PaymentUse>;
   receipts: Receipt[];
   expenses: HostelExpense[];
   journals: Journal[];

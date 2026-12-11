@@ -1,20 +1,22 @@
 import { Suspense, lazy, useState, type FormEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { ArrowRight, BedDouble, Calculator, ClipboardCheck, Landmark, LockKeyhole, ShieldCheck, UserRound } from 'lucide-react';
+import { ArrowRight, BedDouble, Calculator, ClipboardCheck, LockKeyhole, ShieldCheck, UserRound, Wallet } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { ROLE_LABEL, ROLE_PATH, ROLE_PERSON, type Role } from '../lib/types';
 import { Button, Field, Input, Modal, cx } from '../ui';
+import { Logo } from '../components/Logo';
 
 const LoginScene = lazy(() => import('./LoginScene'));
 
-/** Demo sign-in only: these four accounts exist in the browser, nowhere else. */
+/** Demo sign-in only: these five accounts exist in the browser, nowhere else. */
 const DEMO_PASSWORD = 'tpgit-demo';
 const ACCOUNTS: { role: Role; username: string; does: string; icon: typeof Calculator; tint: string; solid: string }[] = [
   { role: 'ACCOUNTANT', username: 'accountant', does: 'Records receipts, enters payments and pays them once approved, for every college account', icon: Calculator, tint: 'bg-sky-tint', solid: 'bg-sky' },
   { role: 'SUPERINTENDENT', username: 'superintendent', does: 'Prepares the Block Grant budget, verifies payments', icon: ClipboardCheck, tint: 'bg-amber-tint', solid: 'bg-amber' },
+  { role: 'HOSTEL_ACCOUNTANT', username: 'hostelaccountant', does: 'Records hostel receipts, enters hostel payments and pays them once approved, for every hostel account', icon: Wallet, tint: 'bg-leaf-tint', solid: 'bg-leaf' },
+  { role: 'WARDEN', username: 'warden', does: 'Keeps the hostel student register, verifies hostel payments', icon: BedDouble, tint: 'bg-rose-tint', solid: 'bg-rose' },
   { role: 'PRINCIPAL', username: 'principal', does: 'Approves budgets, college payments and hostel payments', icon: ShieldCheck, tint: 'bg-brand-tint', solid: 'bg-brand' },
-  { role: 'WARDEN', username: 'warden', does: 'Hostel students, receipts and payments', icon: BedDouble, tint: 'bg-leaf-tint', solid: 'bg-leaf' },
 ];
 
 export default function Login() {
@@ -34,7 +36,7 @@ export default function Login() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const acct = ACCOUNTS.find(a => a.username === username.trim().toLowerCase());
-    if (!acct) { setError('That username is not one of the four demo accounts.'); return; }
+    if (!acct) { setError('That username is not one of the five demo accounts.'); return; }
     if (password !== DEMO_PASSWORD) { setError('That password is not right. Pick a demo account below to fill it in.'); return; }
     enter(acct.role);
   };
@@ -45,7 +47,7 @@ export default function Login() {
         {/* brand panel */}
         <div className="relative hidden flex-col overflow-hidden rounded-panel bg-brand-tint p-10 lg:flex">
           <div className="flex items-center gap-3">
-            <span className="grid h-12 w-12 place-items-center rounded-2xl bg-brand text-white"><Landmark className="h-5 w-5" /></span>
+            <span className="grid h-[76px] w-[76px] flex-none place-items-center rounded-[22px] bg-white p-1.5"><Logo className="h-full" /></span>
             <div>
               <div className="font-display text-lg font-semibold leading-tight">Thanthai Periyar Government Institute of Technology</div>
               <div className="text-[13px] text-body">Finance and accounts</div>
@@ -68,7 +70,7 @@ export default function Login() {
         <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, ease: 'easeOut' }} className="flex flex-col justify-center rounded-panel bg-white px-6 py-10 sm:px-12">
           <div className="mx-auto w-full max-w-[460px]">
             <div className="mb-8 flex items-center gap-3 lg:hidden">
-              <span className="grid h-11 w-11 place-items-center rounded-2xl bg-brand text-white"><Landmark className="h-5 w-5" /></span>
+              <Logo className="h-12" />
               <div className="font-display text-base font-semibold leading-tight">TPGIT Finance</div>
             </div>
             <h2 className="text-[32px] font-semibold tracking-tight">Sign in</h2>

@@ -9,6 +9,7 @@ import { downloadCsv, fmtDate, fyMonthIndex, fyStart, inr } from '../../lib/form
 import { PageHeader } from '../../layout/PageHeader';
 import { AccountPicker, desksOf, useAccountParam } from '../../components/AccountPicker';
 import { Button, Card, CardTitle, Select, Stat, cx } from '../../ui';
+import { Logo } from '../../components/Logo';
 
 const MONTH_NAMES = ['April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December', 'January', 'February', 'March'];
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -135,9 +136,12 @@ export default function ReceiptsPayments() {
       </div>
 
       <div id="rp-statement" className="mt-4">
-        <div className="mb-4 hidden print:block">
-          <div className="font-display text-[20px] font-semibold">Thanthai Periyar Government Institute of Technology</div>
-          <div className="text-[14px] text-body">Receipts and payments account · {name} · FY {s.fy} · {period}</div>
+        <div className="mb-4 hidden items-center gap-4 print:flex">
+          <Logo className="h-16" />
+          <div>
+            <div className="font-display text-[20px] font-semibold">Thanthai Periyar Government Institute of Technology</div>
+            <div className="text-[14px] text-body">Receipts and payments account · {name} · FY {s.fy} · {period}</div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 print:grid-cols-2">

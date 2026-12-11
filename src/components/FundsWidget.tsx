@@ -166,7 +166,7 @@ export function FundsThisYear({ afterGrant, bars = true }: { afterGrant?: ReactN
       <GrantThisYear>{afterGrant}</GrantThisYear>
       {hostel && (
         <div className="mt-6">
-          <SectionTitle title="Hostel accounts" note="Kept by the Warden. Hostel money is never used for college expenses." />
+          <SectionTitle title="Hostel accounts" note="Kept by the Hostel accountant. Hostel money is never used for college expenses." />
           <EquationRow b={hostel} fy={s.fy} />
         </div>
       )}
@@ -206,7 +206,7 @@ export function HostelAccountsCard({ className }: { className?: string }) {
             className="flex items-center gap-3 rounded-tile bg-leaf-tint px-4 py-3 transition duration-150 hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[13.5px] font-semibold text-ink">{r.account.name}</span>
-              <span className="block truncate text-xs text-body">{r.pending > 0 ? `${inr(r.available)} free · ${inr(r.pending)} waiting` : 'Balance today'}</span>
+              <span className="block truncate text-xs text-body">{r.pending > 0 ? `${inr(r.available)} free · ${inr(r.pending)} set aside` : 'Balance today'}</span>
             </span>
             <b className="num whitespace-nowrap font-display text-[16px] font-semibold text-ink">{inr(r.balance)}</b>
           </Link>

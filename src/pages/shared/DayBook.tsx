@@ -67,14 +67,16 @@ export default function DayBook() {
 
   const sideNames = (j: Journal, side: 'debit' | 'credit') => j.lines.filter(l => l[side] > 0).map(l => accountName(s, l.account)).join(', ');
 
-  const columns: Column<Journal>[] = [
-    { key: 'voucher', header: 'Voucher no', render: j => <span className="num whitespace-nowrap font-semibold text-brand">{j.voucherNo}</span>, sort: j => j.voucherNo },
+  // the first column is named after the section: Receipt voucher, Payment voucher, or Voucher no for journal and contra entries
+  const columnsFor = (voucherHeader: string): Column<Journal>[] => [
+    { key: 'voucher', header: voucherHeader, render: j => <span className="num whitespace-nowrap font-semibold text-brand">{j.voucherNo}</span>, sort: j => j.voucherNo },
     { key: 'fund', header: 'Account', render: j => <AccountPill fund={j.fund} />, sort: j => accountLabel(s, j.fund) },
     { key: 'narration', header: 'Narration', render: j => <span className="block min-w-[220px] text-body">{j.narration}</span> },
     { key: 'debit', header: 'Debit account', render: j => <span className="font-medium">{sideNames(j, 'debit')}</span>, sort: j => sideNames(j, 'debit') },
     { key: 'credit', header: 'Credit account', render: j => <span className="font-medium">{sideNames(j, 'credit')}</span>, sort: j => sideNames(j, 'credit') },
     { key: 'amount', header: 'Amount', align: 'right', render: j => <span className="whitespace-nowrap font-semibold">{inr(debitOf(j))}</span>, sort: j => debitOf(j) },
   ];
+  const columns = columnsFor('Voucher no');
   const otherColumns: Column<Journal>[] = [
     columns[0],
     { key: 'kind', header: 'Type', render: j => <Pill tone={j.kind === 'Opening' ? 'brand' : 'sky'}>{j.kind}</Pill>, sort: j => j.kind },
@@ -106,7 +108,13 @@ export default function DayBook() {
     return { fund: a.id, name: a.name, hostel: a.desk === 'HOSTEL', received: sum(lines.map(l => l.debit)), paid: sum(lines.map(l => l.credit)) };
   }).filter(m => m.received > 0 || m.paid > 0);
 
-  const section = (title: string, note: string, icon: ReactNode, iconClass: string, rows: Journal[], cols: Column<Journal>[], emptyText: string) => (
+  /** Totals row of a section: every voucher of the day in it, not only the page shown. */
+  const totalRow = (rows: Journal[]) => ({
+    voucher: 'Total',
+    narration: <span className="font-sans text-[13px] font-normal text-body">{plural(rows.length, 'voucher', 'vouchers')}</span>,
+    amount: inr(sum(rows.map(debitOf))),
+  });
+  const section = (title: string, note: string, icon: ReactNode, iconClass: string, rows: Journal[], cols: Column<Journal>[], emptyText: string, totals = false) => (
     <Card>
       <CardTitle title={title} note={note}>
         {rows.length > 0 && <span className="num font-display text-[17px] font-semibold">{inr(sum(rows.map(debitOf)))}</span>}
@@ -114,7 +122,7 @@ export default function DayBook() {
       </CardTitle>
       {rows.length === 0
         ? <div className="rounded-2xl bg-ground px-4 py-3.5 text-[14px] text-body">{emptyText}</div>
-        : <DataTable rows={rows} columns={cols} rowKey={j => j.id} onRowClick={setVoucher} pageSize={6} />}
+        : <DataTable rows={rows} columns={cols} rowKey={j => j.id} onRowClick={setVoucher} pageSize={6} footer={totals ? totalRow(rows) : undefined} />}
     </Card>
   );
 
@@ -195,8 +203,8 @@ export default function DayBook() {
           </Card>
         ) : (
           <>
-            {section('Receipts', 'Money received into a bank account.', <ArrowDownLeft />, 'bg-leaf', day.receipts, columns, 'No receipts were posted on this day.')}
-            {section('Payments', 'Money paid out of a bank account.', <ArrowUpRight />, 'bg-coral', day.payments, columns, 'No payments were posted on this day.')}
+            {section('Receipts', 'Money received into a bank account.', <ArrowDownLeft />, 'bg-leaf', day.receipts, columnsFor('Receipt voucher'), 'No receipts were posted on this day.', true)}
+            {section('Payments', 'Money paid out of a bank account.', <ArrowUpRight />, 'bg-coral', day.payments, columnsFor('Payment voucher'), 'No payments were posted on this day.', true)}
             {section('Journal and contra entries', 'Opening balances, adjustments and money moved between accounts.', <ArrowLeftRight />, 'bg-sky', day.others, otherColumns, 'No journal or contra entries were posted on this day.')}
           </>
         )}

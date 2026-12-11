@@ -17,9 +17,10 @@ import { Button, Card, CardTitle, DataTable, Empty, HEX, KeyValue, Modal, Pill, 
 // its payment head is the `category` field and the account it is paid from is the `fund` field.
 type View = 'expenses' | 'students';
 type StudentRow = Student & { paid: number; receipts: number; last: string };
-const STATUSES: ExpenseStatus[] = ['Pending Principal Approval', 'Approved', 'Returned', 'Rejected'];
+const STATUSES: ExpenseStatus[] = ['Pending Verification', 'Pending Principal Approval', 'Approved', 'Paid', 'Returned', 'Rejected'];
 
-const yourRemarks = (e: HostelExpense) => [...e.history].reverse().find(h => h.by === 'PRINCIPAL' && h.remarks)?.remarks ?? '';
+/** Remarks of whoever sent it back: you, or the Warden at verification. */
+const yourRemarks = (e: HostelExpense) => { const h = [...e.history].reverse().find(x => (x.by === 'PRINCIPAL' || x.by === 'WARDEN') && /^(Returned|Rejected)/.test(x.action)); return h ? `${h.by === 'WARDEN' ? 'Warden: ' : ''}${h.remarks ?? ''}` : ''; };
 
 function ChartTip({ active, payload, label }: { active?: boolean; label?: string; payload?: { name?: string; value?: number; color?: string }[] }) {
   if (!active || !payload?.length) return null;
@@ -56,7 +57,7 @@ export default function HostelOverview() {
   const hasFlow = flow.some(m => m.inMonth > 0 || m.outMonth > 0);
 
   // Receipts by head, straight from the ledger, so they add up to the Receipts figure
-  // and a receipt under a head the Warden added is never left out.
+  // and a receipt under a head the Hostel accountant added is never left out.
   const receiptLines = useMemo(() => {
     // the same head in two hostel accounts is one line
     const byHead = new Map<string, RpLine>();
@@ -116,7 +117,7 @@ export default function HostelOverview() {
 
   return (
     <div>
-      <PageHeader title="Hostel management" subtitle={`${many ? `${accounts.length} hostel accounts` : 'Hostel account'} kept by the Warden, ${ROLE_PERSON.WARDEN}`}>
+      <PageHeader title="Hostel management" subtitle={`${many ? `${accounts.length} hostel accounts` : 'Hostel account'} kept by the Hostel accountant, ${ROLE_PERSON.HOSTEL_ACCOUNTANT}, and verified by the Warden, ${ROLE_PERSON.WARDEN}`}>
         <span className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-3 text-sm font-medium text-body"><Eye className="h-4 w-4" />Read-only view</span>
       </PageHeader>
 
@@ -144,8 +145,8 @@ export default function HostelOverview() {
           <div className="mt-auto flex flex-wrap items-center gap-3 pt-4">
             <p className="min-w-0 flex-1 basis-[220px] text-[13px] leading-snug text-[#5B4A1E]">
               {waiting.length === 0
-                ? 'No hostel payment is waiting. New submissions from the Warden appear here.'
-                : `Submitted by the Warden${oldestWaiting ? `, the oldest on ${fmtDate(oldestWaiting.date)}` : ''}. Nothing is posted to a hostel account until you decide.`}
+                ? 'No hostel payment is waiting. Payments the Warden verifies appear here.'
+                : `Verified by the Warden${oldestWaiting ? `, the oldest on ${fmtDate(oldestWaiting.date)}` : ''}. Nothing is posted to a hostel account until it is approved and paid.`}
             </p>
             <Button variant="ink" onClick={() => nav('/principal/approvals?tab=hostel')}>Open hostel approvals<ArrowRight /></Button>
           </div>
@@ -184,7 +185,7 @@ export default function HostelOverview() {
               </ResponsiveContainer>
             </div>
           ) : (
-            <Empty icon={<HandCoins />} title="No money has moved yet" body="The chart starts when the Warden records the first hostel receipt." />
+            <Empty icon={<HandCoins />} title="No money has moved yet" body="The chart starts when the Hostel accountant records the first hostel receipt." />
           )}
         </Card>
 
@@ -215,10 +216,10 @@ export default function HostelOverview() {
       {/* receipts by head */}
       <Card className="mt-4">
         <CardTitle title="Receipts by head" note={receiptLines.total > 0 ? `${inr(receiptLines.total)} received into the hostel ${many ? 'accounts' : 'account'} this year` : `Money received into the hostel ${many ? 'accounts' : 'account'}, by receipt head`}>
-          <Button size="sm" variant="ghost" onClick={() => nav(`/principal/receipts?account=${encodeURIComponent(accounts[0]?.account.id ?? 'HOSTEL')}`)}>Open receipts<ArrowRight /></Button>
+          <Button size="sm" variant="ghost" onClick={() => nav(`/principal/receipts-payments?account=${encodeURIComponent(accounts[0]?.account.id ?? 'HOSTEL')}`)}>Open receipts and payments<ArrowRight /></Button>
         </CardTitle>
         {receiptLines.lines.length === 0 ? (
-          <Empty icon={<HandCoins />} title="Nothing received yet" body="Each receipt head shows here once the Warden records a receipt under it." />
+          <Empty icon={<HandCoins />} title="Nothing received yet" body="Each receipt head shows here once the Hostel accountant records a receipt under it." />
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {receiptLines.lines.map(r => (
@@ -234,12 +235,12 @@ export default function HostelOverview() {
 
       {/* history */}
       <div className="mt-5">
-        <Tabs<View> value={view} onChange={setView} tabs={[{ id: 'expenses', label: 'Warden payment history', count: waiting.length }, { id: 'students', label: 'Student-wise receipts' }]} />
+        <Tabs<View> value={view} onChange={setView} tabs={[{ id: 'expenses', label: 'Hostel payment history', count: waiting.length }, { id: 'students', label: 'Student-wise receipts' }]} />
       </div>
 
       {view === 'expenses' && (
         <Card className="mt-3">
-          <CardTitle title="Hostel payments" note="Everything the Warden has submitted, newest first. Select a row for the details, the supporting document and the history." />
+          <CardTitle title="Hostel payments" note="Every hostel payment the Hostel accountant has entered, newest first. Select a row for the details, the supporting document and the history." />
           <DataTable
             key={status}
             rows={shownExpenses}
@@ -256,7 +257,7 @@ export default function HostelOverview() {
               </Select>
             }
             empty={expenses.length === 0
-              ? <Empty icon={<ReceiptIndianRupee />} title="No hostel payments yet" body="Payments the Warden submits appear here and in your approval centre." />
+              ? <Empty icon={<ReceiptIndianRupee />} title="No hostel payments yet" body="Payments appear here once the Hostel accountant enters them, and in your approval centre once the Warden verifies them." />
               : <Empty icon={<ReceiptIndianRupee />} title="No payment matches" body="Try a different search or status." />}
           />
         </Card>
@@ -279,7 +280,7 @@ export default function HostelOverview() {
       )}
 
       {/* payment detail, read-only */}
-      <Modal wide open={!!expense} onClose={() => setExpenseId(null)} title={expense?.description ?? ''} note={expense ? `${expense.expNo} · ${expense.category} · paid from ${accountLabel(s, expense.fund)} · submitted by the Warden` : undefined}
+      <Modal wide open={!!expense} onClose={() => setExpenseId(null)} title={expense?.description ?? ''} note={expense ? `${expense.expNo} · ${expense.category} · paid from ${accountLabel(s, expense.fund)} · entered by the Hostel accountant` : undefined}
         footer={expense && <>
           {expense.status === 'Pending Principal Approval' && <Button variant="ghost" onClick={() => nav('/principal/approvals?tab=hostel')}>Decide in hostel approvals<ArrowRight /></Button>}
           <Button variant="soft" onClick={() => setExpenseId(null)}>Close</Button>
@@ -293,16 +294,28 @@ export default function HostelOverview() {
                   <span><span className="block font-semibold text-amber-deep">Waiting for your approval</span>Not posted yet. {inr(expense.amount)} is set aside from the balance of {accountLabel(s, expense.fund)} until you decide.</span>
                 </div>
               )}
+              {expense.status === 'Pending Verification' && (
+                <div className="flex gap-3 rounded-2xl bg-amber-tint px-4 py-3.5 text-[13.5px]">
+                  <Hourglass className="mt-0.5 h-4 w-4 flex-none text-amber-deep" />
+                  <span><span className="block font-semibold text-amber-deep">With the Warden for verification</span>It comes to you once the Warden verifies it.</span>
+                </div>
+              )}
               {expense.status === 'Approved' && (
+                <div className="flex gap-3 rounded-2xl bg-sky-tint px-4 py-3.5 text-[13.5px]">
+                  <CircleCheck className="mt-0.5 h-4 w-4 flex-none text-sky" />
+                  <span><span className="block font-semibold text-sky">Approved · waiting for the Hostel accountant to pay it</span>It is posted to {accountLabel(s, expense.fund)} when it is paid.</span>
+                </div>
+              )}
+              {expense.status === 'Paid' && (
                 <div className="flex gap-3 rounded-2xl bg-leaf-tint px-4 py-3.5 text-[13.5px]">
                   <CircleCheck className="mt-0.5 h-4 w-4 flex-none text-leaf" />
-                  <span><span className="block font-semibold text-leaf">Approved and posted to {accountLabel(s, expense.fund)}</span>{expenseVoucher && <>Voucher <span className="num font-semibold">{expenseVoucher.voucherNo}</span> on {fmtDate(expenseVoucher.date)}.</>}</span>
+                  <span><span className="block font-semibold text-leaf">Paid and posted to {accountLabel(s, expense.fund)}</span>{expenseVoucher && <>Voucher <span className="num font-semibold">{expenseVoucher.voucherNo}</span> on {fmtDate(expenseVoucher.date)}.</>}</span>
                 </div>
               )}
               {expense.status === 'Returned' && (
                 <div className="flex gap-3 rounded-2xl bg-rose-tint px-4 py-3.5 text-[13.5px]">
                   <CornerUpLeft className="mt-0.5 h-4 w-4 flex-none text-rose-deep" />
-                  <span><span className="block font-semibold text-rose-deep">Returned to the Warden for correction · not posted</span>{yourRemarks(expense) || 'No remarks were recorded.'}</span>
+                  <span><span className="block font-semibold text-rose-deep">Returned to the Hostel accountant for correction · not posted</span>{yourRemarks(expense) || 'No remarks were recorded.'}</span>
                 </div>
               )}
               {expense.status === 'Rejected' && (
@@ -326,7 +339,7 @@ export default function HostelOverview() {
                   ['Payment head', expense.category],
                   ['Vendor', expense.vendor || '—'],
                   ['Supporting document', expense.document ? <span className="inline-flex items-center gap-1.5"><Paperclip className="h-3.5 w-3.5 text-body" />{expense.document}</span> : <span className="text-mute">Not attached</span>],
-                  ["Warden's remarks", expense.remarks || '—'],
+                  ["Hostel accountant's remarks", expense.remarks || '—'],
                 ]} />
               </div>
             </div>
@@ -359,7 +372,7 @@ export default function HostelOverview() {
             </div>
             <div className="mb-2.5 mt-5 font-display text-[15.5px] font-semibold">Receipts from this student</div>
             {studentReceipts.length === 0 ? (
-              <div className="rounded-tile bg-ground"><Empty icon={<HandCoins />} title="No receipts yet" body="Receipts appear here when the Warden records money received from this student." /></div>
+              <div className="rounded-tile bg-ground"><Empty icon={<HandCoins />} title="No receipts yet" body="Receipts appear here when the Hostel accountant records money received from this student." /></div>
             ) : (
               <div className="scroll-thin overflow-x-auto">
                 <table className="w-full border-separate border-spacing-0 text-[13.5px]">

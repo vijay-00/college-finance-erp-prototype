@@ -13,13 +13,16 @@ import { PageHeader } from '../../layout/PageHeader';
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
-const GROUPS: { prefix: string; label: string }[] = [
-  { prefix: '1', label: 'Bank accounts' },
-  { prefix: '3', label: 'Opening balances' },
-  { prefix: '4', label: 'Income' },
-  { prefix: '5', label: 'Expenses' },
+// Grouped as the golden rules read them: what the college has, what it is owed, what it holds for others, its own funds, income, expenses.
+const GROUPS: { test: (code: string) => boolean; label: string }[] = [
+  { test: c => c[0] === '1' && c !== ACC.ADVANCES, label: 'Bank accounts' },
+  { test: c => c === ACC.ADVANCES, label: 'Advances owed by staff' },
+  { test: c => c[0] === '2', label: 'Held for others' },
+  { test: c => c[0] === '3', label: 'Opening balances' },
+  { test: c => c[0] === '4', label: 'Income' },
+  { test: c => c[0] === '5', label: 'Expenses' },
 ];
-const groupLabel = (code: string) => GROUPS.find(g => g.prefix === code[0])?.label ?? 'Other accounts';
+const groupLabel = (code: string) => GROUPS.find(g => g.test(code))?.label ?? 'Other accounts';
 
 const KIND_TONE: Record<JournalKind, Tone> = { Opening: 'brand', Receipt: 'leaf', Payment: 'neutral', Journal: 'sky', Contra: 'sky' };
 
@@ -153,7 +156,8 @@ export default function GeneralLedger() {
   const yearStart = fyStart(s.fy);
   // Empty means "start of the financial year" and "today", so the range follows the demo clock.
   const [fromPick, setFromPick] = useState('');
-  const [toPick, setToPick] = useState('');
+  // a link from the trial balance carries its "as on" date, so the ledger shows the same balance
+  const [toPick, setToPick] = useState(params.get('to') ?? '');
   const from = fromPick || yearStart;
   const to = toPick || s.today;
   const [q, setQ] = useState('');

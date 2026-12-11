@@ -7,18 +7,17 @@ import {
   ArrowDownLeft, ArrowUpRight, BookOpen, Check, ClipboardCheck, Download, Eye, FileSpreadsheet, Landmark, Link2, Scale, Search, Sparkles, TriangleAlert, Unlink, Upload,
 } from 'lucide-react';
 import { useStore } from '../../lib/store';
-import type { BankLine, Desk, Fund, Journal } from '../../lib/types';
+import { ROLE_LABEL, type BankLine, type Fund, type Journal } from '../../lib/types';
 import { accountLabel, accountNote, bankAmount, deskOf, reconciliation } from '../../lib/selectors';
 import { BLOCK_GRANT, MAIN_HOSTEL } from '../../lib/seed';
 import { addDays, daysBetween, downloadCsv, fmtDate, inr } from '../../lib/format';
 import { Button, Card, CardTitle, DataTable, Empty, Modal, Pill, Select, Stat, StatusPill, Tabs, cx, report, toast, type Column } from '../../ui';
 import { PageHeader } from '../../layout/PageHeader';
-import { AccountPicker } from '../../components/AccountPicker';
+import { AccountPicker, booksDesks, homeAccount, keptDesk } from '../../components/AccountPicker';
 import { VoucherModal } from './GeneralLedger';
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 /** Both desks that open this page work with the accounts of both offices here. */
-const DESKS: Desk[] = ['COLLEGE', 'HOSTEL'];
 const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'account';
 type View = 'reconcile' | 'statement';
 type LineFilter = 'all' | 'matched' | 'unmatched' | 'duplicates';
@@ -61,7 +60,8 @@ function Amount({ n, className }: { n: number; className?: string }) {
 
 export default function BankReconciliation() {
   const s = useStore();
-  const canEdit = s.role === 'ACCOUNTANT';
+  // each desk sees the accounts of the books it reads; only the desk that keeps an account matches its statement
+  const desks = booksDesks(s.role);
   const [params, setParams] = useSearchParams();
   const view: View = params.get('tab') === 'statement' ? 'statement' : 'reconcile';
   const patchParams = (change: (p: URLSearchParams) => void) => { const next = new URLSearchParams(params); change(next); setParams(next, { replace: true }); };
@@ -69,7 +69,10 @@ export default function BankReconciliation() {
   // The account being reconciled: the one named in ?account=<id>, or the Block Grant account.
   const raw = params.get('account');
   const wanted = raw === 'hostel' ? MAIN_HOSTEL : raw === 'college' ? BLOCK_GRANT : raw;
-  const fund: Fund = s.accounts.find(a => a.id === wanted)?.id ?? s.accounts.find(a => a.id === BLOCK_GRANT)?.id ?? s.accounts[0]?.id ?? BLOCK_GRANT;
+  const mine = s.accounts.filter(a => desks.includes(a.desk));
+  const fund: Fund = mine.find(a => a.id === wanted)?.id ?? mine.find(a => a.id === homeAccount(s.role))?.id ?? mine[0]?.id ?? BLOCK_GRANT;
+  const canEdit = keptDesk(s.role) === deskOf(s, fund);
+  const keeper = ROLE_LABEL[deskOf(s, fund) === 'HOSTEL' ? 'HOSTEL_ACCOUNTANT' : 'ACCOUNTANT'];
   const name = accountLabel(s, fund);
   const note = accountNote(s, fund);
   const hostel = deskOf(s, fund) === 'HOSTEL';
@@ -99,7 +102,7 @@ export default function BankReconciliation() {
   /** What a book entry moved on this account's bank balance (a transfer is money in for one account and money out for the other). */
   const moved = (j: Journal) => bankAmount(s, j, fund);
   const setFund = (id: Fund) => {
-    patchParams(p => { if (id === BLOCK_GRANT) p.delete('account'); else p.set('account', id); });
+    patchParams(p => { if (id === homeAccount(s.role)) p.delete('account'); else p.set('account', id); });
     setShowAllLines(false); setShowAllBook(false); setFilter('all'); setQ('');
   };
 
@@ -246,7 +249,7 @@ export default function BankReconciliation() {
 
   return (
     <>
-      <PageHeader title="Bank reconciliation" subtitle={canEdit ? 'Match the bank statement of each account with the books.' : 'The bank statement against the books. The Assistant does the matching.'}>
+      <PageHeader title="Bank reconciliation" subtitle={canEdit ? 'Match the bank statement of each account with the books.' : `The bank statement against the books. The ${keeper} does the matching.`}>
         {canEdit ? (
           <>
             <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={onFile} />
@@ -261,7 +264,7 @@ export default function BankReconciliation() {
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-2.5 rounded-full bg-white py-1.5 pl-4 pr-1.5 text-[13px] font-semibold text-body">
           Account
-          <AccountPicker className="!w-auto min-w-[280px] !rounded-full !py-2 text-sm" value={fund} onChange={setFund} desks={DESKS} />
+          <AccountPicker className="!w-auto min-w-[280px] !rounded-full !py-2 text-sm" value={fund} onChange={setFund} desks={desks} />
         </div>
         {note && <span className="min-w-0 text-[13.5px] text-body">{note}</span>}
         <div className="ml-auto">
@@ -298,7 +301,7 @@ export default function BankReconciliation() {
               {unmatchedLines.length > 0 && <Pill tone="amber">{unmatchedLines.length} to clear</Pill>}
             </CardTitle>
             {lines.length === 0 ? (
-              <Empty icon={<FileSpreadsheet />} title="No statement imported yet" body={canEdit ? 'Upload the bank statement as a CSV file to start reconciling this account.' : 'The Assistant has not imported a statement for this account yet.'}>
+              <Empty icon={<FileSpreadsheet />} title="No statement imported yet" body={canEdit ? 'Upload the bank statement as a CSV file to start reconciling this account.' : `The ${keeper} has not imported a statement for this account yet.`}>
                 {canEdit && uploadButton}
               </Empty>
             ) : unmatchedLines.length === 0 ? (
@@ -455,7 +458,7 @@ export default function BankReconciliation() {
             rowKey={l => l.id}
             pageSize={10}
             empty={lines.length === 0
-              ? <Empty icon={<FileSpreadsheet />} title="No statement imported yet" body={canEdit ? 'Upload the bank statement as a CSV file with date, description and amount.' : 'The Assistant has not imported a statement for this account yet.'}>{canEdit && uploadButton}</Empty>
+              ? <Empty icon={<FileSpreadsheet />} title="No statement imported yet" body={canEdit ? 'Upload the bank statement as a CSV file with date, description and amount.' : `The ${keeper} has not imported a statement for this account yet.`}>{canEdit && uploadButton}</Empty>
               : <Empty icon={<Search />} title="No statement line matches" body="Clear the search or choose another filter to see more lines." />}
           />
           <div className="mt-3 flex items-start gap-3 rounded-2xl bg-amber-tint px-4 py-3 text-[13.5px] text-body">

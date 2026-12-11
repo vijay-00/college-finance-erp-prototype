@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { BellRing, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Clock3, CornerUpLeft, Landmark, LogOut, Menu, RotateCcw, X } from 'lucide-react';
+import { BellRing, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Clock3, CornerUpLeft, LogOut, Menu, RotateCcw, X } from 'lucide-react';
 import { useStore, type State } from '../lib/store';
 import { ROLE_LABEL, ROLE_PATH, ROLE_PERSON, type Notification, type Role } from '../lib/types';
 import { SCENARIOS } from '../lib/seed';
@@ -10,8 +10,10 @@ import { fmtDate, fmtDay } from '../lib/format';
 import { Button, Modal, Toaster, cx } from '../ui';
 import { DetailPop } from '../components/Detail';
 import { NAV } from './nav';
+import { Logo } from '../components/Logo';
 
-const ROLES: Role[] = ['ACCOUNTANT', 'SUPERINTENDENT', 'PRINCIPAL', 'WARDEN'];
+// the college desks, the hostel desks, then the Principal who approves for both
+const ROLES: Role[] = ['ACCOUNTANT', 'SUPERINTENDENT', 'HOSTEL_ACCOUNTANT', 'WARDEN', 'PRINCIPAL'];
 const chip = 'inline-flex items-center gap-1.5 rounded-full bg-ground px-3 py-1.5 text-xs font-semibold text-body transition hover:bg-brand-tint hover:text-brand';
 
 /** The strip that makes this a demo: switch desk, move the clock, change the starting data, and see the books being checked. */
@@ -92,7 +94,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <aside className="flex h-full flex-col gap-0.5 rounded-panel bg-white px-3.5 pb-3.5 pt-[22px]">
       <div className="flex items-center gap-[11px] px-1.5 pb-[18px]">
-        <span className="grid h-[42px] w-[42px] place-items-center rounded-[14px] bg-brand text-white"><Landmark className="h-[18px] w-[18px]" /></span>
+        <Logo className="h-[46px]" />
         <span><span className="block font-display text-[18px] font-semibold leading-tight">TPGIT Finance</span><span className="block text-[11.5px] leading-tight text-mute">Finance and accounts</span></span>
       </div>
       <nav className="scroll-thin -mx-1 flex-1 overflow-y-auto px-1">

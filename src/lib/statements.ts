@@ -102,7 +102,9 @@ export function cashBook(d: Data, id: Fund, p: Period): CashBook {
       for (const l of j.lines) {
         if (l.account === bank || l.debit <= 0) continue;
         left -= l.debit;
-        const head = headOf.get(l.account), other = bankOwner.get(l.account);
+        // an advance head (festival advance) posts to Advances to staff, but the audit still reads it under its budget head
+        const head = headOf.get(l.account) ?? (l.account === ACC.ADVANCES && j.refType === 'Payment' ? d.bills.find(b => b.id === j.refId)?.headId || undefined : undefined);
+        const other = bankOwner.get(l.account);
         if (head) {
           const months = cb.byHead.get(head) ?? zeros(n);
           months[m] += l.debit;
@@ -336,7 +338,7 @@ export interface StatementInfo {
   id: StatementId; title: string; note: string;
   /** Prepared for one chosen account (the others are fixed: the Block Grant account, or every account). */
   perAccount: boolean;
-  /** The Warden prepares it too, for the hostel accounts. */
+  /** The hostel desks prepare it too, for the hostel accounts. */
   hostel: boolean;
 }
 export const STATEMENTS: StatementInfo[] = [
