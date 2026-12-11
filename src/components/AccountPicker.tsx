@@ -1,13 +1,25 @@
 // Choosing one of the college's or the hostel's bank accounts. Every page that works on "an account"
 // (receipts, payments, statements, bank reconciliation) uses this picker and the ?account=<id> parameter.
+import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useStore } from '../lib/store';
+import { useStore, type State } from '../lib/store';
+import { booksOf } from '../lib/selectors';
 import { BLOCK_GRANT, MAIN_HOSTEL } from '../lib/seed';
 import type { Desk, Fund, Role } from '../lib/types';
 import { Select } from '../ui';
 
 /** The offices whose accounts a desk works with: the Warden the hostel's, the Principal both, everyone else the college's. */
 export const desksOf = (role: Role | null): Desk[] => (role === 'WARDEN' ? ['HOSTEL'] : role === 'PRINCIPAL' ? ['COLLEGE', 'HOSTEL'] : ['COLLEGE']);
+/**
+ * The offices whose books a desk reads in the general ledger, day book and trial balance.
+ * The Superintendent works only with the college office, so the hostel's books are left out there.
+ */
+export const booksDesks = (role: Role | null): Desk[] => (role === 'SUPERINTENDENT' ? ['COLLEGE'] : ['COLLEGE', 'HOSTEL']);
+/** The whole demo state, with only the books the signed-in desk reads (see booksDesks). */
+export function useBooks(): State {
+  const s = useStore();
+  return useMemo(() => booksOf(s, booksDesks(s.role)), [s]);
+}
 /** The office whose accounts a desk keeps (records receipts and payments in), if any. */
 export const keptDesk = (role: Role | null): Desk | null => (role === 'ACCOUNTANT' ? 'COLLEGE' : role === 'WARDEN' ? 'HOSTEL' : null);
 /** The account a desk lands on: the Block Grant account, or the first hostel account for the Warden. */

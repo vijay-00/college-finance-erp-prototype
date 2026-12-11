@@ -50,7 +50,7 @@ function DemoBar({ onMenu }: { onMenu: () => void }) {
         <button type="button" className={chip} onClick={() => nextQuarter()}>+1 quarter</button>
         <span className="mx-1 hidden h-[18px] w-px bg-line md:block" />
         <div ref={ref} className="relative">
-          <button type="button" className={chip} onClick={() => setMenu(m => !m)}>{SCENARIOS.find(x => x.id === scenario)!.label}<ChevronDown className="h-3.5 w-3.5" /></button>
+          <button type="button" className={chip} onClick={() => setMenu(m => !m)}>{(SCENARIOS.find(x => x.id === scenario) ?? SCENARIOS[0]).label}<ChevronDown className="h-3.5 w-3.5" /></button>
           <AnimatePresence>
             {menu && (
               <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="absolute left-0 top-10 z-40 w-[360px] rounded-tile bg-white p-2 ring-1 ring-line">

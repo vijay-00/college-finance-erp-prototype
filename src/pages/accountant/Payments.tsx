@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { BadgeIndianRupee, Check, CircleCheck, CornerUpLeft, Download, FilePen, FilePlus2, FileText, Hourglass, Info, Landmark, Paperclip, Pencil, Plus, ReceiptText, Send, TriangleAlert, Wallet } from 'lucide-react';
-import { useStore, type BillInput, type State } from '../../lib/store';
+import { nextPaymentNo, useStore, type BillInput, type State } from '../../lib/store';
 import { ROLE_LABEL, ROLE_PERSON, type Bill, type BillStatus, type BudgetHead, type Fund, type HistoryEvent, type Role } from '../../lib/types';
 import { ACC, BLOCK_GRANT, COLLEGE_PAYMENT_HEAD_SUGGESTIONS, HEAD_GROUPS, expenseAccount } from '../../lib/seed';
 import { accountLabel, accountName, accountsOf, bankOf, fundSummary, headRow, isBudgeted, type FundSummary, type HeadRow } from '../../lib/selectors';
@@ -696,6 +696,13 @@ export default function Payments() {
         open={formOpen}
         onClose={() => setFormOpen(false)}
         title={editing ? (editing.status === 'Returned' ? `Correct ${editing.billNo}` : `Edit ${editing.billNo}`) : 'New payment'}
+        meta={(
+          <>
+            {/* the payment number and year are given by the system, so they sit up here and not as boxes in the form */}
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-tint px-3 py-1 text-[13px] text-body">Payment no.<b className="num font-semibold text-brand">{editing ? editing.billNo : nextPaymentNo(s)}</b></span>
+            <span className="inline-flex items-center rounded-full bg-ground px-3 py-1 text-[13px] font-medium text-body">FY {s.fy}</span>
+          </>
+        )}
         note={editing ? 'Change what is needed, then save or send it for verification.' : budgeted ? 'A payment reserves budget as soon as it is submitted, and reaches the ledger only when you pay it.' : 'A payment reserves money in its account as soon as it is submitted, and reaches the ledger only when you pay it.'}
         footer={(
           <>
@@ -712,12 +719,6 @@ export default function Payments() {
               {/* The account comes first: it decides whether the payment sits on a budget head or on a payment head. */}
               <Field label="Paid from" hint={budgeted ? 'Payments from this account are made against a budget head.' : 'Payments from this account are limited by what is free in it.'}>
                 <AccountPicker label="Paid from" desks={['COLLEGE']} value={fund} onChange={setFund} />
-              </Field>
-              <Field label="Financial year">
-                <ReadOnly>FY {s.fy}</ReadOnly>
-              </Field>
-              <Field label="Payment number">
-                <ReadOnly>{editing ? editing.billNo : 'Given when you save'}</ReadOnly>
               </Field>
               <Field label="Payment date">
                 <Input type="date" max={s.today} value={form.date} onChange={e => set('date', e.target.value)} />

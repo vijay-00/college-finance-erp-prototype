@@ -2,6 +2,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BookText, CalendarDays, Check, ChevronLeft, ChevronRight, Download, Scale } from 'lucide-react';
 import { useStore } from '../../lib/store';
+import { booksDesks, useBooks } from '../../components/AccountPicker';
 import type { Fund, Journal } from '../../lib/types';
 import { accountLabel, accountName, deskOf } from '../../lib/selectors';
 import { downloadCsv, fmtDate, fmtDay, inr } from '../../lib/format';
@@ -24,8 +25,10 @@ function AccountPill({ fund }: { fund: Fund }) {
 const NAV_BUTTON = 'grid h-11 w-11 flex-none place-items-center rounded-full bg-ground text-ink transition hover:bg-brand-tint hover:text-brand disabled:opacity-40 disabled:hover:bg-ground disabled:hover:text-ink';
 
 export default function DayBook() {
-  const s = useStore();
-  const journals = useStore(st => st.journals);
+  // the Superintendent's day book is the college office's vouchers only
+  const s = useBooks();
+  const journals = s.journals;
+  const collegeOnly = booksDesks(s.role).length === 1;
 
   /** Every date that has at least one voucher, oldest first, with its count and value. */
   const days = useMemo(() => {
@@ -117,7 +120,7 @@ export default function DayBook() {
 
   return (
     <>
-      <PageHeader title="Day book" subtitle="All vouchers posted on one day, across all accounts.">
+      <PageHeader title="Day book" subtitle={`All vouchers posted on one day, across ${collegeOnly ? 'the college accounts' : 'all accounts'}.`}>
         <Button variant="soft" icon={<Download />} disabled={day.all.length === 0} onClick={exportCsv}>Export CSV</Button>
       </PageHeader>
 

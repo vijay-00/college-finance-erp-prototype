@@ -114,6 +114,11 @@ function nextNo(prefix: string, used: string[], width = 4) {
   return prefix + String(max + 1).padStart(width, '0');
 }
 
+/** Payment numbers run TPG/P/26-27/0001, 0002, … */
+const PAYMENT_PREFIX = 'TPG/P/26-27/';
+/** The number the next payment saved will get, so the form can show it before saving. */
+export const nextPaymentNo = (d: Data) => nextNo(PAYMENT_PREFIX, d.bills.map(b => b.billNo));
+
 export const useStore = create<State>()(persist(immer((set) => {
   /** Runs `fn` on a draft. `role` is the only role allowed to act; null means any signed-in role. */
   const act = (role: Role | null, fn: (s: State) => Res): Res => {
@@ -371,7 +376,7 @@ export const useStore = create<State>()(persist(immer((set) => {
         return ok(id);
       }
       const nid = uid(s, 'B');
-      s.bills.push({ id: nid, billNo: nextNo('TPG/P/26-27/', s.bills.map(b => b.billNo)), fy: s.fy, status: 'Draft', history: [], ...rec });
+      s.bills.push({ id: nid, billNo: nextPaymentNo(s), fy: s.fy, status: 'Draft', history: [], ...rec });
       ev(s, 'Payment', nid, s.bills[s.bills.length - 1].history, 'Draft saved');
       return ok(nid);
     }),

@@ -6,6 +6,7 @@ const sel = await import('./selectors.ts');
 const { inr } = await import('./format.ts');
 // The demo itself holds opening balances only; the mid-year college and the hostel example are test fixtures.
 const fx = await import('./fixtures.ts');
+const det = await import('./details.ts');
 const fixture = id => useStore.setState({ ...fx.buildFixture(id), today: fx.FIXTURE_TODAY[id] });
 
 let failed = 0;
@@ -31,6 +32,9 @@ S().login('PRINCIPAL');
   eq('demo: an opening entry for every account with a balance', d.journals.length, d.accounts.filter(a => sel.fundSummary(d, a.id).opening > 0).length);
   eq('demo: no receipts, sanctions, transfers, bank lines, notifications or audit entries', d.receipts.length + d.sanctions.length + d.transfers.length + d.bankLines.length + d.notifications.length + d.audit.length + d.reappropriations.length, 0);
   eq('demo: all accounts opening balance', sel.accountRows(d).reduce((a, r) => a + r.opening, 0), 45031000);
+  const g0 = det.grantYear(d);
+  eq('demo: no grant received, approved or paid yet', g0.received + g0.approved + g0.paid + g0.instalments, 0);
+  eq('demo: carried over from last year', g0.carried, 5580000);
   eq('fresh: no bills, budgets, collections or expenses', S().bills.length + S().budgets.length + S().collections.length + S().expenses.length + S().purchases.length + S().tenders.length, 0);
   eq('fresh: nothing waiting for the Principal', sel.principalQueue(S(), S().today).length, 0);
   allChecks('fresh start');
@@ -326,6 +330,19 @@ allChecks('fresh');
   eq('form heads: a fee account, fees first', offered('A-SPF'), 'RH-FEE-C,RH-INT-C,RH-OTH');
   eq('form heads: a deposit account', offered('A-AUE'), 'RH-DEP,RH-INT-C,RH-OTH');
   eq('form heads: a student activity account', offered('A-NSS'), 'RH-SCH,RH-INT-C,RH-OTH');
+  // the Block Grant this year: what was released and how it is used, not the bank account
+  const gy = det.grantYear(S());
+  eq('grant this year: three instalments received', gy.instalments, 3);
+  eq('grant this year: received equals posted instalments', gy.received, sel.sanctionTotal(S()));
+  eq('grant this year: paid equals paid against the heads', gy.paid, sel.headRows(S()).reduce((a, r) => a + r.paid, 0));
+  eq('grant this year: unspent = received − paid', gy.unspent, gy.received - gy.paid);
+  eq('grant this year: carry-over is the account opening balance', gy.carried, 5580000);
+  // the Superintendent's books: the college office only, and they still balance
+  const collegeBooks = sel.booksOf(S(), ['COLLEGE']);
+  const ctb = sel.trialBalance(collegeBooks).totals;
+  yes('college-only books leave out every hostel account', collegeBooks.accounts.every(a => a.desk === 'COLLEGE') && collegeBooks.journals.every(j => collegeBooks.accounts.some(a => a.id === j.fund)) && collegeBooks.journals.length < S().journals.length);
+  yes('college-only trial balance still balances', ctb.closingDebit === ctb.closingCredit && ctb.periodDebit === ctb.periodCredit);
+  yes('no hostel bank ledger in the college-only books', !sel.accountCodes(collegeBooks).includes('1010'));
   yes('form heads: every receipt already recorded is under a head its account offers', S().receipts.every(r => sel.receiptHeadsToRecord(S(), r.fund).some(h => h.id === r.headId)));
   allChecks('loaded, all accounts');
 }

@@ -5,13 +5,12 @@ import { useNavigate } from 'react-router-dom';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ArrowRight, Bell, CircleCheck } from 'lucide-react';
 import { useStore } from '../../lib/store';
-import { BLOCK_GRANT } from '../../lib/seed';
-import { accountLabel, headRows, monthlyFlow, principalCounts, principalQueue, type ApprovalItem, type ApprovalKind } from '../../lib/selectors';
+import { accountsOf, headRows, principalCounts, principalQueue, type ApprovalItem, type ApprovalKind } from '../../lib/selectors';
 import { fmtDay, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
 import { FundsThisYear } from '../../components/FundsWidget';
 import { Tap } from '../../components/Detail';
-import { approvalDetail, headDetail, type Detail } from '../../lib/details';
+import { accountsFlow, approvalDetail, headDetail, type Detail } from '../../lib/details';
 import { Card, CardTitle, HEX, Progress, cx, useCountUp } from '../../ui';
 
 const KIND_STYLE: Record<ApprovalKind, { tint: string; solid: string; text: string }> = {
@@ -45,7 +44,8 @@ export default function PrincipalDashboard() {
   const nav = useNavigate();
   const queue = useMemo(() => principalQueue(s, s.today), [s]);
   const counts = useMemo(() => principalCounts(s, s.today), [s]);
-  const flow = useMemo(() => monthlyFlow(s, BLOCK_GRANT, s.today).map(m => ({ month: m.month, sanctioned: m.received / 1e5, spent: m.spent / 1e5 })), [s]);
+  // every college account together, month by month (the hostel's accounts have their own page)
+  const flow = useMemo(() => accountsFlow(s, accountsOf(s, 'COLLEGE').map(a => a.id)).map(m => ({ month: m.month, sanctioned: m.received / 1e5, spent: m.spent / 1e5 })), [s]);
   const heads = useMemo(() => headRows(s).filter(h => h.allocated > 0).map(h => ({ ...h, pct: Math.round((h.paid / h.allocated) * 100) })).sort((a, b) => b.pct - a.pct).slice(0, 6), [s]);
   const totalCount = useCountUp(counts.total, 500);
   // The greeting follows the real time of day; every business date on the page follows the demo clock.
@@ -83,7 +83,7 @@ export default function PrincipalDashboard() {
 
       <div className="mt-[26px] grid grid-cols-1 gap-4 xl:grid-cols-12">
         <Card className="xl:col-span-7">
-          <CardTitle title="Receipts and payments" note={`${accountLabel(s, BLOCK_GRANT)}, cumulative ₹ lakh`}>
+          <CardTitle title="Receipts and payments" note="All college accounts, cumulative ₹ lakh">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><i className="h-2.5 w-2.5 rounded-full bg-leaf" />Receipts</span>
             <span className="flex items-center gap-1.5 text-xs font-semibold text-body"><i className="h-2.5 w-2.5 rounded-full bg-brand" />Payments</span>
           </CardTitle>

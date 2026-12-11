@@ -10,7 +10,7 @@ import { accountLabel } from '../../lib/selectors';
 import { downloadCsv, fmtDate } from '../../lib/format';
 import { STATEMENTS, money2, rupees, sheetCsv, sheetOf, type Block, type Cell, type Col, type StatementId } from '../../lib/statements';
 import { PageHeader } from '../../layout/PageHeader';
-import { AccountPicker, desksOf, useAccountParam } from '../../components/AccountPicker';
+import { AccountPicker, desksOf, useAccountParam, useBooks } from '../../components/AccountPicker';
 import { Button, cx } from '../../ui';
 
 type TableBlock = Extract<Block, { kind: 'table' }>;
@@ -64,8 +64,10 @@ export default function AuditStatements() {
   // Statements prepared for one account use the page's ?account=<id>, limited to the accounts the desk works with.
   const [account, setAccount] = useAccountParam();
 
-  // The Warden prepares only the hostel's statements; every other desk sees all of them.
-  const list = STATEMENTS.filter(x => role !== 'WARDEN' || x.hostel);
+  // The Warden prepares only the hostel's statements; the Superintendent only the college office's; the others see all of them.
+  const list = STATEMENTS.filter(x => (role !== 'WARDEN' || x.hostel) && (role !== 'SUPERINTENDENT' || x.id !== 'hostel'));
+  // the books the statements are filled from: the college office's only, for the Superintendent
+  const books = useBooks();
   const current = list.find(x => x.id === params.get('statement')) ?? list[0];
   const choose = (id: StatementId) => {
     const next = new URLSearchParams(params);
@@ -73,8 +75,8 @@ export default function AuditStatements() {
     setParams(next, { replace: true });
   };
 
-  const sheet = useMemo(() => sheetOf(s, s.today, current.id, account), [s, current.id, account]);
-  const covers = current.id === 'accounts' ? 'Covers every account of the college office and the hostel.'
+  const sheet = useMemo(() => sheetOf(books, s.today, current.id, account), [books, s.today, current.id, account]);
+  const covers = current.id === 'accounts' ? (role === 'SUPERINTENDENT' ? 'Covers every account of the college office.' : 'Covers every account of the college office and the hostel.')
     : current.id === 'hostel' ? 'Covers every hostel account.'
       : `Prepared for the ${accountLabel(s, BLOCK_GRANT)}.`;
 

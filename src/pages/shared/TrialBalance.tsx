@@ -2,7 +2,7 @@
 import { Fragment, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BookOpen, Check, CircleAlert, Download, Info, Layers, Scale, Wallet } from 'lucide-react';
-import { useStore } from '../../lib/store';
+import { useBooks } from '../../components/AccountPicker';
 import { ROLE_PATH } from '../../lib/types';
 import { trialBalance, type TrialRow } from '../../lib/selectors';
 import { downloadCsv, fmtDate, fyStart, inr } from '../../lib/format';
@@ -24,7 +24,8 @@ const TH = 'whitespace-nowrap bg-ground px-3.5 text-[11.5px] font-bold uppercase
 const money = (n: number) => (n ? inr(n) : <span className="text-mute">—</span>);
 
 export default function TrialBalance() {
-  const s = useStore();
+  // the Superintendent's trial balance is the college office's books only
+  const s = useBooks();
   const nav = useNavigate();
   const tb = useMemo(() => trialBalance(s), [s]);
   const t = tb.totals;
@@ -50,7 +51,7 @@ export default function TrialBalance() {
 
   return (
     <>
-      <PageHeader title="Trial balance" subtitle={`All ledger accounts from ${fmtDate(fyStart(s.fy))} to ${fmtDate(s.today)}.`}>
+      <PageHeader title="Trial balance" subtitle={`All ledger accounts${s.role === 'SUPERINTENDENT' ? ' of the college office' : ''} from ${fmtDate(fyStart(s.fy))} to ${fmtDate(s.today)}.`}>
         <Button variant="soft" icon={<Download />} disabled={tb.rows.length === 0} onClick={exportCsv}>Export CSV</Button>
       </PageHeader>
 
@@ -145,7 +146,7 @@ export default function TrialBalance() {
         )}
         <div className="mt-4 flex items-start gap-3 rounded-2xl bg-sky-tint px-4 py-3 text-[13.5px] text-body">
           <Info className="mt-0.5 h-4 w-4 flex-none text-sky" />
-          <span>Figures come from posted ledger entries only. A college payment counts when the Assistant pays it and a hostel payment when the Principal approves it. Drafts and items waiting for approval are not included.</span>
+          <span>Figures come from posted ledger entries only. A college payment counts when the Assistant pays it{s.role === 'SUPERINTENDENT' ? '' : ' and a hostel payment when the Principal approves it'}. Drafts and items waiting for approval are not included.</span>
         </div>
       </Card>
     </>

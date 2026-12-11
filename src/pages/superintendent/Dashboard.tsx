@@ -3,10 +3,10 @@
 import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ArrowRight, BadgeCheck, CornerUpLeft, FileCheck2, Gavel, Hourglass, Landmark, NotebookPen, PieChart, ShoppingCart, Undo2, Wallet } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CornerUpLeft, FileCheck2, Gavel, Hourglass, NotebookPen, PieChart, ShoppingCart, Undo2, Wallet } from 'lucide-react';
 import { useStore } from '../../lib/store';
-import { approvedBudgetTotal, budgetTotal, headRows, purchaseQuote, sanctionTotal } from '../../lib/selectors';
-import { BLOCK_GRANT, INSTALMENT } from '../../lib/seed';
+import { approvedBudgetTotal, budgetTotal, headRows, purchaseQuote } from '../../lib/selectors';
+import { INSTALMENT } from '../../lib/seed';
 import { fmtDate, inr, inrShort } from '../../lib/format';
 import { ROLE_PERSON } from '../../lib/types';
 import { Button, Card, CardTitle, Empty, HEX, SectionTitle, Stat, StatusPill, cx } from '../../ui';
@@ -14,7 +14,7 @@ import { PageHeader } from '../../layout/PageHeader';
 import { headLabel } from './Budgets';
 import { FundsThisYear } from '../../components/FundsWidget';
 import { Tap, showDetail } from '../../components/Detail';
-import { auditDetail, availableBudgetDetail, billsDetail, budgetDetail, budgetsDetail, fundDetail, purchasesDetail, tendersDetail, type Detail } from '../../lib/details';
+import { auditDetail, availableBudgetDetail, billsDetail, budgetDetail, budgetsDetail, purchasesDetail, tendersDetail, type Detail } from '../../lib/details';
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
@@ -72,8 +72,6 @@ export default function Dashboard() {
     const mine = s.audit.filter(a => a.by === 'SUPERINTENDENT');
     return {
       rows, approved, paid, committed,
-      sanctioned: sanctionTotal(s),
-      sanctions: s.sanctions.filter(x => x.status === 'Posted').length,
       prepared: sum(s.budgets.filter(b => b.status !== 'Rejected').map(budgetTotal)),
       preparedCount: s.budgets.filter(b => b.status !== 'Rejected').length,
       awaiting: sum(submitted.map(budgetTotal)), awaitingCount: submitted.length,
@@ -117,17 +115,14 @@ export default function Dashboard() {
         <Button icon={<PieChart />} onClick={() => nav('/superintendent/budgets')}>Prepare budget</Button>
       </PageHeader>
 
-      <FundsThisYear />
-
-      <SectionTitle title="Block Grant budget" note="What has been received from the government, and the budget prepared and approved against it." />
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-6 xl:grid-cols-5">
-        <Stat className="md:col-span-3 xl:col-span-1" tone="brand" solid icon={<Landmark />} label="Block Grant received" value={inr(m.sanctioned)} sub={`${m.sanctions} ${m.sanctions === 1 ? 'instalment' : 'instalments'} received this year`} onClick={() => showDetail(fundDetail(s, BLOCK_GRANT, 'in', R))} />
-        <Stat className="md:col-span-3 xl:col-span-1" tone="brand" icon={<NotebookPen />} label="Budget prepared" value={inr(m.prepared)} sub={`${m.preparedCount} ${m.preparedCount === 1 ? 'budget' : 'budgets'}, drafts included`} onClick={() => showDetail(budgetsDetail(s, 'Budget prepared', 'Drafts included', 'brand', live, 'No budget has been prepared yet. Start once the first instalment of the Block Grant is received.', 'Every budget prepared this year is counted, whatever its status, except rejected ones.', R))} />
-        <Stat className="md:col-span-2 xl:col-span-1" tone="amber" icon={<Hourglass />} label="Awaiting Principal approval" value={inr(m.awaiting)} sub={m.awaitingCount ? `${m.awaitingCount} submitted` : 'Nothing with the Principal'} onClick={() => showDetail(budgetsDetail(s, 'Awaiting Principal approval', m.awaitingCount ? `${m.awaitingCount} submitted` : 'Nothing with the Principal', 'amber', live.filter(b => b.status === 'Submitted'), 'Nothing is with the Principal right now.', 'A submitted budget cannot be edited until the Principal approves or returns it.', R))} />
-        <Stat className="md:col-span-2 xl:col-span-1" tone="sky" icon={<BadgeCheck />} label="Approved budget" value={inr(m.approved)} sub={`${m.approvedCount} approved`} onClick={() => showDetail(budgetsDetail(s, 'Approved budget', `${m.approvedCount} approved`, 'sky', live.filter(b => b.status === 'Approved'), 'No budget has been approved yet.', 'Payments can be entered only against heads in an approved budget.', R))} />
-        <Stat className="col-span-2 md:col-span-2 xl:col-span-1" tone={m.available < 0 ? 'rose' : 'leaf'} icon={<Wallet />} label="Available budget" value={inr(m.available)} sub={m.held > 0 ? 'Approved less paid, committed and held in notes' : 'Approved less paid and committed'} onClick={() => showDetail(availableBudgetDetail(s, R))} />
-      </div>
-
+      {/* all college accounts, then the Block Grant this year with the budget work on it */}
+      <FundsThisYear afterGrant={(
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Stat tone="brand" icon={<NotebookPen />} label="Budget prepared" value={inr(m.prepared)} sub={`${m.preparedCount} ${m.preparedCount === 1 ? 'budget' : 'budgets'}, drafts included`} onClick={() => showDetail(budgetsDetail(s, 'Budget prepared', 'Drafts included', 'brand', live, 'No budget has been prepared yet. Start once the first instalment of the Block Grant is received.', 'Every budget prepared this year is counted, whatever its status, except rejected ones.', R))} />
+            <Stat tone="amber" icon={<Hourglass />} label="Awaiting Principal approval" value={inr(m.awaiting)} sub={m.awaitingCount ? `${m.awaitingCount} submitted` : 'Nothing with the Principal'} onClick={() => showDetail(budgetsDetail(s, 'Awaiting Principal approval', m.awaitingCount ? `${m.awaitingCount} submitted` : 'Nothing with the Principal', 'amber', live.filter(b => b.status === 'Submitted'), 'Nothing is with the Principal right now.', 'A submitted budget cannot be edited until the Principal approves or returns it.', R))} />
+            <Stat tone={m.available < 0 ? 'rose' : 'leaf'} icon={<Wallet />} label="Available budget" value={inr(m.available)} sub={m.held > 0 ? 'Approved less paid, committed and held in notes' : 'Approved less paid and committed'} onClick={() => showDetail(availableBudgetDetail(s, R))} />
+        </div>
+      )} />
 
       <SectionTitle title="Waiting at your desk" note={waitingTotal ? `${waitingTotal} ${waitingTotal === 1 ? 'item needs' : 'items need'} your attention` : 'Your desk is clear'} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">

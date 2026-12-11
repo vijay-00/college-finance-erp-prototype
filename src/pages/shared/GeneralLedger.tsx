@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowDownLeft, ArrowUpRight, BookOpen, Check, Download, Search, Wallet } from 'lucide-react';
 import { useStore } from '../../lib/store';
+import { useBooks } from '../../components/AccountPicker';
 import type { Data, Journal, JournalKind } from '../../lib/types';
 import { accountBalance, accountCodes, accountLabel, accountName, accountOf, deskOf, ledger } from '../../lib/selectors';
 import { ACC } from '../../lib/seed';
@@ -126,7 +127,8 @@ const quarterStart = (iso: string) => {
 const TH = 'whitespace-nowrap bg-ground px-3 py-2.5 text-[11.5px] font-bold uppercase tracking-wider text-mute first:rounded-l-xl last:rounded-r-xl';
 
 export default function GeneralLedger() {
-  const s = useStore();
+  // the Superintendent sees the college office's ledger accounts only
+  const s = useBooks();
   const [params, setParams] = useSearchParams();
   const codes = useMemo(() => accountCodes(s), [s]);
   // A link such as …/ledger?account=5005 (from the trial balance) opens that ledger account.

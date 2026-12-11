@@ -274,6 +274,61 @@ export function bothDetail(s: S, role: Role): Detail {
   };
 }
 
+// ───────── the Block Grant this year ─────────
+// The grant is money the government releases in instalments into the Block Grant account. These figures are about the
+// grant (what was released this year, the budget made against it, what was paid from it), not about the bank account,
+// whose opening balance, receipts and payments are counted with all the other accounts.
+export interface GrantYear { received: number; instalments: number; carried: number; approved: number; paid: number; unspent: number }
+export function grantYear(s: Data): GrantYear {
+  const posted = s.sanctions.filter(x => x.status === 'Posted');
+  const rows = s.heads.map(h => headRow(s, h.id));
+  const received = sum(posted.map(x => x.amount));
+  const paid = sum(rows.map(r => r.paid));
+  return {
+    received, instalments: new Set(posted.map(x => x.quarter)).size, carried: fundSummary(s, BLOCK_GRANT).opening,
+    approved: sum(rows.map(r => r.allocated)), paid, unspent: received - paid,
+  };
+}
+export type GrantPart = 'received' | 'approved' | 'paid' | 'unspent';
+export function grantDetail(s: S, part: GrantPart, role: Role): Detail {
+  const g = grantYear(s);
+  const kicker = 'Block Grant this year';
+  const carriedNote = g.carried > 0 ? `The Block Grant account also holds ${inr(g.carried)} carried over from last year; it is counted with the opening balance of all accounts, not here.` : '';
+  if (part === 'received') {
+    const posted = s.sanctions.filter(x => x.status === 'Posted').sort((a, b) => a.date.localeCompare(b.date));
+    const max = Math.max(1, ...posted.map(x => x.amount));
+    return {
+      kicker, tone: 'leaf', label: 'Grant received', value: inr(g.received), sub: `${g.instalments} of 4 instalments received`, title: 'Instalment by instalment',
+      rows: posted.map(x => ({ label: INSTALMENT[x.quarter], sub: `${fmtDate(x.date)} · ${x.refNo}`, value: inr(x.amount), pct: pct(x.amount, max) })),
+      empty: 'No instalment has been received yet. The Assistant records each one, with its sanction order, when the money reaches the Block Grant account.',
+      note: carriedNote || undefined, action: to(role, 'receipts', 'Open receipts'),
+    };
+  }
+  if (part === 'approved') {
+    const list = s.budgets.filter(b => b.status === 'Approved');
+    return { ...budgetsDetail(s, 'Approved budget', g.received > 0 ? `${pct(g.approved, g.received)}% of the grant received` : `${plural(list.length, 'budget')} approved`, 'sky', list, 'No budget has been approved yet. The Superintendent prepares it against the grant received and the Principal approves it.', 'Budget moved between heads by the Principal\'s note orders is included.', role), kicker };
+  }
+  if (part === 'paid') {
+    const rows = s.heads.map(h => headRow(s, h.id)).filter(r => r.paid > 0).map(r => ({ label: `${r.code} · ${r.name}`, amount: r.paid }));
+    return {
+      kicker, tone: 'amber', label: 'Paid against budget', value: inr(g.paid), sub: g.approved > 0 ? `${pct(g.paid, g.approved)}% of the approved budget` : 'No budget approved yet', title: 'By budget head',
+      rows: topRows(rows, 5, n => `${n} other ${n === 1 ? 'head' : 'heads'}`),
+      empty: 'Nothing has been paid against the budget yet. A payment counts here once the Assistant pays what the Principal approved.',
+      note: 'Only payments actually made are counted. Payments still with the Superintendent or the Principal reserve budget but are not paid yet.', action: budgetPage(role),
+    };
+  }
+  return {
+    kicker, tone: g.unspent < 0 ? 'rose' : 'brandSolid', label: g.unspent < 0 ? 'Paid beyond this year\'s grant' : 'Unspent grant', value: inr(Math.abs(g.unspent)),
+    sub: g.received > 0 ? `${pct(Math.max(0, g.unspent), g.received)}% of the grant received` : 'No grant received yet', title: 'How it is worked out',
+    rows: [
+      { label: 'Grant received this year', value: inr(g.received), pct: g.received > 0 ? 100 : 0 },
+      { label: '− Paid against budget', value: inr(g.paid), pct: pct(g.paid, g.received) },
+      { label: g.unspent < 0 ? '= Paid from last year\'s carry-over' : '= Unspent grant', value: inr(Math.abs(g.unspent)), pct: pct(Math.abs(g.unspent), g.received) },
+    ],
+    note: carriedNote || undefined, action: budgetPage(role),
+  };
+}
+
 // ───────── budget heads and budgets ─────────
 const budgetPage = (role: Role): Go => role === 'PRINCIPAL' ? to(role, 'budget', 'Open budget monitoring') : role === 'ACCOUNTANT' ? to(role, 'budget', 'Open budget overview') : role === 'SUPERINTENDENT' ? to(role, 'budgets', 'Open budget management') : undefined;
 

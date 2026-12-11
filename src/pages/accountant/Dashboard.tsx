@@ -1,18 +1,18 @@
-// The Assistant's desk at a glance: the Block Grant account as one sum, a way into all the college accounts,
-// where every payment is sitting, what has come back or is ready to pay, and how the year's spending is moving.
+// The Assistant's desk at a glance: every college account as one sum, the Block Grant this year, where every payment
+// is sitting, what has come back or is ready to pay, and how the year's receipts and spending are moving.
 import { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, BadgeIndianRupee, CircleCheck, CornerUpLeft, FilePlus2, FileText, PieChart } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, BadgeIndianRupee, CircleCheck, CornerUpLeft, FilePlus2, FileText } from 'lucide-react';
 import { useStore } from '../../lib/store';
 import { ROLE_PERSON, type Bill, type BillStatus } from '../../lib/types';
-import { BLOCK_GRANT, INSTALMENT } from '../../lib/seed';
-import { accountLabel, accountOf, accountRows, approvedBudgetTotal, bankAmount, fundSummary, headRows, monthlyFlow } from '../../lib/selectors';
+import { BLOCK_GRANT } from '../../lib/seed';
+import { accountLabel, bankAmount, headRows } from '../../lib/selectors';
 import { fmtDate, fmtDay, inr, inrShort } from '../../lib/format';
 import { PageHeader } from '../../layout/PageHeader';
 import { Tap } from '../../components/Detail';
-import { SET_LABEL, accountsDetail, accountsTotal, billDetail, billsDetail, fundDetail, headDetail, journalDetail, type Detail, type DetailTone, type FundPart } from '../../lib/details';
-import { EquationRow } from '../../components/FundsWidget';
+import { accountsFlow, billDetail, billsDetail, headDetail, journalDetail, type Detail, type DetailTone } from '../../lib/details';
+import { FundsThisYear } from '../../components/FundsWidget';
 import { Button, Card, CardTitle, HEX, Progress, SectionTitle, TEXT, TINT, cx, type Tone } from '../../ui';
 
 const TIP = {
@@ -43,16 +43,10 @@ const approvedOn = (b: Bill) => [...b.history].reverse().find(h => h.action === 
 export default function AccountantDashboard() {
   const s = useStore();
   const nav = useNavigate();
-  // The first row is every college account added up; the second is the Block Grant account.
-  // The charts and ledger entries further down are the Block Grant account.
-  const grantName = accountLabel(s, BLOCK_GRANT);
-  const f = useMemo(() => fundSummary(s, BLOCK_GRANT), [s]);
-  const flow = useMemo(() => monthlyFlow(s, BLOCK_GRANT, s.today), [s]);
-  const collegeRows = useMemo(() => accountRows(s, 'COLLEGE'), [s]);
-  const college = useMemo(() => ({ count: collegeRows.length, ...accountsTotal(collegeRows) }), [collegeRows]);
-  const collegeIn = collegeRows.filter(r => r.moneyIn > 0).length;
+  // the charts and the recent entries are every college account together, as the top row is
+  const collegeIds = useMemo(() => new Set(s.accounts.filter(a => a.desk === 'COLLEGE').map(a => a.id)), [s.accounts]);
+  const flow = useMemo(() => accountsFlow(s, [...collegeIds]), [s, collegeIds]);
   const heads = useMemo(() => headRows(s).filter(h => h.allocated > 0).sort((a, b) => b.usedPct - a.usedPct).slice(0, 6), [s]);
-  const budget = useMemo(() => approvedBudgetTotal(s), [s]);
   const pipe = useMemo(() => {
     const of = (status: BillStatus) => {
       const list = s.bills.filter(b => b.status === status);
@@ -61,14 +55,10 @@ export default function AccountantDashboard() {
     return { draft: of('Draft'), verify: of('Pending Verification'), principal: of('Pending Principal Approval'), approved: of('Approved'), returned: of('Returned') };
   }, [s.bills]);
   const recent = useMemo(
-    () => s.journals.map((j, i) => ({ j, i })).filter(x => x.j.fund === BLOCK_GRANT).sort((a, b) => b.j.date.localeCompare(a.j.date) || b.i - a.i).slice(0, 6).map(x => x.j),
-    [s.journals],
+    () => s.journals.map((j, i) => ({ j, i })).filter(x => collegeIds.has(x.j.fund)).sort((a, b) => b.j.date.localeCompare(a.j.date) || b.i - a.i).slice(0, 6).map(x => x.j),
+    [s.journals, collegeIds],
   );
 
-  // which Block Grant instalments have come in
-  const got = [...new Set(s.sanctions.filter(x => x.status === 'Posted').map(x => x.quarter))].sort();
-  const sanctionSub = got.length === 0 ? 'No instalment received yet' : got.length === 1 ? `${INSTALMENT[got[0]]} received` : `${INSTALMENT[got[0]].split(' ')[0]} to ${INSTALMENT[got[got.length - 1]]} received`;
-  const fund = (part: FundPart) => () => fundDetail(s, BLOCK_GRANT, part, 'ACCOUNTANT');
   const stage = (label: string, where: string, tone: DetailTone, list: Bill[], to: string, open: string, empty: string, note: string) => () =>
     billsDetail('Payment pipeline', label, where, tone, list, empty, note, { label: open, to });
 
@@ -97,20 +87,8 @@ export default function AccountantDashboard() {
         <Button icon={<FilePlus2 />} onClick={() => nav('/accountant/payments?new=1')}>New payment</Button>
       </PageHeader>
 
-      {/* all the college accounts first, then the Block Grant account: each row reads as one sum */}
-      <SectionTitle title="Funds this financial year" note="All college accounts first, then the Block Grant account. Click any tile for a short detail.">
-        <Link to="/accountant/accounts" className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-4 py-2 text-[13px] font-semibold text-brand transition hover:bg-brand-tint">Open accounts<ArrowRight className="h-3.5 w-3.5" /></Link>
-      </SectionTitle>
-      <EquationRow fy={s.fy} b={{
-        kind: 'all', name: SET_LABEL.COLLEGE, sub: `${college.count} ${college.count === 1 ? 'account' : 'accounts'}`, f: college,
-        inSub: collegeIn === 0 ? 'Nothing received yet' : `Into ${collegeIn} of ${college.count} accounts`,
-        of: part => () => accountsDetail(s, 'COLLEGE', part, 'ACCOUNTANT'),
-      }} />
-      <EquationRow fy={s.fy} b={{
-        kind: 'grant', name: grantName, sub: accountOf(s, BLOCK_GRANT)?.group ?? '', f, inSub: sanctionSub,
-        balanceSub: f.pending > 0 ? `${inr(f.available)} free after payments in progress` : undefined,
-        of: part => fund(part),
-      }} />
+      {/* all the college accounts as one sum, then the Block Grant this year */}
+      <FundsThisYear bars={false} />
 
       {/* payment pipeline */}
       <Card className="mt-4">
@@ -119,9 +97,6 @@ export default function AccountantDashboard() {
             <h3 className="text-[19px] font-semibold tracking-tight">Payment pipeline</h3>
             <div className="mt-0.5 text-[13.5px] text-body">Where every payment that is not yet paid is sitting right now, from any college account. A payment reaches the ledger only when you pay it.</div>
           </div>
-          <Link to="/accountant/budget" className="flex items-center gap-2 rounded-full bg-ground px-4 py-2 text-[13px] text-body transition hover:bg-brand-tint">
-            <PieChart className="h-4 w-4 text-brand" />Approved budget<b className="num font-display text-[14.5px] font-semibold text-ink">{inr(budget)}</b>
-          </Link>
           <Link to="/accountant/payments" className="flex items-center gap-2 rounded-full bg-ground px-4 py-2 text-[13px] text-body transition hover:bg-brand-tint">
             <FileText className="h-4 w-4 text-brand" />Payments entered<b className="num font-display text-[14.5px] font-semibold text-ink">{s.bills.length}</b>
           </Link>
@@ -201,7 +176,7 @@ export default function AccountantDashboard() {
         </Card>
       </div>
 
-      <SectionTitle title="Spending this year" note={`${grantName}, from posted ledger entries`} />
+      <SectionTitle title="Spending this year" note="All college accounts, from posted ledger entries" />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <Card className="xl:col-span-7">
           <CardTitle title="Money spent per month" note={monthsWithSpend > 0 ? `Highest in ${peak.month}: ${inr(peak.outMonth)}` : 'No payment has been posted yet'}>
@@ -270,7 +245,7 @@ export default function AccountantDashboard() {
         </Card>
 
         <Card className="xl:col-span-7">
-          <CardTitle title="Recent ledger entries" note={`Latest postings on the ${grantName}`}>
+          <CardTitle title="Recent ledger entries" note="Latest postings on any college account">
             <Link to="/accountant/ledger" className="text-[13px] font-semibold text-brand">General ledger</Link>
           </CardTitle>
           {recent.length === 0 ? (
@@ -278,7 +253,7 @@ export default function AccountantDashboard() {
           ) : (
             <div className="grid gap-1">
               {recent.map(j => {
-                const amt = bankAmount(s, j, BLOCK_GRANT);
+                const amt = bankAmount(s, j);
                 const moneyIn = amt >= 0;
                 return (
                   <Tap key={j.id} chip="none" detail={() => journalDetail(s, j, 'ACCOUNTANT')} className="grid w-full grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 rounded-2xl px-2 py-2.5 hover:bg-ground">
@@ -287,7 +262,7 @@ export default function AccountantDashboard() {
                     </span>
                     <span className="min-w-0">
                       <span className="block truncate text-[14px] font-medium">{j.narration}</span>
-                      <span className="block text-[12.5px] text-body">{j.voucherNo} · {fmtDate(j.date)} · {j.kind}</span>
+                      <span className="block truncate text-[12.5px] text-body">{accountLabel(s, j.fund)} · {j.voucherNo} · {fmtDate(j.date)} · {j.kind}</span>
                     </span>
                     <b className={cx('num whitespace-nowrap font-display text-[15px] font-semibold', moneyIn && 'text-leaf')}>{moneyIn ? '+ ' : ''}{inr(amt)}</b>
                   </Tap>

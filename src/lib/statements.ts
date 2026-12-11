@@ -271,7 +271,7 @@ export function accountsMaintained(d: Data, today: string): AccountsMaintained {
     const ordered = [...mine.filter(a => a.id === BLOCK_GRANT), ...mine.filter(a => a.id !== BLOCK_GRANT)];
     const rows = ordered.map(a => ({ sl: ++sl, id: a.id, name: a.name, balance: cashBook(d, a.id, p).balance }));
     return { desk, keptBy: KEPT_BY[desk], rows, total: sum(rows.map(r => r.balance)) };
-  });
+  }).filter(o => o.rows.length > 0); // an office whose books are not shown (the hostel, for the Superintendent) is left out
   return { offices, total: sum(offices.map(o => o.total)) };
 }
 

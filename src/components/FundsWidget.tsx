@@ -1,20 +1,18 @@
-// "Funds this financial year": all accounts together first (the most important row), then the Block Grant account,
-// then the other college accounts and the hostel accounts. Each block is read as one sum (opening + receipts − payments = balance; money moved
-// between the college's own accounts is not a receipt or a payment and is named under Balance when a block has any):
-// the Block Grant account, the other college accounts together, and the hostel accounts together.
-// Then all of them together, and the same figures as bars. Shown on the Principal's and the Superintendent's dashboards.
-// Also here: the compact "Hostel accounts" card used on the hostel pages.
-import { useMemo } from 'react';
+// "Funds this financial year": all accounts as one sum first (opening + receipts − payments = balance; money moved
+// between the college's own accounts is not a receipt or a payment and is named under Balance when there is any),
+// then the Block Grant this year (what the government released and how it is being used), then (Principal) the hostel
+// accounts, then the four figures of every college account as bars. Shown on the Principal's, the Superintendent's and
+// the Assistant's dashboards. Also here: the compact "Hostel accounts" card used on the hostel pages.
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, BedDouble, Landmark, Layers, School } from 'lucide-react';
+import { ArrowRight, BadgeCheck, BedDouble, HandCoins, Landmark, Layers, School, TrendingDown, Wallet } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { ROLE_PATH, type Role } from '../lib/types';
-import { SET_LABEL, accountSet, accountsDetail, accountsTotal, bothDetail, fundDetail, transferSub, type Detail, type FundPart } from '../lib/details';
-import { Tap } from './Detail';
-import { BLOCK_GRANT, INSTALMENT } from '../lib/seed';
-import { accountLabel, accountOf, accountRows, fundSummary, fundsOf, type AccountRow, type FundSummary } from '../lib/selectors';
+import { SET_LABEL, accountSet, accountsDetail, accountsTotal, bothDetail, grantDetail, grantYear, transferSub, type Detail, type FundPart, type GrantPart } from '../lib/details';
+import { Tap, showDetail } from './Detail';
+import { accountRows, fundsOf, type AccountRow, type FundSummary } from '../lib/selectors';
 import { fmtDate, fyStart, inr, inrShort } from '../lib/format';
-import { Card, CardTitle, HEX, SectionTitle, cx, useCountUp } from '../ui';
+import { Card, CardTitle, HEX, SectionTitle, Stat, Tabs, cx, useCountUp } from '../ui';
 
 type BlockKind = 'all' | 'grant' | 'other' | 'hostel';
 const BLOCK_STYLE: Record<BlockKind, { solid: string; tint: string; hex: string; icon: typeof School }> = {
@@ -109,72 +107,81 @@ function BarsTile({ b }: { b: Block }) {
 }
 
 /**
- * The same figures in less room, for the two blocks that share one column: the balance called out,
- * one bar showing how much of the year's funds has been paid and how much is left, and the three figures behind it.
+ * "Block Grant this year": what the government released this year and how it is being used.
+ * Not the bank account: the Block Grant account's money is counted in the all-accounts row above it.
  */
-function SlimTile({ b }: { b: Block }) {
-  const st = BLOCK_STYLE[b.kind];
-  const f = b.f;
-  const total = fundsOf(f) || 1;
-  const w = (n: number) => Math.max(0, Math.min(100, (n / total) * 100));
-  const figures = [
-    { name: 'Opening balance', label: inr(f.opening), short: inrShort(f.opening) },
-    { name: 'Receipts', label: `+ ${inr(f.moneyIn)}`, short: `+ ${inrShort(f.moneyIn)}` },
-    { name: 'Payments', label: `− ${inr(f.spent)}`, short: `− ${inrShort(f.spent)}` },
-  ];
+export function GrantThisYear({ children }: { children?: ReactNode }) {
+  const s = useStore();
+  const role = s.role as Role;
+  const g = useMemo(() => grantYear(s), [s]);
+  const open = (part: GrantPart) => () => showDetail(grantDetail(s, part, role));
+  const over = g.unspent < 0;
   return (
-    <Tap detail={b.of('account')} chip="none" className={cx('flex w-full flex-1 flex-col rounded-panel px-6 py-5', st.tint)}>
-      <TileHead b={b} />
-      <div className="mt-auto pt-4">
-        <div className="flex h-3 overflow-hidden rounded-full bg-white/85" role="img" aria-label={`Paid ${Math.round(w(f.spent))}% of this year's funds, ${Math.round(w(f.balance))}% left`}>
-          <i className="block h-full" style={{ width: `${w(f.spent)}%`, background: HEX.coral }} />
-          <i className="block h-full" style={{ width: `${w(f.balance)}%`, background: st.hex }} />
-        </div>
-        <div className="mt-2.5 grid grid-cols-3 gap-2">
-          {figures.map(c => (
-            <div key={c.name}>
-              <span className="block text-[11.5px] font-semibold leading-tight text-body sm:text-[12.5px]">{c.name}</span>
-              <b className="num block whitespace-nowrap font-display text-[13.5px] font-semibold"><span className="hidden sm:inline">{c.label}</span><span className="sm:hidden">{c.short}</span></b>
-            </div>
-          ))}
-        </div>
+    <section className="mt-6">
+      <SectionTitle title="Block Grant this year" note="What the government released this year and how it is being used." />
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <Stat tone="leaf" icon={<HandCoins />} label="Grant received" value={inr(g.received)} onClick={open('received')}
+          sub={<>{g.instalments} of 4 instalments received{g.carried > 0 && <span className="block">+ {inr(g.carried)} carried over from last year</span>}</>} />
+        <Stat tone="sky" icon={<BadgeCheck />} label="Approved budget" value={inr(g.approved)} onClick={open('approved')}
+          sub={g.approved === 0 ? (g.received > 0 ? 'Not prepared and approved yet' : 'Prepared once the grant is received') : g.received > 0 ? `${Math.round((g.approved / g.received) * 100)}% of the grant received` : 'Approved before any instalment'} />
+        <Stat tone="amber" icon={<TrendingDown />} label="Paid against budget" value={inr(g.paid)} onClick={open('paid')}
+          sub={g.approved > 0 ? `${Math.round((g.paid / g.approved) * 100)}% of the approved budget` : 'Nothing paid yet'} />
+        <Stat solid tone={over ? 'rose' : 'brand'} icon={<Wallet />} label={over ? 'Paid beyond this year\'s grant' : 'Unspent grant'} value={inr(Math.abs(g.unspent))} onClick={open('unspent')}
+          sub={over ? 'Paid from last year\'s carry-over' : 'Grant received − paid against budget'} />
       </div>
-    </Tap>
+      {children}
+    </section>
   );
 }
 
-export function FundsThisYear() {
+/**
+ * The top of the Principal's, the Superintendent's and the Assistant's dashboards:
+ * all accounts as one sum (college and hostel for the Principal, the college accounts for the other two),
+ * then the Block Grant this year, then (Principal) the hostel accounts, then the four figures of all college accounts as bars.
+ * `afterGrant` goes right under the grant cards (the Superintendent's budget work).
+ */
+export function FundsThisYear({ afterGrant, bars = true }: { afterGrant?: ReactNode; bars?: boolean }) {
   const s = useStore();
   const role = s.role as Role;
-  const blocks: Block[] = useMemo(() => {
-    const others = accountSet(s, 'OTHER_COLLEGE'), hostel = accountSet(s, 'HOSTEL');
-    // which Block Grant instalments have come in
-    const got = [...new Set(s.sanctions.filter(x => x.status === 'Posted').map(x => x.quarter))].sort();
-    const grantIn = got.length === 0 ? 'No instalment received yet' : got.length === 1 ? `${INSTALMENT[got[0]]} received` : `${INSTALMENT[got[0]].split(' ')[0]} to ${INSTALMENT[got[got.length - 1]]} received`;
+  const collegeOnly = role !== 'PRINCIPAL';
+  // The Principal can switch the bar chart between the college accounts and the hostel accounts.
+  const [chart, setChart] = useState<'COLLEGE' | 'HOSTEL'>('COLLEGE');
+  const { all, college, hostel } = useMemo(() => {
     const into = (rows: AccountRow[]) => { const n = rows.filter(r => r.moneyIn > 0).length; return n === 0 ? 'Nothing received yet' : `Into ${n} of ${accounts(rows.length)}`; };
-    const everyone = accountSet(s, 'ALL');
-    return [
-      { kind: 'all', name: SET_LABEL.ALL, sub: accounts(everyone.length), inSub: into(everyone), f: accountsTotal(everyone), of: part => () => (part === 'account' || part === 'balance' ? bothDetail(s, role) : accountsDetail(s, 'ALL', part, role)) },
-      { kind: 'grant', name: accountLabel(s, BLOCK_GRANT), sub: accountOf(s, BLOCK_GRANT)?.group ?? '', inSub: grantIn, f: fundSummary(s, BLOCK_GRANT), of: part => () => fundDetail(s, BLOCK_GRANT, part, role) },
-      { kind: 'other', name: SET_LABEL.OTHER_COLLEGE, sub: accounts(others.length), inSub: into(others), f: accountsTotal(others), of: part => () => accountsDetail(s, 'OTHER_COLLEGE', part, role) },
-      { kind: 'hostel', name: SET_LABEL.HOSTEL, sub: accounts(hostel.length), inSub: into(hostel), f: accountsTotal(hostel), of: part => () => accountsDetail(s, 'HOSTEL', part, role) },
-    ];
-  }, [s, role]);
-  const [, grant, other, hostel] = blocks;
+    const everyone = accountSet(s, collegeOnly ? 'COLLEGE' : 'ALL'), colleges = accountSet(s, 'COLLEGE'), hostels = accountSet(s, 'HOSTEL');
+    const collegeBlock: Block = { kind: 'all', name: SET_LABEL.COLLEGE, sub: accounts(colleges.length), inSub: into(colleges), f: accountsTotal(colleges), of: part => () => accountsDetail(s, 'COLLEGE', part, role) };
+    return {
+      all: collegeOnly ? collegeBlock
+        : { kind: 'all', name: SET_LABEL.ALL, sub: accounts(everyone.length), inSub: into(everyone), f: accountsTotal(everyone), of: part => () => (part === 'account' || part === 'balance' ? bothDetail(s, role) : accountsDetail(s, 'ALL', part, role)) } as Block,
+      college: collegeBlock,
+      hostel: collegeOnly ? undefined : { kind: 'hostel', name: SET_LABEL.HOSTEL, sub: accounts(hostels.length), inSub: into(hostels), f: accountsTotal(hostels), of: part => () => accountsDetail(s, 'HOSTEL', part, role) } as Block,
+    };
+  }, [s, role, collegeOnly]);
   return (
     <section>
-      <SectionTitle title="Funds this financial year" note="All accounts first, then the Block Grant account. Each row reads as one sum; click any tile for a short detail.">
+      <SectionTitle title="Funds this financial year" note={`${collegeOnly ? 'All college accounts' : 'All accounts, college and hostel'}, as one sum. Click any tile for a short detail.`}>
         <Link to={`${ROLE_PATH[role]}/accounts`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-4 py-2 text-[13px] font-semibold text-brand transition hover:bg-brand-tint">All accounts<ArrowRight className="h-3.5 w-3.5" /></Link>
       </SectionTitle>
-      {blocks.map(b => <EquationRow key={b.kind} b={b} fy={s.fy} />)}
-      {/* the Block Grant account on the left; the other college accounts and the hostel accounts share the right column */}
-      <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-2">
-        <BarsTile b={grant} />
-        <div className="flex flex-col gap-3">
-          <SlimTile b={other} />
-          <SlimTile b={hostel} />
+      <EquationRow b={all} fy={s.fy} />
+      <GrantThisYear>{afterGrant}</GrantThisYear>
+      {hostel && (
+        <div className="mt-6">
+          <SectionTitle title="Hostel accounts" note="Kept by the Warden. Hostel money is never used for college expenses." />
+          <EquationRow b={hostel} fy={s.fy} />
         </div>
-      </div>
+      )}
+      {/* the four figures of every college account, as bars (the Assistant has its own charts further down) */}
+      {bars && (
+        <div className="mt-3">
+          {hostel && (
+            <div className="mb-2 flex flex-wrap items-center justify-end gap-3">
+              <span className="text-[13px] text-body">Chart shows</span>
+              <Tabs<'COLLEGE' | 'HOSTEL'> value={chart} onChange={setChart} tabs={[{ id: 'COLLEGE', label: 'College accounts' }, { id: 'HOSTEL', label: 'Hostel accounts' }]} />
+            </div>
+          )}
+          <BarsTile b={hostel && chart === 'HOSTEL' ? hostel : college} />
+        </div>
+      )}
     </section>
   );
 }

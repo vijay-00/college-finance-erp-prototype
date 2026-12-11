@@ -309,7 +309,8 @@ export function FilePick({ value, onChange, label = 'Attach supporting document'
 }
 
 // ───────── modal ─────────
-export function Modal({ open, onClose, title, note, children, footer, wide }: { open: boolean; onClose: () => void; title: string; note?: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+/** `meta` is a row of facts shown under the title, such as a document number: read, not typed. */
+export function Modal({ open, onClose, title, note, meta, children, footer, wide }: { open: boolean; onClose: () => void; title: string; note?: string; meta?: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -325,6 +326,7 @@ export function Modal({ open, onClose, title, note, children, footer, wide }: { 
               <div>
                 <h3 className="text-[22px] font-semibold tracking-tight">{title}</h3>
                 {note && <div className="mt-0.5 text-sm text-body">{note}</div>}
+                {meta && <div className="mt-2.5 flex flex-wrap items-center gap-2">{meta}</div>}
               </div>
               <button type="button" aria-label="Close" onClick={onClose} className="ml-auto grid h-9 w-9 place-items-center rounded-full bg-ground text-body hover:bg-[#E9E7F2]"><X className="h-4 w-4" /></button>
             </div>

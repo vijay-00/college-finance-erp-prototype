@@ -161,6 +161,15 @@ export function ledger(d: Data, code: string, from?: string, to?: string): { ope
   }
   return { opening, rows, closing: balance };
 }
+/**
+ * The books of some offices only: their accounts, the journals posted to them and their bank statement lines.
+ * Every journal belongs to one office (money is moved only within an office), so the result still balances.
+ */
+export function booksOf<T extends Data>(d: T, desks: Desk[]): T {
+  if (desks.includes('COLLEGE') && desks.includes('HOSTEL')) return d;
+  const keep = new Set(d.accounts.filter(a => desks.includes(a.desk)).map(a => a.id));
+  return { ...d, accounts: d.accounts.filter(a => keep.has(a.id)), journals: d.journals.filter(j => keep.has(j.fund)), bankLines: d.bankLines.filter(l => keep.has(l.fund)) };
+}
 export const accountCodes = (d: Data): string[] => [...new Set(d.journals.flatMap(j => j.lines.map(l => l.account)))].sort();
 
 export interface TrialRow { code: string; name: string; openingDebit: number; openingCredit: number; periodDebit: number; periodCredit: number; closingDebit: number; closingCredit: number }
